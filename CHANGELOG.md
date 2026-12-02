@@ -6,6 +6,8 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
 ### Added
 
 - A context warning for Claude: while the context bar is amber (85 %) or
