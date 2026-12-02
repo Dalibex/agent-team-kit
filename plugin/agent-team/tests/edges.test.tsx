@@ -1,0 +1,364 @@
+import { expect } from 'claude-code/testing'
+import { test } from './support'
+
+import type { AgentRow, Pack } from '../types'
+import {
+  bareReportNote,
+  compactNotes,
+  contextNote,
+  EMPTY,
+  hasCommandOutput,
+  isBareReport,
+  packsFrom,
+  packToolOn,
+  roundNote,
+  shortAbout,
+  teamRowAddressed,
+} from '../hooks/state'
+
+const pack = (id: string, name: string, skills: string[] = []): Pack => ({ id, name, skills })
+const slots = (...held: Pack[]): (Pack | null)[] => Array.from({ length: 24 }, (_, i) => held[i] ?? null)
+/** Every skill the input names counts as installed unless the test gives the session's list. */
+const everyNamed = (input: Record<string, unknown>) => [
+  { name: 'known', description: '' },
+  ...(Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string').map(n => ({ name: n.trim(), description: '' })) : []),
+]
+const run = (list: (Pack | null)[], input: Record<string, unknown>, installed?: { name: string; description: string }[], id = 'new') =>
+  packToolOn(list, input, (installed ?? everyNamed(input)) as never, id)
+const row = (over: Partial<AgentRow>): AgentRow =>
+  ({ id: 'implementer-1', type: 'agent-team:implementer', role: 'implementer', description: '', prompt: '', startedAt: 0, calls: 0, lastActiveAt: 0, status: 'done', ...over }) as AgentRow
+
+// ------------------------------------------------------------ packsFrom
+
+test('packsFrom turns a non-array, an array of non-objects and an empty id into empty slots', () => {
+  for (const junk of [{}, 42, true, null, [1, 'a', null, [], undefined], [{ id: '' }, { id: 7 }, { name: 'x' }]]) {
+    const out = packsFrom(junk)
+    expect(out).toHaveLength(24)
+    expect(out.every(p => p === null)).toBe(true)
+  }
+})
+
+test('packsFrom reads at most 24 slots and ignores the rest', () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
+  const out = packsFrom(many)
+  expect(out).toHaveLength(24)
+  expect(out.at(-1)?.id).toBe('p23')
+})
+
+test('packsFrom drops whitespace-only skill names, trims the rest and keeps the slot position', () => {
+  const out = packsFrom([null, { id: 'x', name: '   ', skills: ['  ', '\n', ' a\t', 'b'] }])
+  expect(out[0]).toBeNull()
+  expect(out[1]).toEqual({ id: 'x', name: '', skills: ['a', 'b'] })
+})
+
+test('packsFrom keeps the pack when its skills are not a list, as an empty one', () => {
+  expect(packsFrom([{ id: 'x', name: 'n', skills: 'a' }])[0]).toEqual({ id: 'x', name: 'n', skills: [] })
+  expect(packsFrom([{ id: 'x', skills: ['a'] }])[0]?.name).toBe('')
+})
+
+test('packsFrom cuts a long name to 24 characters', () => {
+  expect(packsFrom([{ id: 'x', name: 'n'.repeat(40), skills: [] }])[0]?.name).toBe('n'.repeat(24))
+})
+
+test('packsFrom does not repeat a skill held twice in one pack', () => {
+  expect(packsFrom([{ id: 'x', name: 'n', skills: ['a', 'b', 'a'] }])[0]?.skills).toEqual(['a', 'b'])
+})
+
+// ------------------------------------------------------------ packToolOn
+
+test('every action but list and create answers an unknown pack with an error and leaves the list alone', () => {
+  const list = slots(pack('a', 'A', ['x']))
+  for (const action of ['rename', 'add', 'remove', 'set', 'delete']) {
+    const out = run(list, { action, pack: 'ghost', name: 'N', skills: ['x'] })
+    expect(out.isError).toBe(true)
+    expect(out.text).toBe('No pack "ghost".')
+    expect(out.list).toEqual(list)
+  }
+})
+
+test('a missing or blank pack reference asks for the id or name', () => {
+  for (const input of [{ action: 'delete' }, { action: 'delete', pack: '   ' }, { action: 'add', pack: 3, skills: [] }]) {
+    expect(run(slots(pack('a', 'A')), input).text).toBe('Name the pack by its id or exact name.')
+  }
+})
+
+test('an unknown action is refused and names the valid ones', () => {
+  const out = run(slots(), { action: 'explode' })
+  expect(out.isError).toBe(true)
+  expect(out.text).toContain('list, create, rename, add, remove, set, delete')
+  expect(run(slots(), {}).isError).toBe(true)
+})
+
+test('list says there are no packs, or lists each with its count', () => {
+  expect(run(slots(), { action: 'list' })).toMatchObject({ text: 'No skill packs yet.' })
+  expect(run(slots(pack('a', 'A'), pack('b', '')), { action: 'list' }).text).toBe(
+    'Skill packs (2 of 24):\n- id a, "A" (0): no skills\n- id b, unnamed (0): no skills',
+  )
+})
+
+test('create takes the first free slot, even after a gap, and refuses when all 24 are taken', () => {
+  const gap = slots(pack('a', 'A'))
+  gap[3] = pack('d', 'D')
+  const out = run(gap, { action: 'create', name: 'Fresh' }, [], 'n1')
+  expect(out.list[1]).toEqual({ id: 'n1', name: 'Fresh', skills: [] })
+  const full = Array.from({ length: 24 }, (_, i) => pack(`p${i}`, `P${i}`))
+  const refused = run(full, { action: 'create', name: 'More' })
+  expect(refused.isError).toBe(true)
+  expect(refused.list).toEqual(full)
+})
+
+test('create and rename refuse a name another pack has, after tidying it; renaming to its own name is fine', () => {
+  const list = slots(pack('a', 'Web work'), pack('b', 'Other'))
+  expect(run(list, { action: 'create', name: '  Web \n work ' }).text).toBe('A pack is already named "Web work".')
+  expect(run(list, { action: 'rename', pack: 'b', name: 'Web work' }).text).toBe('A pack is already named "Web work".')
+  const same = run(list, { action: 'rename', pack: 'a', name: 'Web work' })
+  expect(same.isError).toBeUndefined()
+  expect(same.list[0]?.name).toBe('Web work')
+})
+
+test('a name is case sensitive: "web work" is not "Web work"', () => {
+  expect(run(slots(pack('a', 'Web work')), { action: 'create', name: 'web work' }).isError).toBeUndefined()
+})
+
+test('rename with a blank or non-string name asks for a name', () => {
+  for (const name of ['', '  ', 5, undefined]) {
+    expect(run(slots(pack('a', 'A')), { action: 'rename', pack: 'a', name }).text).toBe('Give the pack a name.')
+  }
+})
+
+test('rename cuts the name to 24 characters', () => {
+  expect(run(slots(pack('a', 'A')), { action: 'rename', pack: 'a', name: 'z'.repeat(30) }).list[0]?.name).toBe('z'.repeat(24))
+})
+
+test('add stops at 99 skills and names the ones left out', () => {
+  const have = Array.from({ length: 98 }, (_, i) => `s${i}`)
+  const out = run(slots(pack('a', 'A', have)), { action: 'add', pack: 'a', skills: ['n1', 'n2', 'n3'] })
+  expect(out.list[0]?.skills).toHaveLength(99)
+  expect(out.list[0]?.skills.at(-1)).toBe('n1')
+  expect(out.text).toContain('Over the 99-skill limit, left out: n2, n3.')
+})
+
+test('create and set with more than 99 skills keep the first 99', () => {
+  const many = Array.from({ length: 120 }, (_, i) => `s${i}`)
+  expect(run(slots(), { action: 'create', name: 'Big', skills: many }).list[0]?.skills).toHaveLength(99)
+  const out = run(slots(pack('a', 'A', ['old'])), { action: 'set', pack: 'a', skills: many })
+  expect(out.list[0]?.skills).toHaveLength(99)
+  expect(out.list[0]?.skills).not.toContain('old')
+})
+
+test('add of a skill the pack holds says so and does not repeat it', () => {
+  const out = run(slots(pack('a', 'A', ['x'])), { action: 'add', pack: 'a', skills: ['x', 'y'] })
+  expect(out.list[0]?.skills).toEqual(['x', 'y'])
+  expect(out.text).toContain('Already in the pack: x.')
+})
+
+test('set replaces the skills, drops duplicates in the input and trims names', () => {
+  const out = run(slots(pack('a', 'A', ['old'])), { action: 'set', pack: 'a', skills: ['x', ' x ', 'y', 'x', '', 4] })
+  expect(out.list[0]?.skills).toEqual(['x', 'y'])
+  expect(out.isError).toBeUndefined()
+})
+
+test('set with an empty list empties the pack', () => {
+  expect(run(slots(pack('a', 'A', ['old'])), { action: 'set', pack: 'a', skills: [] }).list[0]?.skills).toEqual([])
+})
+
+test('add, remove and set need a list of skills', () => {
+  for (const action of ['add', 'remove', 'set']) {
+    for (const skills of [undefined, 'x', { 0: 'x' }]) {
+      const out = run(slots(pack('a', 'A')), { action, pack: 'a', skills })
+      expect(out.isError).toBe(true)
+      expect(out.text).toBe('Give the skills as a list of names.')
+    }
+  }
+})
+
+test('remove of skills the pack lacks names them and takes out the rest', () => {
+  const out = run(slots(pack('a', 'A', ['x', 'y'])), { action: 'remove', pack: 'a', skills: ['y', 'ghost'] })
+  expect(out.list[0]?.skills).toEqual(['x'])
+  expect(out.text).toContain('Not in the pack: ghost.')
+  const none = run(slots(pack('a', 'A', ['x'])), { action: 'remove', pack: 'a', skills: ['ghost'] })
+  expect(none.list[0]?.skills).toEqual(['x'])
+})
+
+test('remove still removes a skill the session no longer has', () => {
+  const out = run(slots(pack('a', 'A', ['gone'])), { action: 'remove', pack: 'a', skills: ['gone'] }, [{ name: 'other', description: '' }])
+  expect(out.list[0]?.skills).toEqual([])
+  expect(out.text).not.toContain('Not installed')
+})
+
+test('delete by id and by exact name both empty the slot and report the id; the other slots stay', () => {
+  const list = slots(pack('a', 'Alpha'), pack('b', 'Beta'))
+  const byId = run(list, { action: 'delete', pack: 'b' })
+  expect(byId.deleted).toBe('b')
+  expect(byId.list[1]).toBeNull()
+  expect(byId.list[0]?.id).toBe('a')
+  const byName = run(list, { action: 'delete', pack: 'Alpha' })
+  expect(byName.deleted).toBe('a')
+  expect(byName.list[0]).toBeNull()
+  expect(run(list, { action: 'delete', pack: 'alpha' }).isError).toBe(true)
+})
+
+test('an id wins over a name that looks like it, and an id never needs a unique name', () => {
+  const list = slots(pack('p1', 'Mine'), pack('b', 'p1'))
+  expect(run(list, { action: 'delete', pack: 'p1' }).deleted).toBe('p1')
+  const dup = slots(pack('a', 'Same'), pack('b', 'Same'))
+  expect(run(dup, { action: 'delete', pack: 'Same' }).text).toBe('Several packs are named "Same": use its id.')
+  expect(run(dup, { action: 'delete', pack: 'b' }).deleted).toBe('b')
+})
+
+test('a name that looks like an id of another pack is found by its name when no id matches', () => {
+  expect(run(slots(pack('a', 'b')), { action: 'delete', pack: 'b' }).deleted).toBe('a')
+})
+
+test('with the session list unknown, adding skills is refused; with one, the others are left out', () => {
+  const open = run(slots(), { action: 'create', name: 'N', skills: ['anything'] }, [])
+  expect(open.isError).toBe(true)
+  expect(open.text).toContain("The session's skill list could not be read")
+  expect(run(slots(pack('a', 'A')), { action: 'add', pack: 'a', skills: ['x'] }, []).isError).toBe(true)
+  expect(run(slots(pack('a', 'A')), { action: 'set', pack: 'a', skills: ['x'] }, []).isError).toBe(true)
+  // naming no skill needs no list: an empty pack, or one emptied
+  expect(run(slots(), { action: 'create', name: 'N' }, []).isError).toBeUndefined()
+  expect(run(slots(pack('a', 'A', ['x'])), { action: 'set', pack: 'a', skills: [] }, []).list[0]?.skills).toEqual([])
+  const known = run(slots(), { action: 'create', name: 'N', skills: ['anything', 'a'] }, [{ name: 'a', description: '' }])
+  expect(known.list[0]?.skills).toEqual(['a'])
+  expect(known.text).toContain('Not installed in this session, left out: anything.')
+})
+
+test('the pack tool does not change the list it was given', () => {
+  const list = slots(pack('a', 'A', ['x']))
+  const before = JSON.stringify(list)
+  run(list, { action: 'add', pack: 'a', skills: ['y'] })
+  run(list, { action: 'delete', pack: 'a' })
+  expect(JSON.stringify(list)).toBe(before)
+})
+
+// ------------------------------------------------------------ shortAbout
+
+test('shortAbout keeps a text of exactly 120 characters and cuts one of 121', () => {
+  const exact = 'word '.repeat(23) + 'abcde'
+  expect(exact).toHaveLength(120)
+  expect(shortAbout(exact)).toBe(exact)
+  const over = shortAbout(`${exact}x`)
+  expect(over.endsWith('…')).toBe(true)
+  expect(over.length).toBeLessThanOrEqual(120)
+})
+
+test('shortAbout cuts a text without spaces at the limit', () => {
+  expect(shortAbout('x'.repeat(300))).toBe(`${'x'.repeat(119)}…`)
+})
+
+test('shortAbout joins lines, and drops punctuation that would sit before the ellipsis', () => {
+  expect(shortAbout('a\n\nb\r\nc')).toBe('a b c')
+  const out = shortAbout(`${'word '.repeat(22)}end, and more words follow here`, 30)
+  expect(out).not.toMatch(/[\s.,;:]…$/)
+  expect(out.endsWith('…')).toBe(true)
+})
+
+test('shortAbout of blank text is empty and respects another limit', () => {
+  expect(shortAbout('  \n\t ')).toBe('')
+  expect(shortAbout('one two three four', 10).length).toBeLessThanOrEqual(10)
+})
+
+// ------------------------------------------------------------ command output in reports
+
+test('prose that only mentions tests is not command output', () => {
+  for (const text of [
+    'I wrote tests for the parser and they pass.',
+    'All tests passed, I ran the suite.',
+    'Added a test: it covers the edge.',
+    'Done. See the failing tests section above.',
+    'No errors.',
+  ]) {
+    expect(hasCommandOutput(text)).toBe(false)
+  }
+})
+
+test('summary lines count without a fence', () => {
+  for (const text of ['Result: 12 passed, 0 failed', 'tests: 5', 'pass=3', '3 errors found', 'process exited with status 1', 'exit code: 0']) {
+    expect(hasCommandOutput(text)).toBe(true)
+  }
+})
+
+test('a tilde fence counts, an empty fence too', () => {
+  expect(hasCommandOutput('~~~\nok\n~~~')).toBe(true)
+  expect(hasCommandOutput('``` ```')).toBe(true)
+})
+
+test('a number inside a word is not a summary count', () => {
+  expect(hasCommandOutput('see v2tests and abc3 errors')).toBe(false)
+})
+
+test('only a finished implementer or tester report without output is bare', () => {
+  const prose = 'All done, tests pass.'
+  expect(isBareReport('implementer', 'done', prose)).toBe(true)
+  expect(isBareReport('tester', 'done', prose)).toBe(true)
+  expect(isBareReport('reviewer', 'done', prose)).toBe(false)
+  expect(isBareReport('explorer', 'done', prose)).toBe(false)
+  expect(isBareReport('implementer', 'running', prose)).toBe(false)
+  expect(isBareReport('implementer', 'done', undefined)).toBe(false)
+  expect(isBareReport('implementer', 'done', '  \n ')).toBe(false)
+  expect(isBareReport('implementer', 'done', '```\n1 pass\n```')).toBe(false)
+})
+
+test('a pasted summary line without a fence is not bare', () => {
+  expect(isBareReport('tester', 'done', 'Run: 571 pass, 0 fail')).toBe(false)
+})
+
+test('the bare report note names the role and the first eight characters of the id', () => {
+  expect(bareReportNote(row({ id: 'implementer-1' }))).toBe('agent-team: implementer implemen reported without command output; ask for it before accepting.')
+})
+
+// ------------------------------------------------------------ context, rounds, compaction
+
+test('contextNote is silent below 85, amber from 85, red from 95, and silent when the percent is unknown', () => {
+  expect(contextNote(undefined)).toBeUndefined()
+  expect(contextNote(0)).toBeUndefined()
+  expect(contextNote(84.4)).toBeUndefined()
+  expect(contextNote(85)).toContain('(amber)')
+  expect(contextNote(94.9)).toContain('(amber)')
+  expect(contextNote(95)).toContain('(red)')
+  expect(contextNote(100)).toContain('(red)')
+  expect(contextNote(130)).toContain('(red)')
+})
+
+test('contextNote rounds the percent it shows', () => {
+  expect(contextNote(85.4)).toContain('Context at 85%')
+  expect(contextNote(94.6)).toContain('Context at 95%')
+})
+
+test('compactNotes gives nothing for no loaded skills and no rounds', () => {
+  expect(compactNotes(EMPTY)).toEqual([])
+  expect(compactNotes({ ...EMPTY, loaded: [] })).toEqual([])
+  expect(compactNotes({ ...EMPTY, agents: [row({ rounds: 0 }), row({ id: 'x', rounds: undefined })] })).toEqual([])
+})
+
+test('compactNotes leaves out rounds of agents outside the team', () => {
+  const other = row({ id: 'other-1', type: 'general-purpose', rounds: 3 })
+  expect(compactNotes({ ...EMPTY, agents: [other] })).toEqual([])
+})
+
+test('compactNotes lists each team agent in a round, and the loaded skills first', () => {
+  const notes = compactNotes({
+    ...EMPTY,
+    loaded: ['a', 'b'],
+    agents: [row({ rounds: 2 }), row({ id: 'tester-1', type: 'agent-team:tester', role: 'tester', rounds: 4 })],
+  })
+  expect(notes).toHaveLength(3)
+  expect(notes[0]).toContain('Skills loaded before compaction: a, b.')
+  expect(notes[1]).toBe('agent-team: implementer implemen is on fix round 2 of 5.')
+  expect(notes[2]).toContain('tester tester-1 is on fix round 4 of 5.')
+})
+
+test('roundNote counts the next round, from 1 for an agent never woken', () => {
+  expect(roundNote(row({}))).toContain('starts fix round 1 of 5')
+  expect(roundNote(row({ rounds: 4 }))).toContain('starts fix round 5 of 5')
+})
+
+test('teamRowAddressed finds a team agent by id or name and nobody else', () => {
+  const agents = [row({ name: 'builder' }), row({ id: 'g-1', type: 'general-purpose', name: 'gp' })]
+  expect(teamRowAddressed(agents, 'implementer-1')?.id).toBe('implementer-1')
+  expect(teamRowAddressed(agents, 'builder')?.id).toBe('implementer-1')
+  expect(teamRowAddressed(agents, 'gp')).toBeUndefined()
+  expect(teamRowAddressed(agents, '')).toBeUndefined()
+  expect(teamRowAddressed(agents, 7)).toBeUndefined()
+})

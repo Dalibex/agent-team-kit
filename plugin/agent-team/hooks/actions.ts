@@ -2,17 +2,18 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, SessionMeasureInput, UiPressArgument } from 'claude-code'
-import type { AgentRow, ForegroundJob, Pack, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail } from '../types'
+import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail } from '../types'
 import { ciFinished, opsOf, readGit } from './github'
 import { classify, progressOf } from './jobs'
-import { extendTrail, newWarnings, pruneWarned, resetText, trailFrom, usageOf, windowName } from './usage'
-import { t, tn } from './i18n'
-import { planInstall, planRemove } from './rules'
+import { contextLimitOf, contextOfUsage, extendTrail, newWarnings, pruneWarned, resetText, trailFrom, usageOf, windowName } from './usage'
+import { lang, t, tn } from './i18n'
+import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT } from './rules'
 import type { UpdateRecord } from './update'
 import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
-import { ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_SIZE, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withRows, withShell } from './state'
-import type { CardId, GitOperation, Ran, ShellCall } from './state'
+import { NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
+import type { SetupState } from '../types'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
 
@@ -38,6 +39,14 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
+const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
+const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
+const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, NO_IDS)
+const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
+const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
+const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
+const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
+const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
 
 /** Pins one line under the prompt with what is alive; clears it when idle. */
 export async function refreshStatus($: EngineInterface): Promise<void> {
@@ -522,7 +531,7 @@ export async function showSkills($: EngineInterface, view: SkillView): Promise<v
   await update($, expanded, list => list.filter(one => !one.startsWith(PACK_DELETE_PREFIX)))
   if (before.kind === 'pack' && !(view.kind === 'pack' && view.id === before.id)) {
     const left = (await read($, packs)).find(one => one?.id === before.id) ?? null
-    if (left !== null && cleanPackName(left.name) === '' && left.skills.every(one => one === null)) {
+    if (left !== null && cleanPackName(left.name) === '' && left.skills.length === 0) {
       await changePacks($, list => list.map(one => (one?.id === left.id ? null : one)))
     } else if (left !== null && cleanPackName(left.name) !== left.name) {
       await setPackName($, left.id, left.name, true)
@@ -534,14 +543,42 @@ export async function showSkills($: EngineInterface, view: SkillView): Promise<v
 const PACK_DELETE_PREFIX = packDeleteAsk('')
 
 /**
+ * The packs the store holds: the compact key, or, before anything wrote it,
+ * the 0.9.3 key read through packsFrom and copied to the compact one. The old
+ * key is never written again, so a window still on 0.9.3 changes only its own
+ * copy. Undefined when neither holds packs; a failed read rejects.
+ */
+export async function readPacks($: EngineInterface): Promise<(Pack | null)[] | undefined> {
+  const stored = await $.store.get(PACKS_KEY)
+  if (stored !== undefined) return packsFrom(stored)
+  const old = await $.store.get(OLD_PACKS_KEY)
+  if (old === undefined) return undefined
+  const moved = packsFrom(old)
+  await quietly($.store.set(PACKS_KEY, moved))
+
+  return moved
+}
+
+// The pack changes of this window, one at a time, the pane's and the model's tool's alike:
+// each reads the store after the last one wrote it. A module variable: a reload starts it over, harmlessly.
+let packQueue: Promise<void> = Promise.resolve()
+
+/**
  * Applies one change to the packs over what the store holds now, not over
  * this session's copy, so a pack another window made or changed meanwhile is
  * kept; the session's copy takes the result. A store that cannot be read keeps
  * the change in this session alone.
  */
-async function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<void> {
-  const stored = await $.store.get(PACKS_KEY).then(
-    value => ({ isRead: true, list: value === undefined ? undefined : packsFrom(value) }),
+function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<void> {
+  const done = packQueue.then(() => applyPacks($, change))
+  packQueue = done.catch(() => undefined)
+
+  return done
+}
+
+async function applyPacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<void> {
+  const stored = await readPacks($).then(
+    list => ({ isRead: true, list }),
     () => ({ isRead: false, list: undefined }),
   )
   const next = change(stored.list ?? (await read($, packs)))
@@ -553,7 +590,7 @@ async function changePacks($: EngineInterface, change: (list: (Pack | null)[]) =
 export async function createPack($: EngineInterface, index: number): Promise<void> {
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-  const made: Pack = { id, name: '', skills: Array.from({ length: PACK_SIZE }, () => null) }
+  const made: Pack = { id, name: '', skills: [] }
   await changePacks($, list => {
     const free = list[index] === null ? index : list.indexOf(null)
 
@@ -572,11 +609,18 @@ export async function setPackName($: EngineInterface, id: string, typed: string,
   await changePacks($, list => list.map(one => (one?.id === id ? { ...one, name } : one)))
 }
 
-/** Puts a skill in one of a pack's slots, or empties it. */
-export async function setPackSkill($: EngineInterface, id: string, slot: number, name: string | null): Promise<void> {
-  await changePacks($, list =>
-    list.map(one => (one?.id === id ? { ...one, skills: one.skills.map((s, i) => (i === slot ? name : s)) } : one)),
-  )
+/**
+ * Puts `next` in the place of `old` in a pack, adds it when `old` is null or
+ * gone, or takes `old` out; by name, on what the store holds now, so a list
+ * another window or the model's tool changed meanwhile is not shifted.
+ */
+export async function setPackSkill($: EngineInterface, id: string, old: string | null, next: string | null): Promise<void> {
+  await changePacks($, list => list.map(one => (one?.id === id ? { ...one, skills: withPackSkill(one.skills, old, next) } : one)))
+}
+
+/** Shows a page of the open pack's slots, the one the button names: the render keeps it within range. */
+export async function turnPackPage($: EngineInterface, page: number): Promise<void> {
+  await update($, skillView, v => (v.kind === 'pack' ? { ...v, page: Math.max(0, page) } : v))
 }
 
 /** Picks a pack for the prompts to come, or unpicks it; the project keeps the choice. */
@@ -595,11 +639,56 @@ export async function deletePack($: EngineInterface, id: string): Promise<void> 
   }
   await update($, expanded, list => list.filter(one => one !== ask))
   await changePacks($, list => list.map(one => (one?.id === id ? null : one)))
+  await forgetPack($, id)
+  await showSkills($, PACKS_VIEW)
+}
+
+/** What goes with a deleted pack: its pick, for this project. */
+async function forgetPack($: EngineInterface, id: string): Promise<void> {
   if ((await read($, armedPacks)).includes(id)) {
     await update($, armedPacks, list => list.filter(one => one !== id))
     await quietly(saveArmed($))
   }
-  await showSkills($, PACKS_VIEW)
+}
+
+/**
+ * Serves the model's pack tool: the same packs, store and helpers as the pane,
+ * so the pane shows the change at once and a pack another window changed is
+ * kept. A pack open in the pane when the tool deletes it closes.
+ */
+export async function runPackTool($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const named = Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string') : []
+  // A list that could not be read counts as unknown: the tool then refuses to add rather than take any name.
+  const isListed = named.length === 0 || (await ensureChoices($, named).then(() => true, () => false))
+  const installed = isListed ? await read($, choices) : []
+  const at = await $.clock.now()
+  const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  if (input.action === 'list') {
+    const stored = await readPacks($).catch(() => undefined)
+    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id)
+    // The plugins that are off here go with the list, so a fit can be asked for with enable.
+    if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
+    const off = (await read($, plugins)).off
+    const offText = off.length === 0 ? [] : ['Skill plugins off here (enable asks the person):', ...off.map(p => `- ${p.id}: ${p.skills.join(', ')}`)]
+
+    return { text: [outcome.text, ...offText].join('\n'), isError: false }
+  }
+  // Set inside the change, which runs over what the store holds then.
+  const made: { outcome?: PackToolOutcome } = {}
+  await changePacks($, list => {
+    made.outcome = packToolOn(list, input, installed, id)
+
+    return made.outcome.list
+  })
+  const outcome = made.outcome
+  if (outcome === undefined) return { text: 'The packs could not be read.', isError: true }
+  if (outcome.deleted !== undefined) {
+    await forgetPack($, outcome.deleted)
+    const shown = await read($, skillView)
+    if (shown.kind === 'pack' && shown.id === outcome.deleted) await update($, skillView, () => PACKS_VIEW)
+  }
+
+  return { text: outcome.text, isError: outcome.isError === true }
 }
 
 /**
@@ -643,14 +732,18 @@ export async function toggleSkillEdit($: EngineInterface): Promise<void> {
   await update($, expanded, list => (isEditing ? list.filter(one => one !== SKILLS_EDIT) : [...list, SKILLS_EDIT]))
 }
 
-/** Opens a slot's picker on its groups, the choices read afresh: a loose slot's, or one of a pack's. */
-export async function openPicker($: EngineInterface, slot: number, pack?: string): Promise<void> {
+/**
+ * Opens a slot's picker on its groups, the choices read afresh: a loose slot's,
+ * or one of a pack's, with the skill it holds (`name`), which a pick replaces.
+ */
+export async function openPicker($: EngineInterface, slot: number, pack?: string, name?: string): Promise<void> {
   await quietly(loadChoices($))
-  await update($, picker, () => ({ slot, ...(pack === undefined ? {} : { pack }), page: 0 }))
+  await update($, picker, () => ({ slot, ...packOf({ pack, name }), page: 0 }))
 }
 
-/** The pack a picker fills, kept as it steps between groups and pages. */
-const packOf = (p: { pack?: string }): { pack?: string } => (p.pack === undefined ? {} : { pack: p.pack })
+/** The pack a picker fills and the skill it replaces, kept as it steps between groups and pages. */
+const packOf = (p: { pack?: string; name?: string }): { pack?: string; name?: string } =>
+  p.pack === undefined ? {} : { pack: p.pack, ...(p.name === undefined ? {} : { name: p.name }) }
 
 /** One step back in the picker: from a group's skills to the groups, from the groups out. */
 export async function pickerBack($: EngineInterface): Promise<void> {
@@ -672,9 +765,9 @@ export async function choose($: EngineInterface, name: string | null): Promise<v
   const open = await read($, picker)
   if (open === null) return
   if (open.pack === undefined) await setSlot($, open.slot, name)
-  else if (name === null || !(await read($, packs)).find(one => one?.id === open.pack)?.skills.some((n, i) => n === name && i !== open.slot)) {
+  else if (name === null || name === open.name || !(await read($, packs)).find(one => one?.id === open.pack)?.skills.includes(name)) {
     // A skill the pack holds in another slot does not go in twice.
-    await setPackSkill($, open.pack, open.slot, name)
+    await setPackSkill($, open.pack, open.name ?? null, name)
   }
   await update($, picker, () => null)
 }
@@ -914,12 +1007,58 @@ export function scheduleGit($: EngineInterface, remote: boolean, delayMs = 2500)
   })
 }
 
+// The model window the context limit was last read for: it is read again for another window and after a compaction.
+// A module variable: a reload reads it once more, harmlessly.
+let limitReadFor: number | undefined
+
+/**
+ * What the context is measured against now (contextLimitOf), read off the
+ * engine's own summary breakdown (an estimate: no request is made), once per
+ * model window; the last one known meanwhile, or when it cannot be read.
+ */
+async function contextLimitNow($: EngineInterface, window: number, known: ContextLimit | undefined): Promise<ContextLimit | undefined> {
+  if (limitReadFor === window) return known
+  const breakdown = await $.session.usage({ breakdown: 'summary' }).then(
+    figures => figures.context.breakdown,
+    () => undefined,
+  )
+  if (breakdown === undefined) return known
+  limitReadFor = window
+
+  return contextLimitOf(breakdown, window)
+}
+
+/**
+ * The main session's context percent as of now, against the limit last read:
+ * the engine is asked again, so a compaction since the last measurement is
+ * seen (no figure until the next response). Falls back to the last measurement.
+ */
+export async function contextPercentNow($: EngineInterface): Promise<number | undefined> {
+  const kept = (await read($, usage)).context
+  const now = await $.session.usage().then(
+    figures => figures.context,
+    () => undefined,
+  )
+
+  return now === undefined ? kept?.percent : contextOfUsage(now, kept?.limit).percent
+}
+
+/** A compaction empties the context: its figures wait for the next measurement, as the engine's do, which reads the limit again. */
+export async function forgetContext($: EngineInterface): Promise<void> {
+  limitReadFor = undefined
+  await update($, usage, u =>
+    u.context === undefined ? u : { ...u, context: { window: u.context.window, ...(u.context.limit === undefined ? {} : { limit: u.context.limit }) } },
+  )
+}
+
 /** Takes the engine's figures: keeps them for the pane and warns once per threshold crossed. */
 export async function takeUsage($: EngineInterface, figures: Pick<SessionMeasureInput, 'rateLimits' | 'context'>) {
   const at = await $.clock.now()
   // The trail outlives the session: a new one picks it up from the store.
-  const before = (await read($, usage)).trail ?? (await $.store.get(TRAIL_KEY).then(trailFrom, () => undefined))
-  const reading = usageOf(figures, at)
+  const kept = await read($, usage)
+  const before = kept.trail ?? (await $.store.get(TRAIL_KEY).then(trailFrom, () => undefined))
+  const limit = await contextLimitNow($, figures.context.window, kept.context?.limit)
+  const reading = usageOf(figures, at, limit)
   const trail = extendTrail(before, reading.windows.find(w => w.kind === 'five_hour'), at)
   const taken = trail === undefined ? reading : { ...reading, trail }
   await update($, usage, () => taken)
@@ -1113,7 +1252,7 @@ async function pruneBackups($: EngineInterface, path: string): Promise<void> {
  * copied next to itself first, and a symbolic link is written through to what
  * it leads to.
  */
-export async function changeRules($: EngineInterface, mode: 'install' | 'remove'): Promise<string> {
+export async function changeRules($: EngineInterface, mode: 'install' | 'remove' | 'slim' | 'slimPreview'): Promise<string> {
   const path = await claudeMdPath($)
   if (path === undefined) return t('rules.noPlace')
   let backup: string | undefined
@@ -1123,12 +1262,16 @@ export async function changeRules($: EngineInterface, mode: 'install' | 'remove'
     const real = stat?.isLink === true && stat.realPath !== undefined ? stat.realPath : path
     const file = exists ? await readFile($, real) : undefined
     if (file !== undefined && !file.isUtf8) return t('rules.notUtf8', { path })
-    const plan = mode === 'install' ? planInstall(file?.text) : planRemove(file?.text)
+    const isSlim = mode === 'slim' || mode === 'slimPreview'
+    const plan = mode === 'install' ? planInstall(file?.text) : isSlim ? planSlim(file?.text) : planRemove(file?.text)
     if (plan.kind === 'malformed') return t('rules.malformed', { path, why: t(`rules.why.${plan.why}`) })
-    if (plan.kind === 'current') return t('rules.current', { path })
-    if (plan.kind === 'none') return t('rules.none', { path })
+    if (plan.kind === 'current') return t(isSlim ? 'rules.slimCurrent' : 'rules.current', { path })
+    if (plan.kind === 'none') return t(isSlim ? 'rules.slimNone' : 'rules.none', { path })
     if (plan.kind === 'marker') return t('rules.marker', { path })
     if (plan.kind === 'legacy') return t('rules.legacy', { path, line: plan.line, heading: plan.heading })
+    // The person sees what goes in before anything is written: a second command writes it.
+    const edited = isSlim && plan.kind === 'replace' && plan.isEdited ? ` ${t('rules.slimEdited')}` : ''
+    if (mode === 'slimPreview') return `${t('rules.slimPreview', { path, text: SLIM_TEXT })}${edited}`
     const lead = file?.bom === true ? '﻿' : ''
     if (file !== undefined) {
       const name = await freeBackup($, path)
@@ -1138,9 +1281,9 @@ export async function changeRules($: EngineInterface, mode: 'install' | 'remove'
     await $.fs.write(real, `${lead}${plan.text}`)
     await pruneBackups($, path)
     const done = { create: 'rules.created', append: 'rules.appended', replace: 'rules.replaced', remove: 'rules.removed' } as const
-    const key = plan.kind === 'replace' && plan.isEdited ? 'rules.replacedEdited' : done[plan.kind]
+    const key = isSlim ? 'rules.slimmed' : plan.kind === 'replace' && plan.isEdited ? 'rules.replacedEdited' : done[plan.kind]
 
-    return t(key, { path, backup: backup ?? '' })
+    return `${t(key, { path, backup: backup ?? '' })}${isSlim ? edited : ''}`
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
 
@@ -1210,25 +1353,26 @@ type ClaudeRun = { exitCode: number; stdout: string; stderr: string }
  * `.cmd` shim that cannot be started by name: a start that fails before the
  * timeout is tried once more through `cmd.exe`. A timeout is not retried.
  */
-async function runClaude($: EngineInterface, args: readonly string[]): Promise<ClaudeRun> {
+async function runClaude($: EngineInterface, args: readonly string[], cwd?: string): Promise<ClaudeRun> {
   const startedAt = await $.clock.now()
+  const init = { timeoutMs: UPDATE_STEP_MS, ...(cwd === undefined ? {} : { cwd }) }
   try {
-    return await $.process.run(['claude', ...args], { timeoutMs: UPDATE_STEP_MS })
+    return await $.process.run(['claude', ...args], init)
   } catch (error) {
     const isWindows = (await $.env.get('OS').catch(() => undefined)) === 'Windows_NT'
     const isTimeout = (await $.clock.now()) - startedAt >= UPDATE_STEP_MS
     if (!isWindows || isTimeout) throw error
 
-    return $.process.run(['cmd.exe', '/d', '/s', '/c', 'claude', ...args], { timeoutMs: UPDATE_STEP_MS })
+    return $.process.run(['cmd.exe', '/d', '/s', '/c', 'claude', ...args], init)
   }
 }
 
 /** The first line a failed step wrote: its error output's, else its output's, else its exit code. */
-const firstLineOf = (ran: ClaudeRun): string =>
+const firstLineOf = (ran: ClaudeRun, fallback = t('update.now.exit', { code: ran.exitCode })): string =>
   [ran.stderr, ran.stdout]
     .flatMap(text => text.split(/\r?\n/))
     .map(line => line.trim())
-    .find(line => line !== '') ?? t('update.now.exit', { code: ran.exitCode })
+    .find(line => line !== '') ?? fallback
 
 // One update at a time: a second press, or the command while the button's runs, does nothing.
 // A module variable for the guard (two presses can land before the atom is read), the atom for the chip.
@@ -1320,4 +1464,252 @@ export async function pressUpdateNow($: EngineInterface): Promise<void> {
   const done = await updateNow($)
   $.ui.toast(done.text, { timeoutMs: 10_000 })
   if (done.shouldReload) reloadPlugins($)
+}
+
+// ------------------------------------------------------------ plugins turned off here
+
+/** A folder's entries, none when it cannot be listed. */
+function entriesOf($: EngineInterface, path: string) {
+  return $.fs.list(path).catch(() => [])
+}
+
+/** The skills a plugin's files hold: each `skills/<folder>/SKILL.md`, by its frontmatter name, else the folder's. */
+async function skillsOnDisk($: EngineInterface, path: string): Promise<string[]> {
+  const folders = (await entriesOf($, `${path}/skills`)).filter(entry => entry.kind === 'dir')
+  const names: string[] = []
+  for (const folder of folders) {
+    const text = await $.fs.read(`${path}/skills/${folder.name}/SKILL.md`).catch(() => undefined)
+    if (text !== undefined) names.push(skillNameOf(text) ?? folder.name)
+  }
+
+  return names
+}
+
+/** The plugins synced from the person's account: one folder per plugin in each bucket, named in its manifest, `name@synced`. */
+async function syncedPlugins($: EngineInterface, config: string): Promise<InstalledPlugin[]> {
+  const found: InstalledPlugin[] = []
+  for (const bucket of await entriesOf($, `${config}/plugins/synced`)) {
+    if (bucket.kind !== 'dir' || bucket.name.startsWith('.')) continue
+    for (const one of await entriesOf($, `${config}/plugins/synced/${bucket.name}`)) {
+      if (one.kind !== 'dir' || one.name.startsWith('.')) continue
+      const path = `${config}/plugins/synced/${bucket.name}/${one.name}`
+      const name = await $.fs.read(`${path}/.claude-plugin/plugin.json`).then(pluginNameOf, () => undefined)
+      // A name that is not a plugin id never reaches `claude plugin enable`, which may run through cmd.exe.
+      if (name !== undefined && PLUGIN_ID.test(`${name}@synced`)) found.push({ id: `${name}@synced`, name, path })
+    }
+  }
+
+  return found
+}
+
+/**
+ * Reads which installed skill plugins are on and off for this session: the
+ * installs listed in `installed_plugins.json` and the synced ones, the skills
+ * their files hold, and `enabledPlugins` merged from the user's, the
+ * project's and the local settings. Nothing is written.
+ */
+export async function readPlugins($: EngineInterface): Promise<void> {
+  const config = await configDir($)
+  if (config === undefined) return
+  const root = (await read($, cwd)) || ((await $.session.root().catch(() => '')) ?? '')
+  const listed = await $.fs.read(`${config}/plugins/installed_plugins.json`).then(
+    text => installedFrom(JSON.parse(text), root),
+    () => [],
+  )
+  const all = [...listed, ...(await syncedPlugins($, config)).filter(p => !listed.some(l => l.id === p.id))]
+  const withSkills = []
+  for (const plugin of all) withSkills.push({ ...plugin, skills: await skillsOnDisk($, plugin.path) })
+  const layers = []
+  for (const source of ['user', 'project', 'local'] as const) layers.push(await $.settings.read({ source }).catch(() => ({})))
+  const session = (await read($, choices)).map(c => c.name)
+  await update($, plugins, () => pluginsSeen(withSkills, enabledFrom(layers), session))
+}
+
+/**
+ * The pack tool's `enable`: never enables anything itself. It checks the
+ * plugin is installed and raises the pane's card, where the person's press is
+ * the OK; the answer tells the model to wait.
+ */
+export async function requestEnable($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError?: true }> {
+  if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
+  const seen = await read($, plugins)
+  const target = enableTargetOf(input, [...seen.on, ...seen.off.map(p => p.id)])
+  if ('error' in target) return { text: target.error, isError: true }
+  if (seen.on.includes(target.plugin)) return { text: `${target.plugin} is already on here.` }
+  await update($, enableAsks, asks => [
+    ...asks.filter(a => a.plugin !== target.plugin),
+    { plugin: target.plugin, scope: target.scope, state: 'asked' as const },
+  ])
+
+  return { text: enableAskedText(target.plugin, target.scope) }
+}
+
+// One enable at a time: `claude plugin` writes the same settings files.
+let isEnabling = false
+
+/**
+ * Enables a plugin, the person having pressed Enable (on the card, the
+ * Inactive pack or a pack): `claude plugin enable` in the project's folder,
+ * then a reload of the plugins. A failure stays on the card; success leaves
+ * the model a note for the next prompt.
+ */
+export async function enablePlugin($: EngineInterface, plugin: string, scope: EnableScope): Promise<void> {
+  if (isEnabling || !PLUGIN_ID.test(plugin) || (scope !== 'local' && scope !== 'user')) return
+  isEnabling = true
+  const mark = (state: EnableAsk['state'], error?: string) =>
+    update($, enableAsks, asks => [
+      ...asks.filter(a => a.plugin !== plugin),
+      { plugin, scope, state, ...(error === undefined ? {} : { error }) },
+    ])
+  try {
+    await mark('running')
+    const root = (await read($, cwd)) || undefined
+    let ran: ClaudeRun
+    try {
+      ran = await runClaude($, ['plugin', 'enable', plugin, '--scope', scope], root)
+    } catch (error) {
+      await mark('failed', error instanceof Error ? error.message : String(error))
+
+      return
+    }
+    if (ran.exitCode !== 0) {
+      await mark('failed', firstLineOf(ran, t('enable.exit', { code: ran.exitCode })))
+
+      return
+    }
+    await update($, enableAsks, asks => asks.filter(a => a.plugin !== plugin))
+    await update($, enableNotes, notes => [...notes, enabledNote(plugin, scope, true)])
+    $.ui.toast(t('enable.done', { plugin, scope }), { timeoutMs: 8000 })
+    await quietly(readPlugins($))
+    // In a dispatch of its own: the reload may swap this code out. Refused, the person is asked to type it.
+    $.clock.after(0, () => {
+      void $.command.run({ command: 'reload-plugins' }).catch(async () => {
+        const before = enabledNote(plugin, scope, true)
+        await quietly(update($, enableNotes, notes => notes.map(n => (n === before ? enabledNote(plugin, scope, false) : n))))
+        $.ui.toast(t('enable.reload', { plugin }), { timeoutMs: 10_000 })
+      })
+    })
+  } finally {
+    isEnabling = false
+  }
+}
+
+/** The person's No on the card: the request goes, and the model hears so on the next prompt. */
+export async function declineEnable($: EngineInterface, plugin: string): Promise<void> {
+  await update($, enableAsks, asks => asks.filter(a => a.plugin !== plugin))
+  await update($, enableNotes, notes => [...notes, `The person declined enabling ${plugin}.`])
+}
+
+// ------------------------------------------------------------ the Project tab and the project's setup
+
+/** The Project tab's files and folders, each with whether it is there. */
+export async function readConfigPaths($: EngineInterface): Promise<void> {
+  const config = await configDir($)
+  const root = (await read($, cwd)) || ((await $.session.root().catch(() => '')) ?? '')
+  const paths: ConfigPath[] = []
+  for (const one of configPathsOf(config, root)) paths.push({ ...one, exists: await $.fs.exists(one.path).catch(() => false) })
+  if (config !== undefined) {
+    // The store's own file is named by the plugin and its marketplace; backups beside it are left out.
+    const dir = `${config}/plugins/store`
+    for (const entry of await entriesOf($, dir)) {
+      if (/^agent-team_.*\.json$/.test(entry.name)) paths.push({ group: 'store', path: `${dir}/${entry.name}`, exists: true })
+    }
+  }
+  await update($, configPaths, () => paths)
+}
+
+/** SHA-256 of a text, in hex. */
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** The project's fingerprint: its root manifests that exist, name and content, and the names of its `.sln` files. */
+export async function projectFingerprint($: EngineInterface, root: string): Promise<string> {
+  const base = root.replace(/[\\/]+$/, '')
+  const files: { name: string; text: string }[] = []
+  for (const name of MANIFESTS) {
+    const text = await $.fs.read(`${base}/${name}`).catch(() => undefined)
+    // Setup itself may write these: that they exist counts, not what they say.
+    if (text !== undefined) files.push({ name, text: (PRESENCE_ONLY as readonly string[]).includes(name) ? '' : text })
+  }
+  for (const entry of await entriesOf($, base === '' ? '/' : base)) if (entry.kind === 'file' && entry.name.endsWith('.sln')) files.push({ name: entry.name, text: '' })
+
+  return sha256(fingerprintText(files))
+}
+
+/** Reads where this project's setup stands; an interactive start shows the card when it is new or changed. */
+export async function checkSetup($: EngineInterface, root: string, isInteractive: boolean): Promise<void> {
+  const fingerprint = await projectFingerprint($, root)
+  const record = await $.store.get(SETUP_KEY).then(book => setupBookFrom(book)[projectKeyOf(root)], () => undefined)
+  const state = setupStateOf(fingerprint, record)
+  await update($, setup, () => state)
+  await update($, setupCard, () => isInteractive && (state.kind === 'new' || state.kind === 'changed'))
+}
+
+/** Writes this project's setup record, over what the store holds now. */
+async function recordSetup($: EngineInterface, change: (record: SetupRecord | undefined, fingerprint: string, at: number) => SetupRecord): Promise<SetupState> {
+  const root = (await read($, cwd)) || ((await $.session.root().catch(() => '')) ?? '')
+  const fingerprint = await projectFingerprint($, root)
+  const at = await $.clock.now()
+  const key = projectKeyOf(root)
+  const book = await $.store.get(SETUP_KEY).then(setupBookFrom, () => ({}) as Record<string, SetupRecord>)
+  const record = change(book[key], fingerprint, at)
+  await quietly($.store.set(SETUP_KEY, { ...book, [key]: record }))
+
+  return setupStateOf(fingerprint, record)
+}
+
+/**
+ * "Set up": the fixed prompt goes to Claude as the person's, and once it is
+ * taken the fingerprint is kept (setup's own edits to README, AGENTS and
+ * CLAUDE count by presence only). A prompt that is refused keeps nothing and
+ * says why on the card.
+ */
+export async function runSetup($: EngineInterface): Promise<void> {
+  await update($, setupCard, () => false)
+  await update($, setupError, () => '')
+  try {
+    await $.prompt.submit({ text: setupPrompt(lang), asUser: true })
+  } catch (error) {
+    await update($, setupError, () => t('setup.failed', { reason: error instanceof Error ? error.message : String(error) }))
+    await update($, setupCard, () => true)
+
+    return
+  }
+  const state = await recordSetup($, (_, fingerprint, at) => ({ fingerprint, at }))
+  await update($, setup, () => state)
+  $.ui.toast(t('setup.sent'), { timeoutMs: 6000 })
+}
+
+/** Remembers, per skill, whether its file runs it in a fork (it acts each time) or only adds instructions. */
+export async function noteSkillKind($: EngineInterface, skill: string, frontmatter: Record<string, unknown>, hasProblem: boolean): Promise<void> {
+  // A frontmatter that could not be read says nothing: the skill stays unknown, and unknown is never blocked.
+  if (hasProblem) return
+  const kind = frontmatter.context === 'fork' ? 'fork' : 'inline'
+  await update($, skillKinds, kinds => (kinds[skill] === kind ? kinds : { ...kinds, [skill]: kind }))
+}
+
+/** "Not now": this fingerprint is not offered again; a later change is. */
+export async function dismissSetup($: EngineInterface): Promise<void> {
+  await update($, setupCard, () => false)
+  const state = await recordSetup($, (record, fingerprint, at) => ({ ...(record ?? { fingerprint: '', at }), dismissedFingerprint: fingerprint }))
+  await update($, setup, () => state)
+}
+
+// ------------------------------------------------------------ the lead's own context
+
+/**
+ * What a new conversation (a start, a /clear, a compaction) tells the main
+ * session: the team rules in full when the person's CLAUDE.md lacks them, the
+ * effort of each role the person moved, and the rule on rerunning tests.
+ */
+export async function leadContext($: EngineInterface): Promise<string> {
+  const path = await claudeMdPath($)
+  const text = path === undefined ? undefined : await $.fs.read(path).catch(() => undefined)
+  // Only a block the person slimmed asks the plugin for the rules: no block, `rules off` or an older or edited one get none.
+  const lines = [...(hasSlimRules(text) ? [RULES_TEXT, ''] : []), ...effortLines(await read($, models)), TESTS_RULE]
+
+  return lines.join('\n')
 }

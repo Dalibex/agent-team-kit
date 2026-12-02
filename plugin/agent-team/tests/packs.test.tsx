@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { armedBookFrom, packsFrom, pickedSkills, projectKeyOf, slotsFrom, withArmed } from '../hooks/state'
+import { armedBookFrom, contextFor, packsFrom, pickedSkills, projectKeyOf, shortAbout, slotsFrom, withArmed, withPackSkill } from '../hooks/state'
 import { boot as bootAt, PANE, shows } from './support'
 
 
@@ -94,9 +94,9 @@ test('picks stored for the project ride along with its prompts', async ($, on) =
   expect(context).toHaveLength(2)
   expect(context[0]).toContain('"code-review"')
   // the pack offers what the loose pick does not already load
-  expect(context[1]).toContain('"UrbanPulse": "urbanpulse-dev:urbanpulse-dev"')
+  expect(context[1]).toContain('- "UrbanPulse":\n  - "urbanpulse-dev:urbanpulse-dev"\n')
   expect(context[1]).not.toContain('"code-review"')
-  expect(context[1]).toContain('only the ones this request needs')
+  expect(context[1]).toContain('when in doubt, load it')
 })
 
 test('a stored pick whose slot or pack is gone is dropped', async ($, on) => {
@@ -129,16 +129,16 @@ test('a skill the session no longer has is left out of the prompt', async ($, on
 // ------------------------------------------------------------ the pure logic
 
 test('packs read back from anything the store held', () => {
-  expect(packsFrom(undefined)).toHaveLength(12)
+  expect(packsFrom(undefined)).toHaveLength(24)
   expect(packsFrom('nope').every(p => p === null)).toBe(true)
   const [one, two] = packsFrom([{ id: 'x', name: '  Mi   pack  ', skills: [' a ', 3, ''] }, { name: 'sin id' }])
-  expect(one).toEqual({ id: 'x', name: 'Mi pack', skills: ['a', ...Array.from({ length: 23 }, () => null)] })
+  expect(one).toEqual({ id: 'x', name: 'Mi pack', skills: ['a'] })
   expect(two).toBeNull()
 })
 
 test('a skill in two picked packs is offered once, by the first', () => {
   const other = { ...PACK, id: 'p2', name: 'Revisión', skills: ['code-review', 'security-review', ...PACK.skills.slice(2)] }
-  const picked = pickedSkills([], [PACK, other], ['p1', 'p2'], [])
+  const picked = pickedSkills([], packsFrom([PACK, other]), ['p1', 'p2'], [])
   expect(picked.offer).toEqual([
     { name: 'UrbanPulse', skills: ['urbanpulse-dev:urbanpulse-dev', 'code-review'] },
     { name: 'Revisión', skills: ['security-review'] },
@@ -184,11 +184,11 @@ const labelOf = async ($: Engine, key: string): Promise<string | undefined> => {
   return found === undefined ? undefined : String(found.props.label)
 }
 
-test('the skills tab opens on twelve empty pack slots, with the loose skills a press away', async ($, on) => {
+test('the skills tab opens on twenty-four empty pack slots, with the loose skills a press away', async ($, on) => {
   boot(on)
   await startOnPacks($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(12)
+  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(24)
   expect(String((await ui.find({ type: 'Button', key: 'skills-loose' }))?.props.label)).toBe('Skills sueltas')
   await ui.press({ key: 'skills-loose' })
   await ui.unmount()
@@ -212,14 +212,14 @@ test('a new pack is named in its text field and filled with the picker; both are
   expect(await labelOf($, 'pack-slot-0')).toBe('code-review')
   expect(await labelOf($, 'pack-slot-1')).toBe('frontend-design')
 
-  const kept = packsFrom(world.stored.skillPacks)[0]
+  const kept = packsFrom(world.stored.skillPacks2)[0]
   expect(kept?.name).toBe('Revisión web')
   expect(kept?.skills.slice(0, 2)).toEqual(['code-review', 'frontend-design:frontend-design'])
 
   await press($, 'pack-back')
   expect(await labelOf($, 'pack-btn-0')).toBe('Revisión web (2)')
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(11)
+  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(23)
   await ui.unmount()
 })
 
@@ -231,7 +231,7 @@ test('a picked pack lights up, rides with prompts as an offer and is kept for th
   expect(armedBookFrom(world.stored.armedByProject)['/work']?.packs).toEqual(['p1'])
 
   await ask($, 'hola')
-  expect(world.submitted.at(-1)?.context?.[0]).toContain('"UrbanPulse": "urbanpulse-dev:urbanpulse-dev", "code-review"')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('- "UrbanPulse":\n  - "urbanpulse-dev:urbanpulse-dev"\n  - "code-review"\n')
   expect(await shows($, 'desktop', /▣ UrbanPulse/)).toBe(true)
 
   await press($, 'pack-btn-0')
@@ -249,10 +249,10 @@ test('in edit mode a press opens the pack; deleting it takes two presses and dro
 
   await press($, 'pack-delete')
   expect(await labelOf($, 'pack-delete')).toBe('¿Seguro? Pulsa otra vez')
-  expect(packsFrom(world.stored.skillPacks)[0]).not.toBeNull()
+  expect(packsFrom(world.stored.skillPacks2)[0]).not.toBeNull()
   await press($, 'pack-delete')
 
-  expect(packsFrom(world.stored.skillPacks)[0]).toBeNull()
+  expect(packsFrom(world.stored.skillPacks2)[0]).toBeNull()
   expect(armedBookFrom(world.stored.armedByProject)).toEqual({})
   expect(await labelOf($, 'pack-delete')).toBeUndefined()
 })
@@ -291,12 +291,12 @@ test('a pack another window made meanwhile survives a change made here', async (
   const world = boot(on, { store: { skillPacks: [PACK] } })
   await startOnPacks($)
   // another window adds a pack in the second slot after this session read the store
-  world.stored.skillPacks = [PACK, { ...PACK, id: 'p2', name: 'Otra ventana' }]
+  world.stored.skillPacks2 = [PACK, { ...PACK, id: 'p2', name: 'Otra ventana' }]
   await press($, 'skills-edit', 'pack-btn-0')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.input({ key: 'pack-name', text: 'Urban', kind: 'change' })
   await ui.unmount()
-  const kept = packsFrom(world.stored.skillPacks)
+  const kept = packsFrom(world.stored.skillPacks2)
   expect(kept[0]?.name).toBe('Urban')
   expect(kept[1]?.name).toBe('Otra ventana')
 })
@@ -314,7 +314,7 @@ test('a name keeps its spaces while it is typed and is tidied on leaving the pac
     before = typed
   }
   await press($, 'pack-back')
-  expect(packsFrom(world.stored.skillPacks)[0]?.name).toBe('Code Review')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Code Review')
   expect(await labelOf($, 'pack-btn-0')).toBe('Code Review (0)')
 })
 
@@ -322,7 +322,7 @@ test('a pack left unnamed and empty is dropped on leaving it', async ($, on) => 
   const world = boot(on)
   await startOnPacks($)
   await press($, 'pack-btn-0', 'pack-back')
-  expect(packsFrom(world.stored.skillPacks)[0]).toBeNull()
+  expect(packsFrom(world.stored.skillPacks2)[0]).toBeNull()
   expect(await labelOf($, 'pack-btn-0')).toBe('＋')
 })
 
@@ -332,7 +332,7 @@ test('a delete asked and left waits for two presses again', async ($, on) => {
   await press($, 'skills-edit', 'pack-btn-0', 'pack-delete', 'pack-back', 'pack-btn-0')
   expect(await labelOf($, 'pack-delete')).toBe('Borrar pack')
   await press($, 'pack-delete')
-  expect(packsFrom(world.stored.skillPacks)[0]).not.toBeNull()
+  expect(packsFrom(world.stored.skillPacks2)[0]).not.toBeNull()
 })
 
 test('a pack with a skill the session no longer has shows ⚠ on its button', async ($, on) => {
@@ -362,14 +362,142 @@ test('after /cd the picks are the new project’s, and the old project’s are l
   expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
 })
 
-test('a pack has 24 skill slots, and an old 12-slot pack keeps its skills', async ($, on) => {
+test('an open pack shows its skills and one ＋ slot, and an old padded pack keeps its skills', async ($, on) => {
   const world = boot(on, { store: { skillPacks: [PACK] } })
   await startOnPacks($)
   await press($, 'skills-edit', 'pack-btn-0')
   expect(await labelOf($, 'pack-slot-0')).toBe('urbanpulse-dev')
-  expect(await labelOf($, 'pack-slot-23')).toBe('＋')
-  expect(await labelOf($, 'pack-slot-24')).toBeUndefined()
+  expect(await labelOf($, 'pack-slot-1')).toBe('code-review')
+  expect(await labelOf($, 'pack-slot-2')).toBe('＋')
+  expect(await labelOf($, 'pack-slot-3')).toBeUndefined()
+  // the first read copies the packs to the compact key and leaves the 0.9.3 key as it was
   expect(world.stored.skillPacks).toEqual([PACK])
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['urbanpulse-dev:urbanpulse-dev', 'code-review'])
+})
+
+test('an old store with gaps in a pack keeps every skill, in order, with the gaps squeezed out', async ($, on) => {
+  const gapped = { ...PACK, skills: ['a', null, 'b', null, ' ', 'c', ...Array.from({ length: 18 }, () => null)] }
+  const world = boot(on, { store: { skillPacks: [null, gapped] } })
+  expect(packsFrom([null, gapped])[1]?.skills).toEqual(['a', 'b', 'c'])
+  await startOnPacks($)
+  expect(await labelOf($, 'pack-btn-1')).toBe('UrbanPulse (3)')
+  await press($, 'skills-edit', 'pack-btn-1')
+  expect(await labelOf($, 'pack-slot-1')).toBe('b')
+  expect(await labelOf($, 'pack-slot-3')).toBe('＋')
+  // the first change writes the pack back compact
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'pack-name', text: 'Urban', kind: 'change' })
+  await ui.unmount()
+  expect((world.stored.skillPacks2 as { skills: unknown[] }[])[1]?.skills).toEqual(['a', 'b', 'c'])
+  // the 0.9.3 key keeps its padded copy, untouched
+  expect(world.stored.skillPacks).toEqual([null, gapped])
+})
+
+test('a pack keeps at most 99 skills', () => {
+  const many = Array.from({ length: 120 }, (_, i) => `s${i}`)
+  const kept = packsFrom([{ id: 'x', name: 'Big', skills: many }])[0]
+  expect(kept?.skills).toHaveLength(99)
+  expect(kept?.skills.at(-1)).toBe('s98')
+  const full = many.slice(0, 99)
+  expect(withPackSkill(full, 99, 'extra')).toEqual(full)
+  expect(withPackSkill(full.slice(0, 98), 98, 'extra')).toHaveLength(99)
+})
+
+test('a pack skill is changed by name: added from the empty slot, replaced, taken out, never twice', () => {
+  expect(withPackSkill(['a', 'b'], null, 'c')).toEqual(['a', 'b', 'c'])
+  expect(withPackSkill(['a', 'b', 'c'], 'b', null)).toEqual(['a', 'c'])
+  expect(withPackSkill(['a', 'b'], 'a', 'z')).toEqual(['z', 'b'])
+  expect(withPackSkill(['a', 'b'], null, 'a')).toEqual(['a', 'b'])
+  // the skill the slot held is gone meanwhile: the pick goes at the end, nothing else moves
+  expect(withPackSkill(['a', 'c'], 'b', 'z')).toEqual(['a', 'c', 'z'])
+  expect(withPackSkill(['a', 'c'], 'b', null)).toEqual(['a', 'c'])
+})
+
+test('a pane edit replaces the skill its slot showed, even after the tool took out an earlier one', async ($, on) => {
+  const world = boot(on, { store: { skillPacks: [{ ...PACK, skills: ['code-review', 'frontend-design:frontend-design', 'x'] }] } })
+  world.commands = [...COMMANDS, { name: 'x', description: 'X', source: 'user' }, { name: 'y', description: 'Y', source: 'user' }] as never
+  await startOnPacks($)
+  // the picker opens on the slot holding frontend-design, the second one
+  await press($, 'skills-edit', 'pack-btn-0', 'pack-slot-1', 'skills-group-0')
+  // meanwhile the model's tool takes out the first skill: frontend-design moves to the first place
+  await $.tool.call({ tool: 'mcp__agent-team__skill_packs', action: 'remove', pack: 'p1', skills: ['code-review'] } as never)
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['frontend-design:frontend-design', 'x'])
+  // "y" is the second skill of the "no plugin" group (code-review, x, y): it replaces frontend-design, not x
+  await press($, 'skills-choice-2')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['y', 'x'])
+})
+
+test('the page buttons name the page they go to, so a pack that shrank on a later page goes back one', async ($, on) => {
+  const many = Array.from({ length: 45 }, (_, i) => `s${i}`)
+  const world = boot(on, { store: { skillPacks: [{ ...PACK, skills: many }] } })
+  world.commands = many.map(name => ({ name, description: '', source: 'user' })) as never
+  await startOnPacks($)
+  await press($, 'skills-edit', 'pack-btn-0', 'pack-next', 'pack-next')
+  expect(await labelOf($, 'pack-slot-40')).toBe('s40')
+  // the tool leaves 25 skills: two pages, and the third one shown is clamped to the second
+  await $.tool.call({ tool: 'mcp__agent-team__skill_packs', action: 'set', pack: 'p1', skills: many.slice(0, 25) } as never)
+  expect(await shows($, 'desktop', /^2 de 2$/)).toBe(true)
+  await press($, 'pack-prev')
+  expect(await labelOf($, 'pack-slot-0')).toBe('s0')
+})
+
+test('the old key holds the 0.9.3 shape while the new one holds 30 skills; a 0.9.3 write to the old key loses nothing', async ($, on) => {
+  const thirty = Array.from({ length: 30 }, (_, i) => `s${i}`)
+  const world = boot(on, { store: { skillPacks: [PACK], skillPacks2: [{ ...PACK, skills: thirty }] } })
+  await startOnPacks($)
+  expect(await labelOf($, 'pack-btn-0')).toBe('UrbanPulse (30)')
+  // a window still on 0.9.3 writes its padded 24-slot pack to the old key
+  world.stored.skillPacks = [{ ...PACK, name: 'Old window' }]
+  await press($, 'skills-edit', 'pack-btn-0')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'pack-name', text: 'New window', kind: 'change' })
+  await ui.unmount()
+  const kept = packsFrom(world.stored.skillPacks2)[0]
+  expect(kept?.name).toBe('New window')
+  expect(kept?.skills).toEqual(thirty)
+  // and the old key is left as that window wrote it
+  expect(world.stored.skillPacks).toEqual([{ ...PACK, name: 'Old window' }])
+})
+
+test('emptying a skill from a pack leaves no gap', async ($, on) => {
+  const world = boot(on, { store: { skillPacks: [{ ...PACK, skills: ['code-review', 'frontend-design:frontend-design', 'x'] }] } })
+  world.commands = COMMANDS as never
+  await startOnPacks($)
+  await press($, 'skills-edit', 'pack-btn-0', 'pack-slot-0', 'skills-clear')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['frontend-design:frontend-design', 'x'])
+  expect(await labelOf($, 'pack-slot-0')).toBe('frontend-design')
+  expect(await labelOf($, 'pack-slot-2')).toBe('＋')
+})
+
+test('a pack shows its slots twenty a page, the ＋ slot on the page after a full one', async ($, on) => {
+  const twenty = Array.from({ length: 20 }, (_, i) => `s${i}`)
+  boot(on, { store: { skillPacks: [{ ...PACK, skills: twenty }] } })
+  await startOnPacks($)
+  await press($, 'skills-edit', 'pack-btn-0')
+  expect(await labelOf($, 'pack-slot-19')).toBe('s19')
+  expect(await labelOf($, 'pack-slot-20')).toBeUndefined()
+  expect(await labelOf($, 'pack-prev')).toBeUndefined()
+  expect(await shows($, 'desktop', /^1 de 2$/)).toBe(true)
+  await press($, 'pack-next')
+  expect(await labelOf($, 'pack-slot-0')).toBeUndefined()
+  expect(await labelOf($, 'pack-slot-20')).toBe('＋')
+  expect(await labelOf($, 'pack-next')).toBeUndefined()
+  await press($, 'pack-prev')
+  expect(await labelOf($, 'pack-slot-0')).toBe('s0')
+})
+
+test('a full pack of 99 shows no ＋ slot, on five pages', async ($, on) => {
+  const full = Array.from({ length: 99 }, (_, i) => `s${i}`)
+  boot(on, { store: { skillPacks: [{ ...PACK, skills: full }] } })
+  await startOnPacks($)
+  await press($, 'skills-edit', 'pack-btn-0', 'pack-next', 'pack-next', 'pack-next', 'pack-next')
+  expect(await shows($, 'desktop', /^5 de 5$/)).toBe(true)
+  expect(await labelOf($, 'pack-slot-80')).toBe('s80')
+  expect(await labelOf($, 'pack-slot-98')).toBe('s98')
+  expect(await labelOf($, 'pack-slot-99')).toBeUndefined()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(0)
+  await ui.unmount()
 })
 
 test('in a pack, a skill another slot holds is marked and does not go in twice', async ($, on) => {
@@ -381,7 +509,7 @@ test('in a pack, a skill another slot holds is marked and does not go in twice',
   await press($, 'skills-choice-0')
   // the picker stays open and the pack is unchanged
   expect(await labelOf($, 'skills-choice-0')).toBe('✓ code-review')
-  expect(packsFrom(world.stored.skillPacks)[0]?.skills[1]).toBeNull()
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review'])
 })
 
 // ------------------------------------------------------------ v0.8.7: audit
@@ -404,6 +532,48 @@ test('a slot’s card is never wider than a narrow pane', async ($, on) => {
   world.commands = COMMANDS as never
   await startIn($, '/work')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 16 } })
+  const cards = (await ui.findAll({ type: 'Box' })).filter(box => box.props.display === 'none' && typeof box.props.width === 'number')
+  expect(cards.length).toBeGreaterThan(0)
+  for (const card of cards) expect(Number(card.props.width)).toBeLessThanOrEqual(14)
+  await ui.unmount()
+})
+
+// ------------------------------------------------------------ what the model reads for a pack
+
+test('a pack offers each skill with its description, cut on a word, or its bare name without one', () => {
+  const long = `Builds ${'very '.repeat(40)}careful things.`
+  const installed = [
+    { name: 'urbanpulse-dev:urbanpulse-dev', description: 'Working guide for the UrbanPulse project.' },
+    { name: 'code-review', description: long },
+    { name: 'bare', description: '' },
+  ]
+  const pack = { id: 'p1', name: 'UrbanPulse', skills: ['urbanpulse-dev:urbanpulse-dev', 'code-review', 'bare'] }
+  const [line] = contextFor(pickedSkills([], [pack], ['p1'], installed))
+  const cut = shortAbout(long)
+  expect(cut.length).toBeLessThanOrEqual(120)
+  expect(cut.endsWith('very…')).toBe(true)
+  expect(line).toContain(
+    `- "UrbanPulse":\n  - "urbanpulse-dev:urbanpulse-dev": Working guide for the UrbanPulse project.\n  - "code-review": ${cut}\n  - "bare"\n`,
+  )
+  expect(line).toContain('when in doubt, load it; skip only the ones clearly unrelated to the request')
+  expect(line).toContain('When you brief a subagent, name the ones that fit its task.')
+})
+
+test('with the session’s skill list unknown, a pack offers bare names', () => {
+  const [line] = contextFor(pickedSkills([], [{ id: 'p1', name: '', skills: ['a', 'b'] }], ['p1'], []))
+  expect(line).toContain('- unnamed pack:\n  - "a"\n  - "b"\n')
+})
+
+test('a short description is kept whole, on one line', () => {
+  expect(shortAbout('  Reviews\n  code.  ')).toBe('Reviews code.')
+})
+
+test('twenty-four packs stay within a narrow pane', async ($, on) => {
+  const many = Array.from({ length: 24 }, (_, i) => ({ ...PACK, id: `p${i}`, name: `Pack número ${i}` }))
+  boot(on, { store: { skillPacks: many } })
+  await startOnPacks($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 16 } })
+  expect(await ui.find({ type: 'Button', key: 'pack-btn-23' })).toBeDefined()
   const cards = (await ui.findAll({ type: 'Box' })).filter(box => box.props.display === 'none' && typeof box.props.width === 'number')
   expect(cards.length).toBeGreaterThan(0)
   for (const card of cards) expect(Number(card.props.width)).toBeLessThanOrEqual(14)

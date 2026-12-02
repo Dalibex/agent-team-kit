@@ -1,6 +1,6 @@
 import { mock, test as engineTest } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { AgentInfo, AgentSpawnInput, CommandInfo, EngineInterface, HttpInit, HttpResponse, On, ProcessRunInit, ToolCallResult } from 'claude-code'
+import type { AgentInfo, AgentSpawnInput, CommandInfo, EngineInterface, HttpInit, HttpResponse, On, ProcessRunInit, ToolCallResult, ToolSpec } from 'claude-code'
 
 /**
  * How long one test may run: the engine's 5 s default was tight on GitHub's
@@ -127,6 +127,10 @@ export type World = {
   failRead: ((path: string) => boolean) | undefined
   /** What each `$.command.register` declared. */
   registered: { name: string; description?: string; argumentHint?: string }[]
+  /** What each `$.tool.register` declared. */
+  tools: ToolSpec[]
+  /** The permission verdict a check of the pack tool gets: allow unless the test says. */
+  packCheck: { decision: 'allow' | 'ask' | 'deny'; reason?: string }
   /** The files the plugin removed (through `rm` or PowerShell's Remove-Item), by path. */
   removed: string[]
   /** What `$.http.fetch` answers; left out, the network is down and the call fails. */
@@ -151,6 +155,12 @@ export type World = {
   spawned: AgentSpawnInput[]
   /** What `$.store` holds: the test's seed, then every write the plugin makes. */
   stored: Record<string, unknown>
+  /** Makes `$.prompt.submit` reject, as a refused prompt does. */
+  failSubmit: boolean
+  /** What `$.session.surfaces()` answers: a person at a desktop, unless the test empties it (a -p run). */
+  surfaces: string[]
+  /** What `$.settings.read({ source })` answers, by source; a source left out holds nothing. */
+  settings: Partial<Record<'user' | 'project' | 'local' | 'flag' | 'policy', Record<string, unknown>>>
 }
 
 export type ProcessAnswer = { exitCode: number; stdout: string; stderr: string }
@@ -199,6 +209,8 @@ export const boot = (
     failRead: undefined,
     removed: [],
     registered: [],
+    tools: [],
+    packCheck: { decision: 'allow' },
     http: undefined,
     fetched: [],
     toolResult: undefined,
@@ -210,6 +222,9 @@ export const boot = (
     stored: { ...options.store },
     spawned: [],
     root: '/',
+    settings: {},
+    surfaces: ['desktop'],
+    failSubmit: false,
   }
   // The store as a plain record the test can read back after the plugin writes.
   on('store.get', async (_, e) => {
@@ -235,6 +250,13 @@ export const boot = (
 
     return { value: { command: 'agent-team' } }
   })
+  on('tool.register', (_, e) => {
+    world.tools.push(e)
+
+    return { value: { tool: `mcp__agent-team__${e.name}` } }
+  })
+  on('classic.SessionStart', () => ({}))
+  on('tool.check', { tool: 'mcp__agent-team__skill_packs' }, () => world.packCheck)
   on('ui.open', async ($, e) => {
     world.opened.push(e.title ?? e.id)
     await world.onOpen?.($)
@@ -279,6 +301,7 @@ export const boot = (
     return { value: undefined }
   })
   on('tool.call', async (_, e) => (await world.toolResult?.(e)) ?? { result: { stdout: '', stderr: '', interrupted: false } })
+  on('skill.prompt', (_, e) => ({ text: e.text }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('session.receive', (_, e) => ({ text: e.text }))
@@ -307,6 +330,8 @@ export const boot = (
   on('command.list', () => ({ value: world.commands }))
   on('classic.StopFailure', () => ({}))
   on('prompt.submit', (_, e) => {
+    // A failing hook leaves the event unanswered, so the engine rejects the caller: a prompt that could not be sent.
+    if (world.failSubmit) throw new Error('the prompt is busy')
     world.submitted.push({ text: e.text, context: e.context ?? [] })
 
     return { text: e.text, ...(e.context === undefined ? {} : { context: e.context }) }
@@ -355,15 +380,29 @@ export const boot = (
 
     return { value: raw === undefined ? text : new TextDecoder('utf-8').decode(new Uint8Array(raw)) }
   })
-  on('fs.exists', (_, e) => ({ value: fileAt(e.path) !== undefined }))
   on('fs.list', (_, e) => {
     const dir = plainPath(e.path).replace(/\/+$/, '')
-    const names = Object.keys(world.files)
-      .filter(k => k.startsWith(`${dir}/`) && !k.slice(dir.length + 1).includes('/'))
+    const inside = Object.keys(world.files)
+      .filter(k => k.startsWith(`${dir}/`))
       .map(k => k.slice(dir.length + 1))
+    const names = inside.filter(rest => !rest.includes('/'))
+    // A file further down makes a folder here.
+    const folders = [...new Set(inside.filter(rest => rest.includes('/')).map(rest => rest.slice(0, rest.indexOf('/'))))]
 
-    return { value: names.map(name => ({ name, kind: 'file', size: 0, mtimeMs: 0, isLink: false })) }
+    return {
+      value: [
+        ...names.map(name => ({ name, kind: 'file', size: 0, mtimeMs: 0, isLink: false })),
+        ...folders.map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })),
+      ],
+    }
   })
+  on('fs.exists', (_, e) => {
+    const asked = plainPath(e.path).replace(/\/+$/, '')
+
+    return { value: fileAt(e.path) !== undefined || Object.keys(world.files).some(k => k.startsWith(`${asked}/`)) }
+  })
+  on('session.surfaces', () => ({ value: world.surfaces as never }))
+  on('settings.read', (_, e) => ({ value: (e.source === undefined ? {} : world.settings[e.source]) ?? {} }))
   on('fs.write', (_, e) => {
     if (world.failWrite?.(plainPath(e.path)) === true) throw new Error('EACCES: permission denied')
     // a write over a link's own path replaces the link with a file: only a write to what it leads to keeps it
@@ -415,6 +454,16 @@ export const AGENT_TEAM_COMMAND = {
   origin: { kind: 'composer' },
   presentation: { isFullscreen: false, columns: 80 },
 } as const
+
+/**
+ * Expands skills as the engine does when it loads one (`skill.prompt`), each with its frontmatter: what tells
+ * the plugin whether a skill runs in a fork or only adds instructions. A skill never expanded stays unknown.
+ */
+export const expandSkills = async ($: Engine, skills: Record<string, Record<string, unknown>>): Promise<void> => {
+  for (const [skill, frontmatter] of Object.entries(skills)) {
+    await $.skill.prompt({ skill, text: 'the skill', frontmatter, source: 'plugin' } as never)
+  }
+}
 
 /** Spawns an agent whose id is `id`. */
 export const spawn = (

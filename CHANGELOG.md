@@ -6,6 +6,93 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
+### Added
+
+- A context warning for Claude: while the context bar is amber (85 %) or
+  red (95 %), each prompt you type carries one line telling Claude to finish
+  the current topic, or to propose ending the session with a handover
+  summary.
+- A `skill_packs` tool Claude can use to list, create, rename, add to,
+  remove from, set and delete skill packs, the same packs as the Skills tab.
+  Skills the session does not have, and names that are not skill names, are
+  left out and named; when the session's skill list cannot be read, adding
+  skills is refused. Only the main session can use it, and your permission
+  rules apply: a rule that denies or would ask refuses the change, which you
+  can then make in the Skills tab.
+- After a compaction Claude is told the skills it had loaded in the
+  conversation and which team agents still in play are on a fix round.
+- When Claude continues an ended team agent with SendMessage, the result
+  tells it which fix round that starts, out of 5, and when to stop and ask;
+  an agent answered after its questions gets no such note, and a name two
+  agents share means the newest.
+- An implementer's or tester's report with no command output (no fenced
+  block, no test or build summary line) is flagged on its row, and the next
+  prompt tells Claude, once, to ask for that output before accepting.
+
+- An Inactive pack in the Skills tab: the skills of installed plugins that
+  are off in this project, grouped by plugin, read-only, each plugin with
+  Enable (`claude plugin enable --scope local`, then `/reload-plugins`). In a
+  pack, a skill whose plugin is off is greyed with its plugin's Enable.
+- `skill_packs enable {plugin, scope}`: Claude asks for a plugin that is off,
+  and a card in the pane waits for your Enable or No; Claude is told the
+  outcome on your next prompt. Claude also hears, once per conversation,
+  which plugins are off, and which skills of a picked pack are.
+- A Project tab: your and the project's Claude files, each marked there or
+  missing, with a link and the plain path; the skill plugins on and off here;
+  and the project's setup.
+- "Set up this project?": at an interactive start, a project never set up or
+  changed since (a fingerprint of its manifests, `README.md`, `AGENTS.md`
+  and `CLAUDE.md` by presence only, kept once the setup prompt is sent; a
+  prompt that cannot be sent keeps nothing and says why on the card) offers
+  Set up and Not now.
+  Set up sends Claude a fixed prompt to map the project and propose packs,
+  plugins and skills, changing nothing until you agree.
+- `/agent-team rules slim` shows, and `/agent-team rules slim yes` writes, a
+  one-line pointer in place of the team rules block in your `CLAUDE.md`,
+  warning when it replaces your own edits. Only with that pointer does each
+  new interactive conversation get the full rules from the plugin; every one
+  gets the efforts you moved and a rule on rerunning tests yourself.
+- A team agent past 150k fresh tokens is flagged on its row, and Claude is
+  told once to give narrower briefs or split the task.
+
+### Changed
+
+- The context bar turns amber at 85 % and red, blinking, at 95 %; before it
+  had only the amber. It measures the context against where auto-compaction
+  runs, or against your compaction window when that is smaller than the
+  model's, and its tip names both. The prompt's context line uses figures
+  read when you send it, and none is sent after a compaction until the next
+  measurement.
+- Each agent file ends with a report format: the result first, a word
+  budget per role, and only the count lines and failures of command output;
+  the tester reads suite output from a file.
+- In the main session, an instruction-only skill already loaded in this
+  conversation is not loaded again without arguments (until a compaction,
+  `/clear` or resume). A skill whose frontmatter says `context: fork`, or
+  whose frontmatter was never seen, always runs; a refused or failed load
+  does not count as loaded.
+- A team agent's brief lists the picked skills one per line, each with its
+  description cut to about 80 characters.
+- Skill packs: twenty-four packs, up to 99 skills each. An open pack shows
+  its skills and one empty slot (＋) to add another, twenty slots a page with
+  ◀ ▶. A pack's skills are kept in order with no gaps: emptying one closes
+  its gap, and packs saved by earlier versions keep every skill, their empty
+  slots squeezed out and repeated skills kept once. Packs are stored under a
+  new key, `skillPacks2`, copied once from `skillPacks`; the old key is never
+  written again, so a window still on 0.9.3 cannot cut a pack of more than
+  24 skills. Pane edits and tool changes are written one at a time.
+- A pane edit changes the skill its slot showed, by name, so a change Claude
+  made meanwhile with the pack tool does not shift it, and the page buttons
+  go to the page next to the one shown.
+- A picked pack offers each skill with its description (cut to about 120
+  characters), and Claude loads every one that fits the request, loading it
+  when in doubt, instead of only the ones the request needs. The full list
+  goes with the first prompt and again when the picked packs, their skills
+  or the descriptions change, or after a compaction or `/clear`; other
+  prompts carry one short line naming the packs.
+
 ## [0.9.3] - 2026-11-22
 
 ### Added

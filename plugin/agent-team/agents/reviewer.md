@@ -61,3 +61,9 @@ The implementer works to this list. Report any item that fails as a finding.
 A list ranked by severity (blocker, major, minor), each item:
 `path:line` — the problem — why it matters — the fix. End with a one-line
 verdict: ready, ready after fixes, or needs rework.
+
+## Report format
+
+- **Lead with the result.** About 400 words for the findings.
+- **Only what the lead must decide or check.** Do not restate the brief.
+- **Command output: only the count lines and failures**, never full logs.

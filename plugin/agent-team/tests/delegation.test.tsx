@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { TEAM_DELEGATION, withTeamDelegation } from '../hooks/state'
+import { shortAbout, TEAM_DELEGATION, withTeamDelegation } from '../hooks/state'
 import { boot, PANE, spawn, spawnInput } from './support'
 
 const startIn = ($: Engine, cwd: string) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
@@ -41,9 +41,34 @@ test("a team agent's brief ends with the session's folder as it is, its branch a
   expect(brief.startsWith('Goal: add the endpoint.')).toBe(true)
   expect(brief).toContain('<team-context>')
   expect(brief).toContain('Project folder: C:\\Repo, git branch feat/x.')
-  expect(brief).toContain('"code-review", "frontend-design:frontend-design"')
-  expect(brief).toContain('only those this task needs')
+  expect(brief).toContain('only those this task needs):\n- "code-review"\n- "frontend-design:frontend-design"\n')
   expect(brief.endsWith('</team-context>')).toBe(true)
+})
+
+test("a team agent's brief lists each picked skill with its description cut to about 80 characters, or bare without one", async ($, on) => {
+  const long = `Guidance for distinctive, intentional visual design ${'when building new UI '.repeat(6)}and more.`
+  const world = boot(on, {
+    store: {
+      skillSlots: ['code-review', 'bare', null, null, null, null, null, null],
+      skillPacks: [PACK],
+      armedByProject: { '/work': { skills: ['code-review', 'bare'], packs: ['p1'], at: 1 } },
+    },
+  })
+  world.commands = [
+    { name: 'code-review', description: 'Reviews a diff.', source: 'plugin' },
+    { name: 'bare', description: '', source: 'user' },
+    { name: 'frontend-design:frontend-design', description: long, source: 'plugin' },
+  ] as never
+  await startIn($, '/work')
+  await world.clock.advance(2500)
+  await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: a page.' })
+
+  const brief = world.spawned.at(-1)?.prompt ?? ''
+  const cut = shortAbout(long, 80)
+  expect(cut.length).toBeLessThanOrEqual(80)
+  expect(cut.endsWith('…')).toBe(true)
+  expect(brief).toContain(`- "code-review": Reviews a diff.\n- "bare"\n- "frontend-design:frontend-design": ${cut}\n`)
+  expect(brief).toContain('(load with the Skill tool only those this task needs):')
 })
 
 test('with nothing picked the brief says so', async ($, on) => {

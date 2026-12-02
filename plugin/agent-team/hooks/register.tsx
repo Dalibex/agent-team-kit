@@ -2,14 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRow, MainLoop } from '../types'
 import { ciPollMs } from './github'
-import { adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, ensureChoices, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { addRun, apiErrorText, chosenFor, COMMAND, contextFor, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, PACKS_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { NO_KINDS, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
-import { noteCompaction, noteTool, noteTurnEnd, noteTurnStart, refreshContext } from './usage'
+import { noteCompaction, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -29,6 +29,12 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
+const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { shape: USAGE_SHAPE })
+const packsSent = atom({ plugin: 'agent-team', key: 'packsSent' } as const, '')
+const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
+const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, NO_IDS)
+const offSent = atom({ plugin: 'agent-team', key: 'offSent' } as const, '')
+const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
 
 /** Reads the context breakdown again when the usage tab is the one shown: a hidden tab reads it when it opens. */
 const refreshIfShown = ($: EngineInterface): Promise<void> =>
@@ -51,8 +57,10 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: COMMAND,
       description: t('command.description'),
-      argumentHint: '[rules [off] | update]',
+      argumentHint: '[rules [off | slim [yes]] | update]',
     })
+    // The packs the model can list and edit itself, the pane's own; behind ToolSearch, so it costs no prompt until used.
+    await quietly($.tool.register(PACK_TOOL_SPEC))
     // Open unless the person hid it with /agent-team, a choice kept across sessions.
     const wasHidden = await $.store.get(OPEN_KEY).then(
       v => v === false,
@@ -83,12 +91,16 @@ export const register: Register = (on, options) => {
     // The 0.7 slots are kept as they were: they are the loose skills now.
     const storedSlots = await $.store.get(SLOTS_KEY).then(slotsFrom, () => undefined)
     if (storedSlots !== undefined) await quietly(update($, slots, () => storedSlots))
-    const storedPacks = await $.store.get(PACKS_KEY).then(packsFrom, () => undefined)
-    if (storedPacks !== undefined) await quietly(update($, packs, () => storedPacks))
+    const storedPacks = await readPacks($).catch(() => undefined)
+    // Unread, the session's copy stays, in the compact form: a copy an earlier version left may be padded.
+    await quietly(update($, packs, list => storedPacks ?? packsFrom(list)))
     // The picks are this project's: what was picked here last time, still held by a slot or a pack.
     await quietly(loadProject($, e.cwd))
     // The slots' tooltips describe their skills: the list is read once the session is up.
-    $.clock.after(2000, () => void quietly(loadChoices($)))
+    $.clock.after(2000, () => void quietly(loadChoices($).then(() => readPlugins($))))
+    // Where this project's setup stands; a person at the prompt is offered it when it is new or changed.
+    await quietly(checkSetup($, e.cwd, e.isInteractive))
+    if (storedTab === 'project') void quietly(readConfigPaths($))
     // The figures the status line already has: the pane need not wait for the next turn.
     await quietly($.session.usage().then(figures => takeUsage($, figures)))
     // git and gh are asked off the start's path, once the session is up.
@@ -163,7 +175,13 @@ export const register: Register = (on, options) => {
     }
 
     // After a /clear nobody waits for answers in the new conversation.
+    // ...and the skills it had loaded are gone with the old one.
     if (e.reason === 'clear') await quietly(update($, team, t => ({ ...t, agents: withoutQuestions(t.agents) })))
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      await quietly(update($, team, t => ({ ...t, loaded: undefined })))
+      await quietly(update($, packsSent, () => ''))
+      await quietly(update($, offSent, () => ''))
+    }
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -176,12 +194,49 @@ export const register: Register = (on, options) => {
     if (e.command !== undefined || e.isMeta === true || !PERSON_ORIGINS.has(e.origin.kind)) return next(e)
     // After `/cd` the picks are the new project's.
     await quietly(followProject($))
+    // A team report without command output is said once, on the person's next prompt.
+    const bare = (await read($, team)).agents.filter(a => a.bareReport === 'pending')
+    if (bare.length > 0) {
+      const told = new Set(bare.map(a => a.id))
+      await quietly(update($, team, t => ({ ...t, agents: t.agents.map(a => (told.has(a.id) ? { ...a, bareReport: 'told' as const } : a)) })))
+    }
+    // An agent past the token mark is said once, too.
+    const heavy = (await read($, team)).agents.filter(a => isOverTokens(a) && a.tokensTold !== true)
+    if (heavy.length > 0) {
+      const told = new Set(heavy.map(a => a.id))
+      await quietly(update($, team, t => ({ ...t, agents: t.agents.map(a => (told.has(a.id) ? { ...a, tokensTold: true as const } : a)) })))
+    }
+    // Plugins enabled (or declined) since the last prompt.
+    const enabled = await read($, enableNotes)
+    if (enabled.length > 0) await quietly(update($, enableNotes, () => []))
+    const full = contextNote(await contextPercentNow($).catch(() => undefined))
+    const notes = [...(full === undefined ? [] : [full]), ...bare.map(bareReportNote), ...heavy.map(tokensNote), ...enabled]
     const loose = await read($, armed)
     const packIds = await read($, armedPacks)
-    if (loose.length === 0 && packIds.length === 0) return next(e)
-    // A skill uninstalled since it was put in a slot is left out, the session's list read again when it lacks one.
-    await quietly(ensureChoices($, namesPicked(loose, await read($, packs), packIds)))
-    const lines = contextFor(pickedSkills(loose, await read($, packs), packIds, await read($, choices)))
+    if (loose.length > 0 || packIds.length > 0) {
+      // A skill uninstalled since it was put in a slot is left out, the session's list read again when it lacks one.
+      await quietly(ensureChoices($, namesPicked(loose, await read($, packs), packIds)))
+    }
+    const packList = await read($, packs)
+    const picked = pickedSkills(loose, packList, packIds, await read($, choices))
+    // A picked pack's skills whose plugin is off here: named, so the model can offer to enable them.
+    const seen = await read($, plugins)
+    const offPicked = [...new Set(packList.flatMap(p => (p !== null && packIds.includes(p.id) ? p.skills : [])))].filter(n =>
+      seen.off.some(o => o.skills.includes(n)),
+    )
+    // The packs' whole text, descriptions and all, is read once per conversation and again when it changes;
+    // the prompts between carry their names alone.
+    const packText = [...(picked.offer.length === 0 ? [] : [packContext(picked.offer)]), ...(offPicked.length === 0 ? [] : [offSkillsNote(offPicked)])].join('\n')
+    const sent = await read($, packsSent)
+    const packLine =
+      packText === '' ? [] : textHash(packText) !== sent ? [packText] : picked.offer.length > 0 ? [packReminder(picked.offer)] : []
+    if (packText === '' ? sent !== '' : textHash(packText) !== sent) await quietly(update($, packsSent, () => (packText === '' ? '' : textHash(packText))))
+    // The plugins that are off here, by name: once per conversation and again when they change.
+    const offText = offPluginsNote(seen) ?? ''
+    const offWas = await read($, offSent)
+    const offLine = offText === '' || textHash(offText) === offWas ? [] : [offText]
+    if ((offText === '' ? '' : textHash(offText)) !== offWas) await quietly(update($, offSent, () => (offText === '' ? '' : textHash(offText))))
+    const lines = [...notes, ...(picked.load.length > 0 ? [skillContext(picked.load)] : []), ...packLine, ...offLine]
     if (lines.length === 0) return next(e)
 
     return next({ ...e, context: [...(e.context ?? []), ...lines] })
@@ -228,10 +283,12 @@ export const register: Register = (on, options) => {
       return { text: done.text }
     }
     if (words.length > 0) {
-      const isRules = words[0] === 'rules' && (words.length === 1 || (words[1] === 'off' && words.length === 2))
+      const rest = words.slice(1).join(' ')
+      const mode =
+        words[0] !== 'rules' ? undefined : rest === '' ? 'install' : rest === 'off' ? 'remove' : rest === 'slim' ? 'slimPreview' : rest === 'slim yes' ? 'slim' : undefined
       // CLAUDE.md is the person's: only a command they typed may change it, not a plugin, a schedule or a notification.
-      if (isRules && !PERSON_ORIGINS.has(e.origin.kind)) return { text: t('rules.typed') }
-      if (isRules) return { text: await changeRules($, words.length === 1 ? 'install' : 'remove') }
+      if (mode !== undefined && !PERSON_ORIGINS.has(e.origin.kind)) return { text: t('rules.typed') }
+      if (mode !== undefined) return { text: await changeRules($, mode) }
 
       return { text: t('command.usage') }
     }
@@ -260,7 +317,7 @@ export const register: Register = (on, options) => {
       await quietly(ensureChoices($, namesPicked(await read($, armed), await read($, packs), await read($, armedPacks))))
       const picked = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices))
       const where = whereOf(e.cwd, await read($, cwd), await read($, git))
-      brief = { ...e, prompt: `${e.prompt}${teamContext(where, picked)}` }
+      brief = { ...e, prompt: `${e.prompt}${teamContext(where, picked, await read($, choices))}` }
     }
     const started = await next(brief)
     if (started.deny !== undefined || started.agentId === undefined) return started
@@ -278,6 +335,7 @@ export const register: Register = (on, options) => {
       calls: 0,
       status: 'running',
       model: started.model,
+      ...(e.name === undefined ? {} : { name: e.name }),
     }
     const isFromClaude = e.parentAgentId === undefined
     // Waste the pane can see at the spawn: a brief sent again, or one without its Goal and Why.
@@ -301,26 +359,37 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, run) => {
+    const skill = e.tool === 'Skill' && typeof e.skill === 'string' && e.skill !== '' ? e.skill : undefined
     // Whatever way the call goes on, the size of its result is counted for the usage tab (an estimate off the text's length).
     const next = async (input: typeof e) => {
       const ran = await run(input)
       if (ran.deny === undefined) await quietly(noteTool($, e.tool, ran))
+      // A skill counts as loaded only once its load went through: a refused or failed one left no text above.
+      if (skill !== undefined && ran.deny === undefined && ran.isError !== true) {
+        const loop = e.agentId
+        await quietly(
+          update($, team, t =>
+            loop === undefined
+              ? { ...t, main: { ...t.main, skills: withSkill(t.main.skills, skill) }, loaded: withLoaded(t.loaded, skill) }
+              : { ...t, agents: t.agents.map(a => (a.id === loop ? { ...a, skills: withSkill(a.skills, skill) } : a)) },
+          ),
+        )
+      }
 
       return ran
     }
     await settleLanguage($, options.language)
     const at = await $.clock.now()
     // A skill loaded with the Skill tool shows on the row of whoever loaded it.
-    if (e.tool === 'Skill' && typeof e.skill === 'string' && e.skill !== '') {
-      const name = e.skill
-      const loop = e.agentId
-      await quietly(
-        update($, team, t =>
-          loop === undefined
-            ? { ...t, main: { ...t.main, skills: withSkill(t.main.skills, name) } }
-            : { ...t, agents: t.agents.map(a => (a.id === loop ? { ...a, skills: withSkill(a.skills, name) } : a)) },
-        ),
-      )
+    // Loaded once in this conversation, its text is still above: a second bare load only spends tokens.
+    // A load with arguments asks for something new, so it always goes through.
+    const args = (e as { args?: unknown }).args
+    const hasArgs = typeof args === 'string' ? args.trim() !== '' : args !== undefined && args !== null
+    // Only a skill whose file is known to add instructions alone is refused: one that runs in a fork acts each time,
+    // and one never seen expanded is let through.
+    const isInline = skill !== undefined && (await read($, skillKinds))[skill] === 'inline'
+    if (skill !== undefined && isInline && e.agentId === undefined && !hasArgs && ((await read($, team)).loaded ?? []).includes(skill)) {
+      return { deny: skillLoadedText(skill) }
     }
     if (e.agentId !== undefined) {
       const id = e.agentId
@@ -394,6 +463,16 @@ export const register: Register = (on, options) => {
 
       return next(chosen === undefined ? e : { ...e, ...chosen })
     }
+    // Claude continuing an ended team agent reads which fix round that starts, and when to stop.
+    if (e.tool === 'SendMessage' && e.agentId === undefined) {
+      const row = teamRowAddressed((await read($, team)).agents, e.to)
+      const ran = await next(e)
+      if (row === undefined || row.status === 'running' || ran.deny !== undefined || ran.isError === true) return ran
+
+      const note = roundNote(row)
+
+      return note === undefined ? ran : { ...ran, context: [...(ran.context ?? []), note] }
+    }
     // A shell stopped with TaskStop gets no task notification: its answer closes the row.
     if (e.tool === 'TaskStop') {
       const ran = await next(e)
@@ -405,12 +484,72 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
+  // The model's pack tool, served here, ahead of the permission check (it touches only the pane's own packs): nothing below answers it.
+  on('tool.call', { tool: 'mcp__agent-team__skill_packs' }, async ($, e) => {
+    await settleLanguage($, options.language)
+    const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
+    // The packs are the person's: a subagent works from the brief it was given, not on them.
+    if (agentId !== undefined) return { deny: 'Only the main session can use skill_packs; a subagent works with the skills its brief names.' }
+    // Served ahead of the permission check, so the person's rules are asked here; listing changes nothing.
+    if (input.action !== 'list') {
+      const verdict = await $.tool.check({ tool: String(tool), input }).catch(() => ({ decision: 'ask' as const, reason: undefined }))
+      if (verdict.decision === 'deny') return { deny: verdict.reason ?? 'A permission rule refuses this change to the skill packs.' }
+      if (verdict.decision === 'ask' && input.action !== 'enable') {
+        return { deny: "This change needs the user's approval: they can make it in the agent-team pane's Skills tab, or allow skill_packs." }
+      }
+    }
+    // Enabling a plugin is the person's: the tool only raises the pane's card, whose press is their OK.
+    if (input.action === 'enable') {
+      const asked = await requestEnable($, input)
+
+      return asked.isError === true ? { deny: asked.text } : { result: asked.text }
+    }
+    const done = await runPackTool($, input)
+
+    return done.isError ? { deny: done.text } : { result: done.text }
+  }).catch(() => ({ deny: 'The skill packs could not be changed.' }))
+
+  // After a compaction the model may have lost the skills it loaded and where the team's fix rounds stand.
+  // What a skill's file declares, as the engine expands it: whether a bare rerun of it does anything new.
+  on('skill.prompt', async ($, e, next) => {
+    await quietly(noteSkillKind($, e.skill, e.frontmatter as Record<string, unknown>, e.frontmatterProblem !== undefined))
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Each new conversation (a start, a /clear, a compaction) carries the team's rules when CLAUDE.md lacks them.
+  on('classic.SessionStart', async ($, e, next) => {
+    const done = await next(e)
+    // Any conversation but a compacted one starts without the skills, packs and plugins the last one read.
+    if (e.source !== 'compact') {
+      await quietly(update($, team, t => ({ ...t, loaded: undefined })))
+      await quietly(update($, packsSent, () => ''))
+      await quietly(update($, offSent, () => ''))
+    }
+    if (e.source !== 'compact' && e.source !== 'startup' && e.source !== 'clear') return done
+    await settleLanguage($, options.language)
+    // A run with no one at the prompt (-p, the SDK) draws nowhere: the rules are for a person's own sessions.
+    const isInteractive = (await $.session.surfaces().catch(() => [])).length > 0
+    const lead = isInteractive ? await leadContext($).catch(() => '') : ''
+    const notes = e.source === 'compact' ? compactNotes(await read($, team)) : []
+    // The skills loaded before the compaction are listed once here; a load after it is a real one.
+    if (e.source === 'compact') await quietly(update($, team, t => ({ ...t, loaded: undefined })))
+    const added = [...(lead === '' ? [] : [lead]), ...(notes.length === 0 ? [] : [notes.join('\n')])]
+    if (added.length === 0) return done
+
+    return { ...done, additionalContext: [...(done.additionalContext ?? []), ...added] }
+  }).catch(($, e, next) => next(e))
+
   // What each tool's results added to the context, counted by the usage tab: an estimate off the text's length.
   // Conversations compacted, as the usage tab counts them: a real compaction of the main one, not a precompute or a skip.
   on('session.compact', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined && e.trigger !== 'precompute' && done.skip === undefined) {
       await quietly(noteCompaction($))
+      // The context's figures wait for the next answer, and the packs' whole text goes with the next prompt.
+      await quietly(forgetContext($))
+      await quietly(update($, packsSent, () => ''))
+      await quietly(update($, offSent, () => ''))
       // The figures of the usage tab, when it is shown, are those of the conversation now.
       void refreshIfShown($)
     }
@@ -485,6 +624,7 @@ export const register: Register = (on, options) => {
                     // Woken after it asked: this round answers its questions, and its wire's pulse says so.
                     questions: undefined,
                     answering: a.questions !== undefined ? true : undefined,
+                    bareReport: undefined,
                     turnId: e.turnId,
                     // Rounds are the team rules' count: an agent outside the team has none.
                     rounds: TEAM_TYPES.has(a.type) ? (a.rounds ?? 0) + 1 : a.rounds,
@@ -562,6 +702,9 @@ export const register: Register = (on, options) => {
       // A report that opens with QUESTIONS: is an agent waiting for answers, read from the whole report before it is clipped.
       const questions = e.reason === 'answer' ? questionsOf(e.answer) : undefined
       const endKey = questions !== undefined ? 'notify.asking' : status === 'done' ? 'notify.done' : 'notify.failed'
+      // An implementer's or tester's report must quote what its commands printed; one that asks is not a report yet.
+      const isBare = (ending ?? missed) !== undefined && TEAM_TYPES.has((ending ?? missed)?.type ?? '') && questions === undefined &&
+        isBareReport((ending ?? missed)?.role ?? 'other', status, e.reason === 'answer' ? e.answer : undefined)
       await quietly(
         update($, team, t => ({
           ...endRow(
@@ -575,6 +718,7 @@ export const register: Register = (on, options) => {
               answer: e.reason === 'refusal' ? undefined : e.answer.slice(0, 2000),
               questions,
               answering: undefined,
+              bareReport: isBare ? 'pending' : undefined,
               turnId: e.turnId,
               ...(e.usage?.model !== undefined ? { model: e.usage.model } : {}),
             },

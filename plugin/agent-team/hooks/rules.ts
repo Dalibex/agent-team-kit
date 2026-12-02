@@ -248,6 +248,17 @@ export const findLegacy = (text: string): LegacySection | undefined => {
   return undefined
 }
 
+/** What `/agent-team rules slim` leaves between the markers: one line pointing at the plugin, which gives the rules itself. */
+export const SLIM_TEXT = `## Agent team
+
+The agent-team plugin gives the team rules at the start of each session.`
+
+/** The text between a block's markers, line breaks as `\n`. */
+const innerOf = (region: string): string => region.replace(/\r\n/g, '\n').split('\n').slice(1, -1).join('\n')
+
+/** Whether a block holds text the plugin never shipped: the person's own edits, which a write would replace. */
+const isPersonEdited = (inner: string): boolean => inner !== RULES_TEXT && inner !== SLIM_TEXT && !SHIPPED_BEFORE.includes(inner)
+
 /** What to do to the file, and its new text when that is a write. */
 export type RulesPlan =
   | { kind: 'create' | 'append' | 'remove'; text: string }
@@ -287,7 +298,7 @@ export const planInstall = (current: string | undefined): RulesPlan => {
   const region = current.slice(found.from, found.to)
   if (region === block) return { kind: 'current' }
   const inner = region.replace(/\r\n/g, '\n').split('\n').slice(1, -1).join('\n')
-  const isEdited = inner !== RULES_TEXT && !SHIPPED_BEFORE.includes(inner)
+  const isEdited = isPersonEdited(inner)
 
   return { kind: 'replace', text: `${current.slice(0, found.from)}${block}${current.slice(found.to)}`, isEdited }
 }
@@ -310,4 +321,35 @@ export const planRemove = (current: string | undefined): RulesPlan => {
   if (after === '' && /\r?\n\r?\n$/.test(before)) before = before.replace(/\r?\n$/, '')
 
   return { kind: 'remove', text: `${before}${after}` }
+}
+
+/** Whether a file's block holds the one-line pointer: then, and only then, the plugin gives the rules itself. */
+export const hasSlimRules = (text: string | undefined): boolean => {
+  if (text === undefined) return false
+  const found = findRules(text)
+
+  return found.kind === 'block' && innerOf(text.slice(found.from, found.to)) === SLIM_TEXT
+}
+
+/**
+ * What slimming the rules does: only a block between the markers is
+ * replaced, by the one-line pointer; no block, an old unmarked section or
+ * malformed markers write nothing.
+ */
+export const planSlim = (current: string | undefined): RulesPlan => {
+  if (current === undefined) return { kind: 'none' }
+  const found = findRules(current)
+  if (found.kind === 'malformed') return found
+  if (found.kind === 'none') {
+    if (current.includes(RULES_START)) return { kind: 'marker' }
+    const legacy = findLegacy(current)
+
+    return legacy === undefined ? { kind: 'none' } : { kind: 'legacy', ...legacy }
+  }
+  const eol = eolOf(current)
+  const block = [RULES_START, ...SLIM_TEXT.split('\n'), RULES_END].join(eol)
+  const region = current.slice(found.from, found.to)
+  if (region === block) return { kind: 'current' }
+
+  return { kind: 'replace', text: `${current.slice(0, found.from)}${block}${current.slice(found.to)}`, isEdited: isPersonEdited(innerOf(region)) }
 }

@@ -49,3 +49,9 @@ Short, in this order:
 1. **Answer**: the direct answer, in one to three sentences.
 2. **Evidence**: a list of `path:line` — one line each saying what is there.
 3. **Gaps**: what you could not confirm or did not look at, if anything.
+
+## Report format
+
+- **Lead with the result.** About 200 words, not counting the `path:line` list.
+- **Only what the lead must decide or check.** Do not restate the brief.
+- **Command output: only the count lines and failures**, never full logs.
