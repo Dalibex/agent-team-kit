@@ -315,24 +315,26 @@ test('the breakdown is asked as a summary when the tab opens, and at Claude’s 
   const turn = () => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer', usage: usage('claude-opus-5-5', 1, 1) })
   await spawn($, 'a1', 'agent-team:explorer')
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 10, 10))
-  // hidden tab: nothing is read, whoever's turn ended
+  // the start reads it once, for what the context is measured against (once per model window)
+  expect(asked).toEqual(['summary'])
+  // hidden tab: nothing more is read, whoever's turn ended
   await turn()
   await world.clock.advance(5000)
-  expect(asked).toEqual([])
-  await onTab($, 'usage')
   expect(asked).toEqual(['summary'])
+  await onTab($, 'usage')
+  expect(asked).toEqual(['summary', 'summary'])
   // shown: Claude's turn end reads again, an agent's does not, the ticker never
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 10, 10))
   await world.clock.advance(5000)
-  expect(asked).toEqual(['summary'])
+  expect(asked).toEqual(['summary', 'summary'])
   await turn()
   await world.clock.advance(0)
-  expect(asked).toEqual(['summary', 'summary'])
+  expect(asked).toEqual(['summary', 'summary', 'summary'])
   // a counted compaction reads it again too
   world.isCompacting = true
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
   await world.clock.advance(0)
-  expect(asked).toHaveLength(3)
+  expect(asked).toHaveLength(4)
 })
 
 test('a read asked while another is in flight runs once more when it settles', async ($, on) => {
@@ -355,10 +357,11 @@ test('a read asked while another is in flight runs once more when it settles', a
   const turn = () => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer', usage: usage('claude-opus-5-5', 1, 1) })
   await turn()
   await turn()
-  expect(asks).toBe(1)
+  // the second ask is the start's read of the context limit, which is not the tab's and does not wait
+  expect(asks).toBe(2)
   release()
   await world.clock.advance(10)
-  expect(asks).toBe(2)
+  expect(asks).toBe(3)
 })
 
 test('a user and a project CLAUDE.md that shorten alike say which they are', () => {
@@ -400,7 +403,8 @@ test('a stored usage tab opens on it, with its breakdown already read', async ($
   answerBreakdown(on, world, asked)
   await start($)
   await world.clock.advance(0)
-  expect(asked).toEqual(['summary'])
+  // the tab's read, and the start's read of what the context is measured against
+  expect(asked).toEqual(['summary', 'summary'])
   expect(await shows($, 'desktop', /^Contexto ahora · 18%$/, 'Text', 'usage')).toBe(true)
 })
 

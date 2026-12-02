@@ -74,3 +74,9 @@ Short, in this order:
    counts, the failing line). "Tests pass" without the output is not
    evidence.
 3. **Open**: anything left undone, assumed or that needs a decision.
+
+## Report format
+
+- **Lead with the result.** About 250 words.
+- **Only what the lead must decide or check.** Do not restate the brief.
+- **Command output: only the count lines and failures**, never full logs.

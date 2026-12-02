@@ -1,0 +1,480 @@
+import { expect } from 'claude-code/testing'
+import { test } from './support'
+import type { Engine } from 'claude-code/testing'
+
+import { gaugesOf } from '../hooks/drawing'
+import { LEVEL_COLOR } from '../hooks/look'
+import { TESTS_RULE, compactNotes, EMPTY, hasCommandOutput, packContext, packsFrom, roundNote, teamRowAddressed, textHash } from '../hooks/state'
+import { contextLimitOf, contextOfUsage } from '../hooks/usage'
+import type { AgentRow } from '../types'
+import { boot, PANE, shows, spawn, start } from './support'
+
+/** Sends a prompt the way the person's Enter does. */
+const ask = ($: Engine, text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+
+/** Calls the model's pack tool. */
+const packTool = ($: Engine, input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__agent-team__skill_packs', ...input } as never)
+
+/** The text a tool call answered the model with, an error's too. */
+const answered = (ran: unknown): string => {
+  const r = ran as { text?: string; deny?: string; result?: unknown }
+
+  return r.text ?? r.deny ?? (typeof r.result === 'string' ? r.result : '')
+}
+
+/** Ends an agent's turn with `answer` as its report. */
+const report = ($: Engine, agentId: string, answer: string) =>
+  $.turn.complete({ answer, durationMs: 1000, isAborted: false, turnId: `turn-${agentId}`, agentId, reason: 'answer' } as never)
+
+/** One continuation as the engine raises it: the resume spawn, then the agent's own turn. */
+const wake = async ($: Engine, id: string, type: string) => {
+  await spawn($, id, type, { prompt: 'again', resume: { agentId: id } })
+  await $.turn.start({ text: 'again', turnId: `t-${id}-${Math.random()}`, agentId: id } as never)
+}
+
+const COMMANDS = [
+  { name: 'code-review', description: 'Reviews', source: 'user' },
+  { name: 'frontend-design:frontend-design', description: 'Design', source: 'plugin' },
+]
+
+// ------------------------------------------------------------ the pack tool
+
+test('the pack tool is registered at session start with a short description and its actions', async ($, on) => {
+  const world = boot(on)
+  await start($)
+  const tool = world.tools.find(one => one.name === 'skill_packs')
+  expect(tool).toBeDefined()
+  expect((tool?.description ?? '').length).toBeLessThan(400)
+  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","delete","enable"]')
+})
+
+test('the pack tool creates, lists, adds, removes, sets, renames and deletes packs in the store the pane reads', async ($, on) => {
+  const world = boot(on, { store: { tab: 'skills' } })
+  world.commands = COMMANDS as never
+  await start($)
+
+  const made = await packTool($, { action: 'create', name: '  Web   work ', skills: ['code-review'] })
+  expect(answered(made)).toContain('Created:')
+  const id = packsFrom(world.stored.skillPacks2)[0]?.id ?? ''
+  expect(packsFrom(world.stored.skillPacks2)[0]).toEqual({ id, name: 'Web work', skills: ['code-review'] })
+  // the pane shows it at once
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(String((await ui.find({ type: 'Button', key: 'pack-btn-0' }))?.props.label)).toBe('Web work (1)')
+  await ui.unmount()
+
+  await packTool($, { action: 'add', pack: 'Web work', skills: ['frontend-design:frontend-design', 'code-review'] })
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review', 'frontend-design:frontend-design'])
+  const listed = answered(await packTool($, { action: 'list' }))
+  expect(listed).toContain(`- id ${id}, "Web work" (2): "code-review", "frontend-design:frontend-design"`)
+
+  await packTool($, { action: 'remove', pack: id, skills: ['code-review'] })
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['frontend-design:frontend-design'])
+  await packTool($, { action: 'set', pack: id, skills: ['code-review'] })
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review'])
+  await packTool($, { action: 'rename', pack: id, name: 'Review' })
+  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Review')
+
+  const deleted = answered(await packTool($, { action: 'delete', pack: 'Review' }))
+  expect(deleted).toContain('Deleted:')
+  expect(deleted).toContain('"Review"')
+  expect(packsFrom(world.stored.skillPacks2)[0]).toBeNull()
+})
+
+test('the pack tool leaves out skills the session does not have, says which, and does the rest', async ($, on) => {
+  const world = boot(on)
+  world.commands = COMMANDS as never
+  await start($)
+  const made = answered(await packTool($, { action: 'create', name: 'Mixed', skills: ['code-review', 'gone'] }))
+  expect(made).toContain('Not installed in this session, left out: gone.')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review'])
+})
+
+test('the pack tool refuses what it cannot do, with a reason', async ($, on) => {
+  const full = Array.from({ length: 24 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
+  const world = boot(on, { store: { skillPacks: [{ id: 'a', name: 'Same', skills: [] }, { id: 'b', name: 'Same', skills: [] }] } })
+  await start($)
+  expect(answered(await packTool($, { action: 'add', pack: 'Same', skills: ['x'] }))).toContain('Several packs are named "Same": use its id.')
+  expect(answered(await packTool($, { action: 'delete', pack: 'nope' }))).toContain('No pack "nope".')
+  expect(answered(await packTool($, { action: 'create', name: 'Same' }))).toContain('A pack is already named "Same".')
+  expect(answered(await packTool($, { action: 'create', name: '   ' }))).toContain('Give the pack a name.')
+  world.stored.skillPacks2 = full
+  expect(answered(await packTool($, { action: 'create', name: 'One more' }))).toContain('All 24 pack slots are taken')
+})
+
+test('a pack the tool deletes loses its pick, and the pane leaves it if it was open', async ($, on) => {
+  const world = boot(on, {
+    store: { tab: 'skills', skillPacks: [{ id: 'p1', name: 'Web', skills: ['code-review'] }], armedByProject: { '/': { skills: [], packs: ['p1'], at: 1 } } },
+  })
+  await start($)
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'skills-edit' })
+  await ui.unmount()
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'pack-btn-0' })
+  await ui.unmount()
+  await packTool($, { action: 'delete', pack: 'p1' })
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'pack-delete' })).toBeUndefined()
+  await ui.unmount()
+  await ask($, 'hola')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+})
+
+// ------------------------------------------------------------ after a compaction
+
+/** What a SessionStart hands the model beside the lead's own context (the rules and the tests rule), which every new conversation gets. */
+const notesOf = (started: unknown): string[] =>
+  ((started as { additionalContext?: string[] }).additionalContext ?? []).filter(text => !text.includes(TESTS_RULE))
+
+test('after a compaction the model reads the skills it had loaded and the agents in fix rounds', async ($, on) => {
+  boot(on)
+  await start($)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  // a skill loaded in an earlier turn still counts: the list outlives the turn
+  await $.turn.start({ text: 'next', turnId: 'main-2' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'frontend-design:frontend-design' } as never)
+  // a skill whose frontmatter was never seen reloads freely, and moves to the end
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await spawn($, 'implementer-1', 'agent-team:implementer')
+  await report($, 'implementer-1', 'Done.\n```\n3 pass\n```')
+  await wake($, 'implementer-1', 'agent-team:implementer')
+  await spawn($, 'tester-1', 'agent-team:tester')
+
+  const after = await $.classic.SessionStart({ source: 'compact' } as never)
+  const context = notesOf(after)
+  expect(context).toHaveLength(1)
+  expect(context[0]).toBe(
+    'Skills loaded before compaction: frontend-design:frontend-design, code-review. Their text may be gone: reload one only if the current task needs it.\n' +
+      'agent-team: implementer implemen is on fix round 1 of 5.',
+  )
+})
+
+test('a compaction with nothing loaded and no rounds, or a start that is not a compaction, adds nothing', async ($, on) => {
+  boot(on)
+  await start($)
+  const quiet = await $.classic.SessionStart({ source: 'compact' } as never)
+  expect(notesOf(quiet)).toEqual([])
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  const resumed = await $.classic.SessionStart({ source: 'resume' } as never)
+  expect((resumed as { additionalContext?: string[] }).additionalContext ?? []).toEqual([])
+})
+
+// ------------------------------------------------------------ continuing an agent
+
+test('continuing an ended team agent with SendMessage tells the model the fix round it starts', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'implementer-1', 'agent-team:implementer', { name: 'builder' })
+  await report($, 'implementer-1', 'Done.\n```\n3 pass\n```')
+  const first = await $.tool.call({ tool: 'SendMessage', to: 'implementer-1', message: 'Fix the null case.' } as never)
+  expect((first as { context?: string[] }).context).toEqual([
+    'agent-team: implementer implemen starts fix round 1 of 5; stop and ask the user at 5 or when the same failure repeats twice.',
+  ])
+  await wake($, 'implementer-1', 'agent-team:implementer')
+  await report($, 'implementer-1', 'Done.\n```\n4 pass\n```')
+  // by the name it was spawned with too
+  const second = await $.tool.call({ tool: 'SendMessage', to: 'builder', message: 'Again.' } as never)
+  expect((second as { context?: string[] }).context?.[0]).toContain('starts fix round 2 of 5')
+})
+
+test('SendMessage to an agent outside the team, to a running one or from a subagent adds nothing', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'other-1', 'general-purpose')
+  await report($, 'other-1', 'ok')
+  await spawn($, 'tester-1', 'agent-team:tester')
+  const outside = await $.tool.call({ tool: 'SendMessage', to: 'other-1', message: 'Hi.' } as never)
+  expect((outside as { context?: string[] }).context ?? []).toEqual([])
+  const running = await $.tool.call({ tool: 'SendMessage', to: 'tester-1', message: 'Hi.' } as never)
+  expect((running as { context?: string[] }).context ?? []).toEqual([])
+  await report($, 'tester-1', '```\n1 pass\n```')
+  const fromAgent = await $.tool.call({ tool: 'SendMessage', to: 'tester-1', message: 'Hi.', agentId: 'other-1' } as never)
+  expect((fromAgent as { context?: string[] }).context ?? []).toEqual([])
+})
+
+// ------------------------------------------------------------ reports without command output
+
+test('a command summary or a fenced block counts as command output; prose does not', () => {
+  expect(hasCommandOutput('Tests pass.')).toBe(false)
+  expect(hasCommandOutput('All good, verified.')).toBe(false)
+  expect(hasCommandOutput(' 571 pass\n 0 fail')).toBe(true)
+  expect(hasCommandOutput('Ran 12 tests across 3 files.')).toBe(true)
+  expect(hasCommandOutput('Tests: 5 passed, 1 failed')).toBe(true)
+  expect(hasCommandOutput('The build exited with code 0.')).toBe(true)
+  expect(hasCommandOutput('```\nok\n```')).toBe(true)
+})
+
+test("an implementer's report without command output warns on its card and, once, on the next prompt", async ($, on) => {
+  const world = boot(on)
+  await start($)
+  await spawn($, 'implementer-1', 'agent-team:implementer')
+  await report($, 'implementer-1', 'Changes: done. Tests pass.')
+  expect(await shows($, 'desktop', /Informe sin salida de comandos/)).toBe(true)
+
+  await ask($, 'sigue')
+  expect(world.submitted.at(-1)?.context).toEqual([
+    'agent-team: implementer implemen reported without command output; ask for it before accepting.',
+  ])
+  await ask($, 'otra')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+  // the card keeps the warning until the agent is woken again
+  expect(await shows($, 'desktop', /Informe sin salida de comandos/)).toBe(true)
+  await wake($, 'implementer-1', 'agent-team:implementer')
+  expect(await shows($, 'desktop', /Informe sin salida de comandos/)).toBe(false)
+})
+
+test('a report with output, one that asks, and reviewer or explorer reports are not flagged', async ($, on) => {
+  const world = boot(on)
+  await start($)
+  await spawn($, 'tester-1', 'agent-team:tester')
+  await report($, 'tester-1', 'Verification:\n 12 pass\n 0 fail')
+  await spawn($, 'implementer-1', 'agent-team:implementer')
+  await report($, 'implementer-1', 'QUESTIONS:\n1. Which file?')
+  await spawn($, 'reviewer-1', 'agent-team:reviewer')
+  await report($, 'reviewer-1', 'Looks right.')
+  await spawn($, 'explorer-1', 'agent-team:explorer')
+  await report($, 'explorer-1', 'Found it in a.ts.')
+  expect(await shows($, 'desktop', /Informe sin salida de comandos/)).toBe(false)
+  await ask($, 'sigue')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+})
+
+test('a /clear forgets the skills loaded before it', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  boot(on)
+  await start($)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+  const after = await $.classic.SessionStart({ source: 'compact' } as never)
+  expect(notesOf(after)).toEqual([])
+})
+
+// ------------------------------------------------------------ the context warning
+
+/** The main session's measured context, as the engine pushes it after a turn. */
+const measureContext = ($: Engine, percent: number) =>
+  $.session.measure({ context: { window: 200_000, tokens: percent * 2000, percent }, rateLimits: [], changed: ['context'] } as never)
+
+test('the prompt carries a context line from amber (85 %) and another from red (95 %), none below', async ($, on) => {
+  const world = boot(on)
+  await start($)
+  await measureContext($, 84)
+  await ask($, 'uno')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+  await measureContext($, 85.4)
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context).toEqual(['Context at 85% (amber): finish the current topic before starting another.'])
+  await measureContext($, 96)
+  await ask($, 'tres')
+  expect(world.submitted.at(-1)?.context).toEqual([
+    'Context at 96% (red): propose ending the session with a handover summary (decisions, current state, what is pending).',
+  ])
+  // it rides on every prompt while the context stays there
+  await ask($, 'cuatro')
+  expect(world.submitted.at(-1)?.context).toHaveLength(1)
+})
+
+test('the context bar turns amber at 85 % and red, blinking, at 95 %', () => {
+  const ctx = (percent: number) =>
+    gaugesOf({ at: 1, windows: [], context: { window: 200_000, tokens: percent * 2000, percent } }, 1).find(g => g.label === 'CTX')
+  expect(ctx(84)?.color).not.toBe(LEVEL_COLOR.warm)
+  expect(ctx(84)?.isHot).toBe(false)
+  expect(ctx(85)?.color).toBe(LEVEL_COLOR.warm)
+  expect(ctx(95)?.color).toBe(LEVEL_COLOR.hot)
+  expect(ctx(95)?.isHot).toBe(true)
+})
+
+// ------------------------------------------------------------ fix round: the pack tool's guards
+
+test('the pack tool refuses a subagent: the packs are the main session\'s', async ($, on) => {
+  const world = boot(on)
+  world.commands = COMMANDS as never
+  await start($)
+  const ran = await packTool($, { action: 'create', name: 'Sneaky', agentId: 'implementer-1' })
+  expect(answered(ran)).toContain('Only the main session can use skill_packs')
+  expect(packsFrom(world.stored.skillPacks2 ?? []).every(one => one === null)).toBe(true)
+})
+
+test('a permission rule that denies or asks stops a change, and listing needs no permission', async ($, on) => {
+  const world = boot(on, { store: { skillPacks: [{ id: 'p1', name: 'Web', skills: [] }] } })
+  world.commands = COMMANDS as never
+  await start($)
+  world.packCheck = { decision: 'deny', reason: 'Denied by rule mcp__agent-team__skill_packs.' }
+  expect(answered(await packTool($, { action: 'delete', pack: 'p1' }))).toBe('Denied by rule mcp__agent-team__skill_packs.')
+  world.packCheck = { decision: 'ask' }
+  expect(answered(await packTool($, { action: 'rename', pack: 'p1', name: 'X' }))).toContain("they can make it in the agent-team pane's Skills tab")
+  expect(answered(await packTool($, { action: 'list' }))).toContain('"Web"')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Web')
+})
+
+test('the pack tool takes only skill-shaped names and says which it left out', async ($, on) => {
+  const world = boot(on)
+  world.commands = COMMANDS as never
+  await start($)
+  const made = answered(await packTool($, { action: 'create', name: 'Odd', skills: ['code-review', 'rm -rf /', 'x'.repeat(101), 'a/b'] }))
+  expect(made).toContain('Not skill names, left out:')
+  expect(made).toContain('"rm -rf /"')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review'])
+})
+
+test('with the session skill list unreadable, the pack tool refuses to add skills', async ($, on) => {
+  const world = boot(on, { store: { skillPacks: [{ id: 'p1', name: 'Web', skills: [] }] } })
+  // the engine answers no list at all
+  world.commands = undefined as never
+  await start($)
+  const ran = answered(await packTool($, { action: 'add', pack: 'p1', skills: ['code-review'] }))
+  expect(ran).toContain("The session's skill list could not be read")
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual([])
+})
+
+test('a pane change and a tool change made at once both land', async ($, on) => {
+  const world = boot(on, { store: { tab: 'skills', skillPacks: [{ id: 'p1', name: 'Web', skills: ['code-review'] }] } })
+  world.commands = COMMANDS as never
+  await start($)
+  const slow = world.onStoreGet
+  // every store read answers late, so the two changes overlap unless they wait their turn
+  world.onStoreGet = () => world.clock.advance(5)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'skills-edit' })
+  await ui.unmount()
+  await Promise.all([
+    packTool($, { action: 'add', pack: 'p1', skills: ['frontend-design:frontend-design'] }),
+    packTool($, { action: 'rename', pack: 'p1', name: 'Front' }),
+  ])
+  world.onStoreGet = slow
+  const kept = packsFrom(world.stored.skillPacks2)[0]
+  expect(kept?.name).toBe('Front')
+  expect(kept?.skills).toEqual(['code-review', 'frontend-design:frontend-design'])
+})
+
+// ------------------------------------------------------------ fix round: rounds and compaction notes
+
+const row = (over: Partial<AgentRow>): AgentRow =>
+  ({ id: 'implementer-1', type: 'agent-team:implementer', role: 'implementer', description: '', prompt: '', startedAt: 0, calls: 0, lastActiveAt: 0, status: 'done', ...over }) as AgentRow
+
+test('an agent waiting on its questions starts no fix round when it is answered', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'implementer-1', 'agent-team:implementer')
+  await report($, 'implementer-1', 'QUESTIONS:\n1. Which file?')
+  const sent = await $.tool.call({ tool: 'SendMessage', to: 'implementer-1', message: 'a.ts' } as never)
+  expect((sent as { context?: string[] }).context ?? []).toEqual([])
+  expect(roundNote(row({ questions: ['Which file?'] }))).toBeUndefined()
+})
+
+test('after a compaction only the team agents still in play are named', () => {
+  const agents = [
+    row({ id: 'implementer-old', rounds: 2, startedAt: 1 }),
+    row({ id: 'implementer-new', rounds: 1, startedAt: 5 }),
+    row({ id: 'tester-gone', type: 'agent-team:tester', role: 'tester', rounds: 3, status: 'stopped' }),
+  ]
+  expect(compactNotes({ ...EMPTY, agents })).toEqual(['agent-team: implementer implemen is on fix round 1 of 5.'])
+})
+
+test('two agents spawned under one name: SendMessage means the newest', () => {
+  const agents = [row({ id: 'implementer-1', name: 'builder', startedAt: 1 }), row({ id: 'implementer-2', name: 'builder', startedAt: 9 })]
+  expect(teamRowAddressed(agents, 'builder')?.id).toBe('implementer-2')
+  expect(teamRowAddressed([...agents].reverse(), 'builder')?.id).toBe('implementer-2')
+})
+
+test('after a compaction the context line waits for the next measurement', async ($, on) => {
+  const world = boot(on)
+  await start($)
+  await measureContext($, 90)
+  await ask($, 'uno')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('(amber)')
+  world.isCompacting = true
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+})
+
+// ------------------------------------------------------------ fix round: the context against its real limit
+
+/** The engine's figures for a 1M model, with the breakdown it gives when asked: a compaction window or not. */
+const answerUsage = (on: Parameters<typeof boot>[0], tokens: number, breakdown: { rawMaxTokens: number; autoCompactThreshold?: number }) =>
+  on('session.usage', (_, e) => ({
+    value: {
+      startedAt: 0,
+      rateLimits: [],
+      context: {
+        window: 1_000_000,
+        tokens,
+        percent: Math.round(tokens / 10_000),
+        ...(e.breakdown === undefined ? {} : { breakdown: { ...breakdown, isAutoCompactEnabled: breakdown.autoCompactThreshold !== undefined } }),
+      },
+    },
+  }))
+
+test('300k tokens against a 400k compaction window warn amber, and red near its auto-compaction point', async ($, on) => {
+  answerUsage(on, 300_000, { rawMaxTokens: 400_000, autoCompactThreshold: 340_000 })
+  const world = boot(on)
+  await start($)
+  await $.session.measure({ context: { window: 1_000_000, tokens: 300_000, percent: 30 }, rateLimits: [], changed: ['context'] } as never)
+  await ask($, 'uno')
+  expect(world.submitted.at(-1)?.context).toEqual(['Context at 88% (amber): finish the current topic before starting another.'])
+  expect(contextOfUsage({ window: 1_000_000, tokens: 330_000 }, { tokens: 340_000, kind: 'compact' }).percent).toBe(97)
+  const gauge = gaugesOf({ at: 1, windows: [], context: contextOfUsage({ window: 1_000_000, tokens: 300_000 }, { tokens: 340_000, kind: 'compact' }) }, 1).find(
+    g => g.label === 'CTX',
+  )
+  expect(gauge?.value).toBe('300K/340K')
+  expect(gauge?.color).toBe(LEVEL_COLOR.warm)
+  expect(gauge?.tip).toContain('1M')
+})
+
+test('the same 300k tokens with no compaction window, auto-compaction off, stay quiet', async ($, on) => {
+  answerUsage(on, 300_000, { rawMaxTokens: 1_000_000 })
+  const world = boot(on)
+  await start($)
+  await $.session.measure({ context: { window: 1_000_000, tokens: 300_000, percent: 30 }, rateLimits: [], changed: ['context'] } as never)
+  await ask($, 'uno')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+  expect(contextLimitOf({ rawMaxTokens: 1_000_000, isAutoCompactEnabled: false }, 1_000_000)).toBeUndefined()
+  expect(contextLimitOf({ rawMaxTokens: 400_000, isAutoCompactEnabled: false }, 1_000_000)).toEqual({ tokens: 400_000, kind: 'window' })
+})
+
+// ------------------------------------------------------------ fix round: the packs' text once per change
+
+const PICKED = {
+  skillPacks: [{ id: 'p1', name: 'Web', skills: ['code-review', 'frontend-design:frontend-design'] }],
+  armedByProject: { '/': { skills: [], packs: ['p1'], at: 1 } },
+}
+
+test('the packs go whole with the first prompt, then by name, and whole again when they change or after a compaction', async ($, on) => {
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await ask($, 'uno')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('  - "code-review": Reviews')
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context).toEqual([
+    'Skill packs still picked: "Web" (their skills and the loading rule are listed earlier in this conversation).',
+  ])
+  // a skill taken out of the pack: the whole text again, then the short line
+  await packTool($, { action: 'remove', pack: 'p1', skills: ['code-review'] })
+  await ask($, 'tres')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('  - "frontend-design:frontend-design": Design')
+  await ask($, 'cuatro')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('Skill packs still picked')
+  // a description that changed counts too: the text, and so what was sent, differs
+  const offered = { name: 'Web', skills: ['code-review'], about: { 'code-review': 'Reviews' } }
+  expect(textHash(packContext([offered]))).not.toBe(textHash(packContext([{ ...offered, about: { 'code-review': 'Reviews, sharper' } }])))
+  // a compaction brings the whole text back
+  world.isCompacting = true
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+  await ask($, 'seis')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('When the request falls in a pack')
+})
+
+test('a /clear sends the packs whole again', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await ask($, 'uno')
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('Skill packs still picked')
+  await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+  await ask($, 'tres')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('When the request falls in a pack')
+})

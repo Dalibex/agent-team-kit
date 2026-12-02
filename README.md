@@ -64,6 +64,8 @@ Four agents ship inside the plugin; Claude sees them as `agent-team:<name>`.
 | 🧪 | `tester` | Sonnet | Writes and runs tests; reports bugs in production code instead of fixing them. |
 | 🔍 | `reviewer` | Opus | Reviews a finished diff before a commit; the costliest, so only for non-trivial changes. |
 
+- ✂️ **Short reports.** Each agent leads with its result, keeps to a word
+  budget and quotes only the count lines and failures of command output.
 - 📦 **Context in every brief.** The plugin appends the project folder, its
   branch and the skills you picked in the pane; each agent loads only the
   ones its task needs.
@@ -90,8 +92,11 @@ The drawing shows Claude and its agents as pixel sprites: an agent sleeps
 until it gets a task, works while it runs and finishes with confetti and a
 sound of its own. Beside it, your usage limits: the 5-hour window with the
 time it fills at the current pace, the weekly window and the session's
-context, amber at 80 % and red at 95 %, with details on hover and a button
-to compact the context. At its left, two switches mute the sounds (🔊/🔇)
+context; the limits turn amber at 80 % and red at 95 %, the context at
+85 % and 95 % of where auto-compaction runs (or of your compaction window),
+with details on hover and a button to compact the context.
+While the context is amber or red, each prompt you type tells Claude to
+finish the topic or to propose a handover. At its left, two switches mute the sounds (🔊/🔇)
 and turn off system notifications (🔔/🔕); both are remembered.
 
 <p align="center">
@@ -113,7 +118,13 @@ happening in it, and the open tab is remembered.
 > [!NOTE]
 > **Rows flag waste:** a brief without Goal or Why, a repeated brief that
 > could have continued an agent, an Opus review of a change of ten lines or
-> fewer, and Claude reading more than five files without the explorer.
+> fewer, Claude reading more than five files without the explorer, and an
+> implementer or tester report with no command output (Claude is told to ask
+> for it).
+
+When Claude continues a team agent with SendMessage it is told which fix
+round that starts, out of 5, and after a compaction it is told which skills
+it had loaded and which agents are on a fix round.
 
 `/agent-team` hides or shows the pane. In a terminal the pane is drawn as
 text.
@@ -123,22 +134,47 @@ text.
 Instead of typing `/skill` before each request, pick skills in the Skills
 tab:
 
-- **Packs**: twelve packs, each with a name you type and up to 24 skills.
-  When a pack is picked, every request you send offers its skills to Claude,
-  which loads only the ones the request needs.
+- **Packs**: twenty-four packs, each with a name you type and up to 99
+  skills, shown twenty a page. When a pack is picked, every request you send
+  offers its skills to Claude with what each one does, and Claude loads every
+  one that fits the request, leaning towards loading when in doubt. The
+  full list goes once and again when it changes; the prompts between name
+  the packs in one short line.
 - **Loose skills**: eight slots behind the "Loose skills" button; a picked
   one is loaded whole with every request.
+
+Claude can manage the packs too, through the pane's `skill_packs` tool: list,
+create, rename, add, remove or set skills, and delete. Your permission rules
+apply to it, and subagents cannot use it. Briefs to team agents
+list the picked skills with a short description.
 
 Picks are remembered per project folder; packs and slots are the same
 everywhere, and they stay on your machine. A skill that is no longer
 installed is flagged and not sent. The Team tab shows which skills each
 agent actually loaded, so you can tell whether a pack is too broad.
 
+### Inactive skills and project setup
+
+- 💤 **Inactive pack.** The Skills tab lists the skills of installed plugins
+  that are off in this project, read-only, with Enable (local scope). Claude
+  hears which plugins are off and can ask, through `skill_packs enable`, for
+  one that fits: a card in the pane waits for your Enable or No.
+- 🗂️ **Project tab.** Your and the project's Claude files, each marked there
+  or missing, the skill plugins on and off here, and "Set up again".
+- 🧭 **Set up this project.** A new or changed project offers a one-button
+  setup: Claude maps it with the explorer and proposes packs, plugins to
+  enable and skills to install, and changes nothing until you say yes.
+
 ## 📜 Team rules
 
 `/agent-team rules` adds the team rules to your global `CLAUDE.md`, and
 `/agent-team rules off` removes them. Run it again after an update to bring
-them up to date. The rules tell Claude:
+them up to date. To keep them out of your `CLAUDE.md`, `/agent-team rules
+slim` shows, and `/agent-team rules slim yes` writes, a one-line pointer in
+place of the block (with a backup, and a warning when it replaces your own
+edits); the plugin then gives Claude the full rules at the start of each
+interactive conversation. Without that pointer the plugin adds no rules of
+its own. The rules tell Claude:
 
 - 🧭 when to use each agent: the explorer past five files, the implementer
   for agreed changes beyond a couple of edits, the tester after non-trivial

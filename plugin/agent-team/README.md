@@ -33,10 +33,20 @@ What you see:
   terminal they sit on the title's line.
 - At the right of the team, in the same drawing and neon pixel style, a
   usage column: the 5-hour and weekly windows (LED bars, with the time each
-  resets) and the context as tokens over the window (30K/400K, 62K/1M). The
+  resets) and the context as tokens over its limit (30K/400K, 62K/1M). The
+  limit is where auto-compaction runs when it is on and comes before the
+  model's window, else your compaction window when it is smaller than the
+  model's, else the model's window; the gauge's tip says which, with the
+  model's window. The
   column sits beside the team rather than under it so the drawing is wide
   and low and fills the pane's width. Limits turn amber at 80 % and red at
-  95 %, where the bar blinks; while something works, a glint runs along the
+  95 %, where the bar blinks; the context bar turns amber at 85 % and red at
+  95 %, where it blinks too. While the context is amber or red, every prompt
+  you type carries one line for Claude: at amber, finish the current topic
+  before starting another; at red, propose ending the session with a
+  handover summary. The line is worked out from the engine's figures read
+  when you send the prompt; after a compaction it waits for the next
+  measurement. While something works, a glint runs along the
   bars and the last lit segment beats. Hovering a gauge shows its detail.
   A toast warns once when a window passes 80 % and once at 95 %. The figures
   are pushed by the engine after each turn: nothing is polled. The limits
@@ -83,11 +93,19 @@ What you see:
     its task (the tab's button adds `?N` for them, the terminal's team line a
     "?", the session log the status "asking"), and unfolding it lists its questions above the brief; a long
     run's system notification says it is asking rather than finished.
-  - **Skills**: twelve pack slots, two to a row. An empty one (＋) makes a
+  - **Skills**: twenty-four pack slots, two to a row. An empty one (＋) makes a
     pack and opens it: its name in a text field, saved as it is typed (one
-    line, up to 24 characters), and twenty-four skill slots, each filled with the
-    picker. The picker is made of buttons only, so it draws the same
-    everywhere: first the group (the skill's plugin, or "no plugin", with
+    line, up to 24 characters), and its skills, up to 99: the filled slots and
+    one empty slot (＋) that adds a skill with the picker, twenty slots a page
+    with ◀ ▶ when there are more. A pack's skills are kept in order with no
+    gaps: emptying one closes its gap, and the padded packs of earlier
+    versions are read with their empty slots squeezed out, a skill listed
+    twice kept once. A slot edited in the pane changes the skill it showed,
+    by name, so a change Claude made meanwhile with the pack tool does not
+    shift it; when that skill is gone the pick is added at the end. The page
+    buttons go to the page next to the one shown, clamped to the pages the
+    pack has now. The picker is
+    made of buttons only, so it draws the same everywhere: first the group (the skill's plugin, or "no plugin", with
     how many each has), then the skills of that group ten at a time with
     ◀ ▶, built-ins left out; "← Back" goes one step back and "Empty
     slot" empties the slot. A press on a pack picks or unpicks it; "✎
@@ -99,11 +117,22 @@ What you see:
     pack shows its whole name and what it does; a skill the session no
     longer has shows ⚠ and is not sent. Packs and slots are kept in the
     plugin's store, which is yours and not a project's, so they are the same
-    everywhere; the picks are kept per project folder (`armedByProject`, the
+    everywhere. The packs live under the `skillPacks2` key, without padding;
+    when it is absent, the first read copies the 0.9.3 `skillPacks` key there.
+    `skillPacks` is never written or deleted again, so a window still on
+    0.9.3 keeps working on its own copy and cannot cut a pack of more than 24
+    skills. Changes to the packs, from the pane or the tool, are written one
+    at a time, each over what the last one wrote; the picks are kept per project folder (`armedByProject`, the
     40 most recent projects). Every prompt you type while something is
     picked carries one context line per kind: the loose skills are to be
-    loaded (unless already loaded), the packs' skills are offered and only
-    those the request needs are loaded. A skill picked loose is not offered
+    loaded (unless already loaded), the packs' skills are offered one per
+    line with their description (cut to about 120 characters; the bare name
+    when the session gives none), and Claude loads every one whose
+    description fits the request, loading it when in doubt and skipping only
+    those clearly unrelated. The packs' whole text goes with the first
+    prompt, again when the picked packs, their skills or the descriptions
+    change, and after a compaction or a `/clear`; the prompts between carry
+    one short line naming the packs still picked. A skill picked loose is not offered
     again by a pack, and one in two picked packs is offered once. Prompts
     you did not type (notifications, peers, schedules) carry nothing.
   - **Instalaciones y procesos**: one line per job: its mark, what it is
@@ -140,6 +169,47 @@ What you see:
     three turns with the most tokens. It reads the engine's own estimates
     (`/context`'s summary, never the token-count API), calls no model, and
     refreshes when the tab opens and after Claude's turns while it is shown.
+  - **Proyecto**: the files that set Claude up, each marked there or missing,
+    with a link (a `file:` URL) and the plain path under it, which stays
+    copyable where the link does not open: your `CLAUDE.md`, `settings.json`
+    and this project's memory folder (`projects/<path with - for every other
+    character>/memory`); the project's `CLAUDE.md`, `CLAUDE.local.md`,
+    `AGENTS.md`, `.claude/settings.json` and `.claude/settings.local.json`;
+    and the plugin's store file (`plugins/store/agent-team_*.json`, backups
+    left out). Under them, the skill plugins on and off here, and where the
+    project's setup stands, with "Set up again".
+  - **Inactive pack**: "Inactive" beside "Loose skills" opens a read-only
+    list of the skills of installed plugins that are off for this session,
+    grouped by plugin, each plugin with Enable. It is not one of the
+    twenty-four packs and cannot be picked. The plugins come from
+    `plugins/installed_plugins.json` (installs scoped to another project left
+    out) and the synced ones in `plugins/synced/` (`name@synced`); their
+    skills from each `skills/*/SKILL.md` frontmatter; on and off from
+    `enabledPlugins` in the user, project and local settings, local winning.
+    A plugin counts as off when the merged value is `false` and the session
+    has no skill from a plugin of that name. In a pack, a skill whose plugin
+    is off is greyed (○) and its plugin's Enable shows under the slots.
+    Enable runs `claude plugin enable <plugin> --scope local` in the
+    project's folder (through `cmd.exe` when Windows cannot start `claude`
+    by name), then `/reload-plugins`; a failure stays on screen with its
+    first error line.
+  - **Setup card**: at an interactive start, a project never set up, or
+    changed since, shows "Set up this project?" or "This project changed:
+    update setup?" with Set up (Update) and Not now. The change is read off a
+    SHA-256 of the root manifests that exist, by name and content
+    (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `pom.xml`,
+    `build.gradle(.kts)`, `ProjectSettings/ProjectVersion.txt`), whether
+    `README.md`, `AGENTS.md` and `CLAUDE.md` exist (not what they say, since
+    setup may write them) and the names of the `.sln` files, kept per project
+    under `projectSetup` as soon as the setup prompt is sent (presence only,
+    so setup's own edits to those three files do not bring the card back). A
+    prompt that cannot be sent keeps nothing and shows why on the card. Not now keeps that fingerprint as dismissed;
+    a later change asks again. Set up sends Claude a fixed prompt, as yours:
+    send the explorer to map the project, compare it with your packs and
+    installed skills (the Inactive ones too), propose and wait for your OK on
+    the packs to pick, the plugins to enable at local scope and the skills or
+    plugins worth installing, propose a `CLAUDE.local.md` skills table when
+    there is none, and keep what already exists.
 
 The team: the four agents ship in `agents/` (`agent-team:explorer`,
 `agent-team:implementer`, `agent-team:tester`, `agent-team:reviewer`), each
@@ -150,10 +220,11 @@ with a `QUESTIONS:` block when they lack something, and report in a short,
 fixed form. An `agent.spawn` hook appends a `<team-context>` block to the
 brief of a new spawn of those four types: the folder it runs in, the git
 branch when that is the session's folder and HEAD is on one, and the picked
-skills, loose and from packs. Forks, resumes, workflow agents, other types and
-a brief that already ends with the block are left alone. A `tool.describe`
-hook on the Agent tool puts the team's paragraph in place of the engine's
-advice not to delegate unasked (or appends it, if the engine words it
+skills, loose and from packs, one per line with its description cut to about
+80 characters (the bare name when the session gives none). Forks, resumes,
+workflow agents, other types and a brief that already ends with the block are
+left alone. A `tool.describe` hook on the Agent tool puts the team's
+paragraph in place of the engine's advice not to delegate unasked (or appends it, if the engine words it
 otherwise); the Delegate switch stores `delegation` and drops the cached
 answer, so a change reaches the next conversation without breaking the
 prompt cache.
@@ -209,7 +280,91 @@ when the folder gets long.
 
 Rounds: a team agent woken again after it ended (a SendMessage continuation)
 counts one round, shown as `↻n` on its row; from 5 on the row warns that
-Claude should ask the user.
+Claude should ask the user. When Claude's own SendMessage goes to an ended
+team agent (by its id, or the name it was spawned with), the tool's result
+tells Claude which fix round that starts, out of 5, and to stop and ask the
+user at 5 or when the same failure repeats twice. When two team agents were
+spawned with the same name, the name means the newest. A message to a running
+agent, to an agent waiting on its `QUESTIONS:`, to an agent outside the team,
+or sent by a subagent carries nothing.
+
+Reports without command output: when an implementer or tester ends with a
+report that has no fenced code block and no test or build summary line
+(counts of tests passed or failed, or an exit code), its row shows "Report
+without command output", until the agent is woken again, and the next prompt
+you type carries one line telling Claude to ask for that output before
+accepting the work; the line is sent once. A report that opens with
+`QUESTIONS:` is not judged, and the reviewer and the explorer are exempt.
+
+After a compaction: when the conversation is compacted, a `SessionStart`
+hook with source `compact` hands Claude the skills it had loaded in this
+conversation (kept across turns, forgotten at `/clear`), to reload only if
+the task needs them, and one line per team agent on a fix round that is still
+in play: not stopped, and not followed by a newer agent of the same role.
+That list is then forgotten, so a later load is a real one.
+
+The lead's own context: every new interactive conversation (a start, a
+`/clear`, a compaction; not a resume, and nothing in a `-p` run) gets,
+through `SessionStart`, one line per role whose effort you moved from its
+default and one rule: rerun tests yourself in the background and read only
+the summary and failures; send the tester only to write or fix tests. The
+full team rules go with them only when your `CLAUDE.md` holds the slim block
+`/agent-team rules slim yes` wrote: no block (or `rules off`), the full
+block, an older or edited one and an unmarked section get none. A fresh
+conversation (startup, `/clear`, resume) also forgets the skills loaded and
+the pack and plugin texts sent before it.
+
+Skills loaded once: in the main session, a `Skill` call with no arguments
+for an instruction-only skill already loaded in this conversation is refused
+with "<name> is already loaded in this conversation; use the instructions
+above." Whether a skill only adds instructions is read from the frontmatter
+the engine hands `skill.prompt` when it expands the skill: one with
+`context: fork` acts on each run and always goes through, and so does one
+whose frontmatter was never seen or could not be read. A skill counts as
+loaded only once its load went through (not refused, not an error); a call
+with arguments always goes through. A compaction, a `/clear`
+or a resume lets it load again; subagents are not limited.
+
+Token mark: a team agent whose fresh tokens (input, output and cache writes,
+over all its rounds) pass 150k shows "Used <n>k tokens" on its row, and the
+next prompt you type tells Claude once to give it narrower briefs or split
+the task.
+
+Reports: each agent file ends with a report format: lead with the result,
+about 200 words for the explorer (its `path:line` list aside), 250 for the
+implementer and the tester, 400 for the reviewer's findings, only what the
+lead must decide or check, and only the count lines and failures of command
+output. The tester runs suites with their output in a file and reads the
+summary and failures from it.
+
+Pack tool: the pane registers a tool, `mcp__agent-team__skill_packs`, with
+which Claude lists and edits the same packs as the Skills tab: `list`,
+`create` (a name and, optionally, skills), `rename`, `add`, `remove` and
+`set` (a list of skills) and `delete`. A pack is named by its id or exact
+name, and two packs may not share a name. Skills the session does not have,
+already in the pack or past 99 are left out and named in the answer, and so
+are names that are not skill names (letters, digits, `_`, `.`, `:` and `-`,
+up to 100 characters); the rest of the call goes through. When the session's
+skill list cannot be read, a call that adds skills (`add`, `set` with
+skills, `create` with skills) is refused and says so. A deleted pack is named
+in the answer and its pick goes with it. Only the main session may use the
+tool: a subagent's call is refused. The pane serves the tool before the
+permission check, so it asks your permission rules itself for every action
+but `list`: a rule that denies refuses the call with its reason, and one that
+would ask refuses it too, telling Claude you can make the change in the
+Skills tab or allow `skill_packs`. `list` also names the skill plugins that
+are off here, with their skills, and every prompt names them once per
+conversation (again after a change, a compaction or a `/clear`); a picked
+pack holding skills that are off adds one line naming them. `enable` (a
+`plugin` as `name@marketplace`, `scope` local or user, local by default)
+enables nothing: it checks the plugin is installed and puts a card in the
+pane, "Claude asks to enable X (scope local)", with Enable and No. The press
+is your OK and runs the same path as the pane's Enable; afterwards your next
+prompt tells Claude "X enabled (local); reloaded", or that you declined. A
+permission rule that denies refuses `enable` too; one that would ask does
+not, since the card asks you. The changes go through the store the pane writes, so the pane
+shows them at once. The tool waits behind ToolSearch, as an MCP server's
+does, so it costs nothing until Claude looks for it.
 
 Language: every text the person sees comes from `hooks/i18n.ts`, which holds
 an English and a Spanish table with the same keys. The `language` option picks

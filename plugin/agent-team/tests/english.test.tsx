@@ -37,7 +37,7 @@ test('both languages hold the same texts, with the same slots, and the plates on
     expect(CATALOG.es[key], key).not.toBe('')
     expect(slots(CATALOG.es[key]), key).toEqual(slots(CATALOG.en[key]))
   }
-  for (const key of ['plate.team', 'plate.skills', 'plate.jobs', 'plate.github', 'plate.usage'] as const) {
+  for (const key of ['plate.team', 'plate.skills', 'plate.jobs', 'plate.github', 'plate.usage', 'plate.project'] as const) {
     for (const lang of ['en', 'es'] as const) {
       expect([...CATALOG[lang][key]].every(ch => FONT[ch] !== undefined), `${lang} ${key}`).toBe(true)
     }

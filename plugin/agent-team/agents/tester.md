@@ -69,3 +69,11 @@ Short, in this order:
    failing lines).
 3. **Bugs**: each bug in production code, with the test that shows it.
 4. **Not covered**: cases left out and anything assumed.
+
+## Report format
+
+- **Lead with the result.** About 250 words.
+- **Only what the lead must decide or check.** Do not restate the brief.
+- **Command output: only the count lines and failures**, never full logs.
+- **Run suites with their output redirected to a file**, then read only
+  the summary and the failures from it.

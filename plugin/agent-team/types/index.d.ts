@@ -53,6 +53,16 @@ export type AgentRow = {
   questions?: string[]
   /** Set while the current round was woken to answer its questions; cleared when it ends. */
   answering?: boolean
+  /** The name it was spawned with (`Agent({ name })`), which SendMessage may address it by. */
+  name?: string
+  /**
+   * Its last report, an implementer's or tester's, quoted no command output:
+   * `pending` until the main session's next prompt carries the note, then
+   * `told`; cleared when it is woken again.
+   */
+  bareReport?: 'pending' | 'told'
+  /** Set once the main session's prompt said this agent passed the token mark. */
+  tokensTold?: true
 }
 
 /** What the session log already holds, so a later entry (after /clear or a resume, the process living on) repeats nothing. */
@@ -156,6 +166,8 @@ export type Team = {
   seen: string[]
   /** Per role, this session: kept apart from the rows, which are trimmed. */
   totals: Partial<Record<Role, RoleTotal>>
+  /** The skills the main session loaded in this conversation, each once, the newest last; kept across turns, cleared by /clear. */
+  loaded?: string[]
 }
 
 /** One rate-limit window: five_hour, seven_day or a gateway's spend_limit. */
@@ -182,10 +194,18 @@ export type Usage = {
   /** When the figures were taken; 0 before the first measurement. */
   at: number
   windows: LimitWindow[]
-  context?: { percent?: number; tokens?: number; window: number }
+  /**
+   * The main session's context: `window` is the model's; `percent` is against
+   * `limit` when one applies (auto-compaction's point, or a smaller compaction
+   * window), else against `window`.
+   */
+  context?: { percent?: number; tokens?: number; window: number; limit?: ContextLimit }
   /** The five-hour window's readings, kept across sessions. */
   trail?: Trail
 }
+
+/** What the context is measured against when it is less than the model's window: where auto-compaction runs, or a compaction window. */
+export type ContextLimit = { tokens: number; kind: 'compact' | 'window' }
 
 /** A CI summary: how many checks passed, failed and are still running. */
 export type Checks = {
@@ -260,7 +280,7 @@ declare module 'claude-code' {
       usage: Shaped<Usage>
       git: Shaped<GitInfo>
       /** The tab shown under the drawing; kept in `$.store` across sessions. */
-      tab: 'team' | 'skills' | 'jobs' | 'github' | 'usage'
+      tab: 'team' | 'skills' | 'jobs' | 'github' | 'usage' | 'project'
       /** The eight skill slots, a slash command's name or null; mirrored in `$.store`, so global. */
       slots: (string | null)[]
       /** The slot skills picked: every prompt the person sends carries them until they are unpicked. */
@@ -283,6 +303,8 @@ declare module 'claude-code' {
       update: UpdateNotice | null
       /** What the skills tab shows: the packs, the loose skills, or one pack open to be edited. */
       skillView: SkillView
+      /** A hash of the last full pack text the model read in this conversation; '' before one, after a compaction or a /clear. */
+      packsSent: string
       /** What the session log already holds; empty until the first entry is written. */
       logged: LoggedMark
       /** Where the session's tokens go: the context breakdown and what the hooks counted; no money, no model call. */
@@ -295,6 +317,24 @@ declare module 'claude-code' {
       notifyOn: boolean
       /** True while "Update now" runs: the chip shows it and a second press does nothing. */
       updating: boolean
+      /** The installed skill plugins, on and off here; read after the start and after an enable. */
+      plugins: PluginsSeen
+      /** Plugins the model asked to enable, each waiting on the pane's card. */
+      enableAsks: EnableAsk[]
+      /** Notes for the model's next person prompt: plugins enabled since. */
+      enableNotes: string[]
+      /** A hash of the off-plugins line the model last read in this conversation; '' before one. */
+      offSent: string
+      /** This project's setup, read at an interactive start; `unknown` until then. */
+      setup: SetupState
+      /** Whether the setup card shows: an interactive start found the project new or changed. */
+      setupCard: boolean
+      /** Why the last "Set up" prompt was refused, shown on the card; '' when it was not. */
+      setupError: string
+      /** Per skill, as its frontmatter said when it was expanded: `fork` (acts each run) or `inline` (instructions only). */
+      skillKinds: Record<string, 'fork' | 'inline'>
+      /** The Project tab's files, read when the tab opens. */
+      configPaths: ConfigPath[]
     }
   }
 }
@@ -323,8 +363,8 @@ export type Pack = {
   id: string
   /** What the person called it; '' until named. */
   name: string
-  /** Its skill slots, a slash command's name or null. */
-  skills: (string | null)[]
+  /** Its skills, slash command names in the order they were put in; no empty slots, at most PACK_SIZE. */
+  skills: string[]
 }
 
 /** The picks of one project, kept across sessions. */
@@ -342,12 +382,33 @@ export type SkillChoice = { name: string; description: string }
 
 /**
  * The picker of one slot: first a group (a plugin, or none), then a page of
- * its skills. The slot is a loose one, or one of the pack `pack` names.
+ * its skills. The slot is a loose one, or one of the pack `pack` names, holding
+ * the skill `name` (absent on its empty slot): a pick replaces that skill by
+ * name, since the pack's list may move while the picker is open.
  */
-export type SlotPicker = { slot: number; pack?: string; group?: string; page: number }
+export type SlotPicker = { slot: number; pack?: string; name?: string; group?: string; page: number }
 
-/** The skills tab's view. */
-export type SkillView = { kind: 'packs' } | { kind: 'loose' } | { kind: 'pack'; id: string }
+/** The skills tab's view; an open pack's `page` is the page of its slots shown, from 0. */
+export type SkillView = { kind: 'packs' } | { kind: 'loose' } | { kind: 'inactive' } | { kind: 'pack'; id: string; page?: number }
+
+/** A plugin off for this session, with the skills its files hold, each as the Skill tool would name it (`plugin:skill`). */
+export type OffPlugin = { id: string; name: string; skills: string[] }
+
+/** What the pane knows of the installed plugins that carry skills, on and off here; `isRead` false until it was read. */
+export type PluginsSeen = { isRead: boolean; on: string[]; off: OffPlugin[] }
+
+/** Where `claude plugin enable` turns a plugin on. */
+export type EnableScope = 'local' | 'user'
+
+/** A plugin the model asked the person to enable: waiting on the pane's card, being enabled, or failed. */
+export type EnableAsk = { plugin: string; scope: EnableScope; state: 'asked' | 'running' | 'failed'; error?: string }
+
+/** One file or folder of the Project tab, and whether it is there. */
+export type ConfigPath = { group: 'global' | 'project' | 'store'; path: string; exists: boolean }
+
+/** Where a project's setup stands: not read yet, never set up, changed since, set up, or the change dismissed. */
+export type SetupState = { kind: 'unknown' } | { kind: 'new' | 'changed' | 'done' | 'dismissed'; fingerprint: string; at?: number }
+
 
 /** One line of the usage tab's lists: a plugin, a server, a file or an agent, its tokens and how many items it groups. */
 export type StatItem = { name: string; tokens: number; count?: number }

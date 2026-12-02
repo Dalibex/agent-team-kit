@@ -2,7 +2,7 @@
 
 import type { AgentRow, AgentStatus, Role, Team, Usage } from '../types'
 import { t } from './i18n'
-import { levelOf, percentText, projectionOf, resetClock, roundTokens, windowName } from './usage'
+import { contextLevelOf, levelOf, percentText, projectionOf, resetClock, roundTokens, windowName } from './usage'
 import { ASK, ASLEEP, BRAND, branding, CARD, CONTEXT_COLOR, EASE, EASE_OUT, esc, INK, LEVEL_COLOR, LOOK, neonTint, neonWord, nameOf, pixelWord, SOFT, spline, starfield, statusText, WARN, wordWidth } from './look'
 import { AFTERGLOW_MS, familyOf, isAlive, isAsking, isOverReading, isShellRunning, isStill, MAIN_END_MS, PULSE_MS } from './state'
 
@@ -430,21 +430,29 @@ export const gaugesOf = (u: Usage, at: number): Gauge[] => {
       ...(full === undefined ? {} : { projection: t('gauge.projection', { time: full }) }),
     }
   })
-  // The context reads as tokens over the window (62K/400K); the bar keeps the share.
+  // The context reads as tokens over what it is measured against (62K/400K): auto-compaction's point
+  // or a compaction window when one is less than the model's window; the bar keeps the share.
   const ctx = u.context
   if (ctx !== undefined) {
     const percent = ctx.percent ?? 0
+    const level = contextLevelOf(percent)
     gauges.push({
       label: 'CTX',
-      value: `${ctx.tokens === undefined ? '--' : roundTokens(ctx.tokens)}/${roundTokens(ctx.window)}`.toUpperCase(),
+      value: `${ctx.tokens === undefined ? '--' : roundTokens(ctx.tokens)}/${roundTokens(ctx.limit?.tokens ?? ctx.window)}`.toUpperCase(),
       percent,
-      color: percent >= 85 ? WARN : CONTEXT_COLOR,
+      color: level === 'calm' ? CONTEXT_COLOR : LEVEL_COLOR[level],
+      isHot: level === 'hot',
       note: t('ctx.note'),
-      tip: t('ctx.tip', {
-        used: ctx.tokens === undefined ? t('ctx.unmeasured') : t('tokens.count', { n: roundTokens(ctx.tokens) }),
-        window: roundTokens(ctx.window),
-        percent: percentText(percent),
-      }),
+      tip: [
+        t('ctx.tip', {
+          used: ctx.tokens === undefined ? t('ctx.unmeasured') : t('tokens.count', { n: roundTokens(ctx.tokens) }),
+          window: roundTokens(ctx.limit?.tokens ?? ctx.window),
+          percent: percentText(percent),
+        }),
+        ...(ctx.limit === undefined
+          ? []
+          : [t(ctx.limit.kind === 'compact' ? 'ctx.limit.compact' : 'ctx.limit.window', { window: roundTokens(ctx.window) })]),
+      ].join(' '),
     })
   }
 

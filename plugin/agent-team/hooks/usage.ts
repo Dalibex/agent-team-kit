@@ -1,7 +1,7 @@
 import { atom, update } from 'claude-code'
-import type { EngineInterface, SessionContextUsage, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, SessionContextBreakdown, SessionContextUsage, SessionRateLimit } from 'claude-code'
 
-import type { LimitWindow, Tokens, Trail, Usage } from '../types'
+import type { ContextLimit, LimitWindow, Tokens, Trail, Usage } from '../types'
 import { t } from './i18n'
 import { contextOf, NO_STATS, promptWords, resultTokens, STATS_SHAPE, withToolResult, withTurnEnd } from './stats'
 
@@ -28,10 +28,43 @@ const RATE_SPAN_MS = 90 * MINUTE
 /** And only once the readings span this long and rose at least a point. */
 const RATE_MIN_MS = 10 * MINUTE
 
-/** The engine's figures as the pane keeps them: reset times as clock milliseconds. */
+/**
+ * What the context is measured against, when it is less than the model's
+ * window: the point where auto-compaction runs, while it is on, else a
+ * compaction window the person set (`autoCompactWindow`). Past that point the
+ * conversation is compacted, so warning only against the model's window
+ * would come too late.
+ */
+export const contextLimitOf = (
+  b: Pick<SessionContextBreakdown, 'rawMaxTokens' | 'autoCompactThreshold' | 'isAutoCompactEnabled'>,
+  window: number,
+): ContextLimit | undefined => {
+  const threshold = b.autoCompactThreshold
+  if (b.isAutoCompactEnabled && threshold !== undefined && threshold > 0 && threshold < window) return { tokens: threshold, kind: 'compact' }
+  if (b.rawMaxTokens > 0 && b.rawMaxTokens < window) return { tokens: b.rawMaxTokens, kind: 'window' }
+
+  return undefined
+}
+
+/** The engine's context figures as the pane keeps them: the percent against `limit` when one applies. */
+export const contextOfUsage = (c: SessionContextUsage, limit: ContextLimit | undefined): NonNullable<Usage['context']> => {
+  const { tokens, percent, window } = c
+  if (limit === undefined) {
+    return { window, ...(tokens === undefined ? {} : { tokens }), ...(percent === undefined ? {} : { percent }) }
+  }
+
+  return {
+    window,
+    limit,
+    ...(tokens === undefined ? {} : { tokens, percent: Math.round((tokens / limit.tokens) * 100) }),
+  }
+}
+
+/** The engine's figures as the pane keeps them: reset times as clock milliseconds, the context against its limit. */
 export const usageOf = (
   figures: { rateLimits: readonly SessionRateLimit[]; context: SessionContextUsage },
   at: number,
+  limit?: ContextLimit,
 ): Usage => {
   const windows: LimitWindow[] = figures.rateLimits
     .map(w => {
@@ -42,13 +75,8 @@ export const usageOf = (
         : { kind: w.kind, percent: w.percentUsed, resetsAt }
     })
     .sort((a, b) => rank(a.kind) - rank(b.kind))
-  const { tokens, percent, window } = figures.context
 
-  return {
-    at,
-    windows,
-    context: { window, ...(tokens === undefined ? {} : { tokens }), ...(percent === undefined ? {} : { percent }) },
-  }
+  return { at, windows, context: contextOfUsage(figures.context, limit) }
 }
 
 /**
@@ -119,6 +147,12 @@ export type Level = 'calm' | 'warm' | 'hot'
 
 export const levelOf = (percent: number): Level =>
   percent >= WARN_AT[1] ? 'hot' : percent >= WARN_AT[0] ? 'warm' : 'calm'
+
+/** Where the context bar turns amber, then red; the person's prompt carries a line about it from the first. */
+export const CONTEXT_WARN_AT = [85, 95] as const
+
+export const contextLevelOf = (percent: number): Level =>
+  percent >= CONTEXT_WARN_AT[1] ? 'hot' : percent >= CONTEXT_WARN_AT[0] ? 'warm' : 'calm'
 
 /** The weekday's short name, 0 for Sunday. */
 const dayName = (day: number): string => t(`day.${day as 0 | 1 | 2 | 3 | 4 | 5 | 6}`)
