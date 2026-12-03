@@ -4,6 +4,7 @@ import { test } from './support'
 import type { AgentRow, Pack } from '../types'
 import {
   bareReportNote,
+  tokensNote,
   compactNotes,
   contextNote,
   EMPTY,
@@ -305,7 +306,7 @@ test('a pasted summary line without a fence is not bare', () => {
 })
 
 test('the bare report note names the role and the first eight characters of the id', () => {
-  expect(bareReportNote(row({ id: 'implementer-1' }))).toBe('agent-team: implementer implemen reported without command output; ask for it before accepting.')
+  expect(bareReportNote(row({ id: 'implementer-1' }))).toBe('agent-team: implementer implementer-1 reported without command output; ask for it before accepting.')
 })
 
 // ------------------------------------------------------------ context, rounds, compaction
@@ -345,8 +346,34 @@ test('compactNotes lists each team agent in a round, and the loaded skills first
   })
   expect(notes).toHaveLength(3)
   expect(notes[0]).toContain('Skills loaded before compaction: a, b.')
-  expect(notes[1]).toBe('agent-team: implementer implemen is on fix round 2 of 5.')
+  expect(notes[1]).toBe('agent-team: implementer implementer-1 is on fix round 2 of 5.')
   expect(notes[2]).toContain('tester tester-1 is on fix round 4 of 5.')
+})
+
+test('the notes name an agent by its full id, and by its name when it has one', () => {
+  const id = 'a9e1df46c0ffee1234567890'
+  expect(roundNote(row({ id }))).toContain(`implementer ${id} starts fix round 1`)
+  expect(roundNote(row({ id, name: 'builder' }))).toContain(`implementer ${id} (name "builder") starts fix round 1`)
+  expect(bareReportNote(row({ id, name: 'builder' }))).toContain(`implementer ${id} (name "builder") reported`)
+})
+
+test('the notes carry no name part for an agent with no name or an empty one', () => {
+  expect(roundNote(row({ id: 'a1' }))).toContain('implementer a1 starts fix round 1')
+  expect(roundNote(row({ id: 'a1', name: '' }))).toContain('implementer a1 starts fix round 1')
+  expect(roundNote(row({ id: 'a1', name: '' }))).not.toContain('(name')
+  expect(bareReportNote(row({ id: 'a1', name: '' }))).toBe('agent-team: implementer a1 reported without command output; ask for it before accepting.')
+})
+
+test('the token note leaves no stray quotes for an empty description', () => {
+  const note = tokensNote(row({ id: 'a1', role: 'explorer', description: '', tokens: { input: 100_000, output: 57_000, cacheRead: 0, cacheWrite: 0 } }))
+  expect(note).toBe('explorer (a1) used 157k tokens (cache reads not counted): give narrower briefs or split the task.')
+  expect(note).not.toContain('"')
+})
+
+test('the token note names the task and says cache reads are not counted', () => {
+  const heavy = row({ id: 'a9e1df46c0ffee', role: 'explorer', description: 'Check Noticed lines', tokens: { input: 100_000, output: 57_000, cacheRead: 5_000_000, cacheWrite: 0 } })
+  expect(tokensNote(heavy)).toBe('explorer "Check Noticed lines" (a9e1df46c0ffee) used 157k tokens (cache reads not counted): give narrower briefs or split the task.')
+  expect(tokensNote({ ...heavy, description: '', name: 'scout' })).toContain('explorer (scout) used 157k tokens')
 })
 
 test('roundNote counts the next round, from 1 for an agent never woken', () => {

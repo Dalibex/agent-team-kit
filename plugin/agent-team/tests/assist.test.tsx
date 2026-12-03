@@ -145,7 +145,7 @@ test('after a compaction the model reads the skills it had loaded and the agents
   expect(context).toHaveLength(1)
   expect(context[0]).toBe(
     'Skills loaded before compaction: frontend-design:frontend-design, code-review. Their text may be gone: reload one only if the current task needs it.\n' +
-      'agent-team: implementer implemen is on fix round 1 of 5.',
+      'agent-team: implementer implementer-1 is on fix round 1 of 5.',
   )
 })
 
@@ -168,7 +168,7 @@ test('continuing an ended team agent with SendMessage tells the model the fix ro
   await report($, 'implementer-1', 'Done.\n```\n3 pass\n```')
   const first = await $.tool.call({ tool: 'SendMessage', to: 'implementer-1', message: 'Fix the null case.' } as never)
   expect((first as { context?: string[] }).context).toEqual([
-    'agent-team: implementer implemen starts fix round 1 of 5; stop and ask the user at 5 or when the same failure repeats twice.',
+    'agent-team: implementer implementer-1 (name "builder") starts fix round 1 of 5; stop and ask the user at 5 or when the same failure repeats twice.',
   ])
   await wake($, 'implementer-1', 'agent-team:implementer')
   await report($, 'implementer-1', 'Done.\n```\n4 pass\n```')
@@ -213,7 +213,7 @@ test("an implementer's report without command output warns on its card and, once
 
   await ask($, 'sigue')
   expect(world.submitted.at(-1)?.context).toEqual([
-    'agent-team: implementer implemen reported without command output; ask for it before accepting.',
+    'agent-team: implementer implementer-1 reported without command output; ask for it before accepting.',
   ])
   await ask($, 'otra')
   expect(world.submitted.at(-1)?.context).toEqual([])
@@ -368,7 +368,7 @@ test('after a compaction only the team agents still in play are named', () => {
     row({ id: 'implementer-new', rounds: 1, startedAt: 5 }),
     row({ id: 'tester-gone', type: 'agent-team:tester', role: 'tester', rounds: 3, status: 'stopped' }),
   ]
-  expect(compactNotes({ ...EMPTY, agents })).toEqual(['agent-team: implementer implemen is on fix round 1 of 5.'])
+  expect(compactNotes({ ...EMPTY, agents })).toEqual(['agent-team: implementer implementer-new is on fix round 1 of 5.'])
 })
 
 test('two agents spawned under one name: SendMessage means the newest', () => {

@@ -7,7 +7,7 @@ import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { NO_KINDS, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { noteCompaction, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
 
@@ -43,6 +43,50 @@ const refreshIfShown = ($: EngineInterface): Promise<void> =>
       if ((await read($, tab)) === 'usage') await refreshContext($)
     })(),
   )
+
+/**
+ * The log writes, one after the other: the file has no append, so two writes must not read it at once.
+ * A reload in the middle of a write can run an old and a new link at once, and one entry may repeat: rare, and accepted.
+ */
+let logChain: Promise<void> = Promise.resolve()
+
+/**
+ * What the team did since the last write goes to the session's log file: written from the pane's own state,
+ * no model involved. It never fails or holds anything back; calls queue, each reading the mark the one before left.
+ * `sessionId` absent is asked of the engine.
+ */
+function logRuns($: EngineInterface, language: Parameters<typeof settleLanguage>[1], sessionId: string | undefined, isEnd: boolean, remainingMs?: () => number): Promise<void> {
+  const run = logChain.then(() =>
+    quietly(
+      (async () => {
+        await settleLanguage($, language)
+        const squad = await read($, team)
+        if (teamRows(squad.agents).length === 0) return
+        const where = whereOf(undefined, await read($, cwd), await read($, git))
+        const at = await $.clock.now()
+        const since = await read($, logged)
+        const entry = runsEntry(squad, where, at, since, isEnd)
+        if (entry === '') return
+        const id = sessionId ?? (await $.session.id().catch(() => ''))
+        // Only what reached the log counts as logged: a skipped entry is tried again at a later end of
+        // this process (a /clear, a resume); on a real exit it is lost. The budget is read just before the write.
+        const path = await writeRuns($, entry, at, id, remainingMs, since.file)
+        if (path === undefined) return
+        // A row left out for still running is not logged: its own end, or the session's, writes it.
+        const mark = markOf(squad)
+        const waiting = new Set(isEnd ? [] : squad.agents.filter(a => a.status === 'running').map(a => a.id))
+        await update($, logged, () => ({
+          ...mark,
+          rows: Object.fromEntries(Object.entries(mark.rows).filter(([key]) => !waiting.has(key))),
+          file: { sessionId: id, path },
+        }))
+      })(),
+    ),
+  )
+  logChain = run
+
+  return run
+}
 
 export const register: Register = (on, options) => {
   setBranding(brandingOf(options.teamName))
@@ -154,25 +198,9 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // A session that used the team leaves one entry in the session log: written
-  // from the pane's own state, no model involved. It never holds the end back.
+  // A session that used the team leaves its entries in the session log; the end writes what is still missing.
   on('session.end', async ($, e, next) => {
-    if (options.sessionLog !== false) {
-      await quietly(
-        (async () => {
-          await settleLanguage($, options.language)
-          const squad = await read($, team)
-          if (teamRows(squad.agents).length === 0) return
-          const where = whereOf(undefined, await read($, cwd), await read($, git))
-          const at = await $.clock.now()
-          const entry = runsEntry(squad, where, at, await read($, logged))
-          if (entry === '') return
-          // Only what reached the log counts as logged: a skipped entry is tried again at a later end of
-          // this process (a /clear, a resume); on a real exit it is lost. The budget is read just before the write.
-          if (await writeRuns($, entry, at, e.sessionId, () => next.budget.remainingMs)) await update($, logged, () => markOf(squad))
-        })(),
-      )
-    }
+    if (options.sessionLog !== false) await logRuns($, options.language, e.sessionId, true, () => next.budget.remainingMs)
 
     // After a /clear nobody waits for answers in the new conversation.
     // ...and the skills it had loaded are gone with the old one.
@@ -327,7 +355,8 @@ export const register: Register = (on, options) => {
       id: started.agentId,
       type: e.subagentType,
       role: roleOf(e.subagentType),
-      description: e.description,
+      // A resume names no task of its own: the row keeps the one it had.
+      description: e.resume !== undefined ? ((await read($, team)).agents.find(a => a.id === started.agentId)?.description ?? e.description) : e.description,
       // A resume's prompt is the message that woke it, not its brief: keep the brief.
       prompt: e.resume !== undefined ? '' : e.prompt.slice(0, 1200),
       startedAt: at,
@@ -623,11 +652,12 @@ export const register: Register = (on, options) => {
                     skills: undefined,
                     // Woken after it asked: this round answers its questions, and its wire's pulse says so.
                     questions: undefined,
-                    answering: a.questions !== undefined ? true : undefined,
+                    answering: isAnswering(a) ? true : undefined,
                     bareReport: undefined,
                     turnId: e.turnId,
                     // Rounds are the team rules' count: an agent outside the team has none.
-                    rounds: TEAM_TYPES.has(a.type) ? (a.rounds ?? 0) + 1 : a.rounds,
+                    // Answering its questions is not a fix round.
+                    rounds: TEAM_TYPES.has(a.type) && !isAnswering(a) ? (a.rounds ?? 0) + 1 : a.rounds,
                     workedMs: workedOf(a, at),
                     spent: plusTokens(a.spent, a.tokens),
                   } satisfies AgentRow)
@@ -729,6 +759,8 @@ export const register: Register = (on, options) => {
       )
       await quietly(update($, now, () => at))
       await quietly(refreshStatus($))
+      // A session still open, or one launched from another, has its entry as soon as an agent ends.
+      if (options.sessionLog !== false && (ending ?? missed) !== undefined) void logRuns($, options.language, undefined, false)
       if (role !== undefined) void chime($, soundFor(role, status))
       if (ending !== undefined && ending.status === 'running' && status !== 'stopped' && at - ending.startedAt >= LONG_MS) {
         const what = nameOf(ending.role)

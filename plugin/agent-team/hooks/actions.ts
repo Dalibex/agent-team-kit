@@ -1128,14 +1128,15 @@ export const isLateForRuns = (remainingMs: number): boolean => remainingMs < RUN
 const RUNS_NAMES = 20
 
 /**
- * Writes this session's entry to a file of its own in the session log, under
- * the config folder (its folders are made when missing), and says whether it
- * did. No other file is read: two windows ending together write two files. A
- * name already taken gets a suffix; nothing is written over. With less than
- * RUNS_MIN_MS of the end's budget left (`remainingMs`, asked just before the
- * write) nothing is written and one line goes to the debug log: the entry is
- * tried again at a later end of this process (a /clear, a resume), and lost
- * on a real exit.
+ * Writes an entry to the session's file in the session log, under the config
+ * folder (its folders are made when missing), and answers the file's path, or
+ * nothing when it wrote none. The first entry of a session makes its file; a
+ * later one (`known`, the file the log mark kept, which outlives a reload) is
+ * appended to it, so a session keeps one file. A name taken by another session
+ * gets a suffix; nothing is written over. With less than RUNS_MIN_MS of the
+ * end's budget left (`remainingMs`, asked just before the write) nothing is
+ * written and one line goes to the debug log: the entry is tried again at a
+ * later end of this process (a /clear, a resume), and lost on a real exit.
  */
 export async function writeRuns(
   $: EngineInterface,
@@ -1143,11 +1144,14 @@ export async function writeRuns(
   at: number,
   sessionId: string,
   remainingMs: () => number = () => Number.POSITIVE_INFINITY,
-): Promise<boolean> {
+  known?: { sessionId: string; path: string },
+): Promise<string | undefined> {
   const dir = await configDir($)
-  if (dir === undefined || entry === '') return false
+  if (dir === undefined || entry === '') return undefined
   const base = `${dir}/${RUNS_DIR}/${runsFileName(at, sessionId)}`
-  let path: string | undefined
+  // The file this session wrote before: the entry goes at its end.
+  const own = known !== undefined && known.sessionId === sessionId && (await $.fs.exists(known.path)) ? known.path : undefined
+  let path: string | undefined = own
   for (let n = 1; n <= RUNS_NAMES && path === undefined; n += 1) {
     const name = n === 1 ? `${base}.md` : `${base}-${n}.md`
     if (!(await $.fs.exists(name))) path = name
@@ -1155,16 +1159,17 @@ export async function writeRuns(
   if (path === undefined) {
     $.ui.log(`agent-team: ${RUNS_NAMES} session log files named ${base} already exist; this entry was not written`, { to: 'debug' })
 
-    return false
+    return undefined
   }
   if (isLateForRuns(remainingMs())) {
     $.ui.log(`agent-team: the session end had ${Math.round(remainingMs())} ms left; the session log entry was not written`, { to: 'debug' })
 
-    return false
+    return undefined
   }
-  await $.fs.write(path, entry)
+  if (own === undefined) await $.fs.write(path, entry)
+  else await $.fs.write(path, `${await $.fs.read(path)}${entry}`)
 
-  return true
+  return path
 }
 
 /** The copies of CLAUDE.md the pane keeps beside it: how they are named and how many stay. */

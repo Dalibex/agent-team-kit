@@ -4,9 +4,9 @@ import type { Engine } from 'claude-code/testing'
 
 import { isLateForRuns, RUNS_MIN_MS } from '../hooks/actions'
 import { setLanguage } from '../hooks/i18n'
-import { EMPTY, runsEntry, runsFileName, ROUNDS_LIMIT } from '../hooks/state'
+import { EMPTY, markOf, runsEntry, runsFileName, ROUNDS_LIMIT } from '../hooks/state'
 import type { World } from './support'
-import { boot as bootEngine, finish, shows, spawn, start, usage } from './support'
+import { boot as bootEngine, finish as finishAgent, shows, spawn, start, usage } from './support'
 
 setLanguage('es')
 
@@ -14,7 +14,33 @@ setLanguage('es')
 const boot = (on: Parameters<typeof bootEngine>[0], options?: Parameters<typeof bootEngine>[1]) => {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
 
-  return bootEngine(on, options)
+  const world = bootEngine(on, options)
+  booted = world
+
+  return world
+}
+
+/** The world of the test running: the log write an agent's end starts runs off the hook, in this world's own files. */
+let booted: World | undefined
+
+/** Waits until the log writes started so far are done: the fake files answer in microtasks, so the count of writes stops moving. */
+const settleLog = async (): Promise<void> => {
+  let quiet = 0
+  let seen = -1
+  for (let tick = 0; tick < 200 && quiet < 3; tick += 1) {
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    const now = booted?.written.length ?? 0
+    quiet = now === seen ? quiet + 1 : 0
+    seen = now
+  }
+}
+
+/** An agent's end, then a wait for the log write it starts off the hook's path. */
+const finish = async (...args: Parameters<typeof finishAgent>) => {
+  const done = await finishAgent(...args)
+  await settleLog()
+
+  return done
 }
 
 const CONFIG = '/fake/config'
@@ -99,8 +125,24 @@ test('a turn.complete without its turn.start, for an agent that had ended, count
   const log = logText(world)
   expect(log).toContain('rondas: 1')
   expect(log).toContain('tiempo: 14s')
-  expect(log).toContain('tokens: 3.0k entrada / 750 salida')
-  expect(log).toContain('implementer 3.8k ×2')
+  expect(log).toContain('tokens: 3.0k entrada · 750 salida · 0 caché escrita · 0 caché leída')
+  expect(log).toContain('implementer 2.3k ×1')
+})
+
+/** A report that opens with QUESTIONS: is an agent waiting for answers. */
+const ask = ($: Engine, id: string) =>
+  $.turn.complete({ answer: 'QUESTIONS:\n1. Which file?', durationMs: 1000, isAborted: false, turnId: `q-${id}`, agentId: id, reason: 'answer' } as never)
+
+test('waking an agent that asked, to answer it, counts no round; the next wake does', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer')
+  await ask($, 'a1')
+  await wake($, 'a1', 'agent-team:implementer')
+  expect(await shows($, 'desktop', /↻/)).toBe(false)
+  await finish($, 'a1')
+  await wake($, 'a1', 'agent-team:implementer')
+  expect(await shows($, 'desktop', /↻1$/, 'Text', 'team')).toBe(true)
 })
 
 // ------------------------------------------------------------ the session log
@@ -125,7 +167,7 @@ test('the formatter lays out the heading, one item per team agent and the spend'
       '## 2026-11-20 14:05 · /work/app (rama main)',
       '',
       '- **implementer (claude-sonnet-5-5): Add paging**',
-      '  estado: hecho · tiempo: 1m 5s · rondas: 2 · tokens: 3.0k entrada / 1.0k salida · aviso: brief repeated',
+      '  estado: hecho · tiempo: 1m 5s · rondas: 2 · tokens: 3.0k entrada · 1.0k salida · 0 caché escrita · 0 caché leída · aviso: brief repeated',
       '',
       'Sesión: implementer 4.0k ×1 · equipo 100%',
       '',
@@ -142,9 +184,64 @@ test('a session that used the team writes its entry to a file of its own', async
   await finish($, 'a1', 'answer', usage('claude-sonnet-5-5', 100, 50))
   await endSession($)
 
-  const name = runsFileName(world.clock.now(), 's1')
+  const name = runsFileName(world.clock.now(), '')
   expect(world.written).toEqual([`${RUNS}/${name}.md`])
   expect(world.files[`${RUNS}/${name}.md`]).toMatch(/^## .* · \/\n\n- \*\*tester \(.*\): Job a1\*\*\n/)
+})
+
+test('an agent that ends writes its entry at once, and the session end does not repeat it', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
+  expect(logFiles(world)).toEqual([])
+  await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 3000, 1000))
+  expect(new Set(logFiles(world)).size).toBe(1)
+  expect((world.files[logFiles(world)[0] ?? ''] ?? '')).toContain('first job')
+
+  // the harness has no session id for an agent's end, so the session ends under the same empty one
+  await $.session.end({ reason: 'other', sessionId: '', resume: { id: '' } })
+  expect(new Set(logFiles(world)).size).toBe(1)
+
+  // a later agent adds its entry to the same file, and one still running waits for its own end
+  await spawn($, 'a2', 'agent-team:tester', { description: 'second job' })
+  await spawn($, 'a3', 'agent-team:reviewer', { description: 'third job' })
+  await finish($, 'a2', 'answer', usage('claude-sonnet-5-5', 200, 100))
+  expect(new Set(logFiles(world)).size).toBe(1)
+  const text = (world.files[logFiles(world)[0] ?? ''] ?? '')
+  expect(text.match(/^## /gm)).toHaveLength(2)
+  expect(text).toContain('first job')
+  expect(text).toContain('second job')
+  expect(text).not.toContain('third job')
+
+  // the end of the session logs what never ended
+  // the harness has no session id for an agent's end, so the session ends under the same empty one
+  await $.session.end({ reason: 'other', sessionId: '', resume: { id: '' } })
+  expect(new Set(logFiles(world)).size).toBe(1)
+  expect((world.files[logFiles(world)[0] ?? ''] ?? '')).toContain('third job')
+  expect((world.files[logFiles(world)[0] ?? ''] ?? '').match(/^## /gm)).toHaveLength(3)
+})
+
+test('a log that cannot be written does not break the end of an agent', async ($, on) => {
+  const world = boot(on, { env })
+  world.failWrite = () => true
+  await start($)
+  await spawn($, 'a1', 'agent-team:explorer')
+  await finish($, 'a1')
+  expect(await shows($, 'desktop', /^✓ explorer$/, 'Text', 'team')).toBe(true)
+})
+
+test('the log line carries input, output, cache written and cache read', () => {
+  const squad = {
+    ...EMPTY,
+    agents: [
+      {
+        id: 'a1', type: 'agent-team:implementer', role: 'implementer' as const, description: 'Add paging', prompt: '',
+        startedAt: 0, endedAt: 1000, calls: 0, lastActiveAt: 0, status: 'done' as const,
+        tokens: { input: 668, output: 300_000, cacheRead: 9_000_000, cacheWrite: 120_000 },
+      },
+    ],
+  }
+  expect(runsEntry(squad, { folder: '/w' }, 0)).toContain('tokens: 668 entrada · 300k salida · 120k caché escrita · 9.0M caché leída')
 })
 
 test('a session file is named by its time and the start of the session id', () => {
@@ -216,27 +313,23 @@ test('a log that cannot be written does not hold the end back', async ($, on) =>
 
 // ------------------------------------------------------------ what the log must never lose or repeat
 
-test('a session that ends twice (a /clear) writes the second time only what is new, to a new file', async ($, on) => {
+test('a session that ends twice (a /clear) appends only what is new to the same file', async ($, on) => {
   const world = boot(on, { env })
   await start($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 3000, 1000))
   await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
-  const [firstFile = ''] = logFiles(world)
-  const first = world.files[firstFile] ?? ''
-  expect(first).toContain('first job')
+  const [file = ''] = logFiles(world)
+  expect(world.files[file]).toContain('first job')
 
   await spawn($, 'a2', 'agent-team:tester', { description: 'second job' })
   await finish($, 'a2', 'answer', usage('claude-sonnet-5-5', 200, 100))
   await endSession($)
-  // the same session in the same minute: its first file is kept, the new entry gets a name of its own
-  expect(logFiles(world)).toEqual([firstFile, firstFile.replace(/\.md$/, '-2.md')])
-  expect(world.files[firstFile]).toBe(first)
-  const second = world.files[logFiles(world)[1] ?? ''] ?? ''
-  expect(second).toContain('second job')
-  expect(second).not.toContain('first job')
-  expect(second).toContain('tester 300')
-  expect(second).not.toContain('explorer')
+  expect(new Set(logFiles(world))).toEqual(new Set([file]))
+  const text = world.files[file] ?? ''
+  expect(text.match(/^## /gm)).toHaveLength(2)
+  expect(text.slice(text.indexOf('second job'))).not.toContain('explorer')
+  expect(text).toContain('tester 300')
 
   // nothing new since: nothing more is written
   const before = world.written.length
@@ -259,7 +352,7 @@ test('an agent woken again logs its time and tokens over all its rounds', async 
   const log = logText(world)
   expect(log).toContain('rondas: 1')
   expect(log).toContain('tiempo: 15s')
-  expect(log).toContain('tokens: 3.0k entrada / 750 salida')
+  expect(log).toContain('tokens: 3.0k entrada · 750 salida · 0 caché escrita · 0 caché leída')
 })
 
 test('the log is where the config folder is: on Windows USERPROFILE before HOME, never the real one', async ($, on) => {
@@ -317,4 +410,195 @@ test('a missed round ends like any other: its sound, and a notice when it ran lo
 
   expect(world.clips.slice(clips)).toEqual(['sounds/implementer.wav'])
   expect(world.notified.some(line => line.includes('Job a1'))).toBe(true)
+})
+
+// ------------------------------------------------------------ questions, rounds and the log: the edges
+
+/** What the model is told when it continues an agent with SendMessage. */
+const contextOfSend = async ($: Engine, to: string): Promise<string[]> =>
+  ((await $.tool.call({ tool: 'SendMessage', to, message: 'go on' } as never)) as { context?: string[] }).context ?? []
+
+test('an agent that asked, was answered and then gets a real fix counts one round and is told so', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer')
+  await ask($, 'a1')
+  // while it waits for answers it is told no round
+  expect(await contextOfSend($, 'a1')).toEqual([])
+  await wake($, 'a1', 'agent-team:implementer')
+  expect(await shows($, 'desktop', /↻/)).toBe(false)
+  await finish($, 'a1')
+
+  // answered: the first real fix is round 1, not 2
+  expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining('implementer a1 starts fix round 1 of 5')])
+  await wake($, 'a1', 'agent-team:implementer')
+  expect(await shows($, 'desktop', /↻1$/, 'Text', 'team')).toBe(true)
+  await finish($, 'a1')
+  expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining('starts fix round 2 of 5')])
+})
+
+test('an agent that asks twice is never charged a round for its answers', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'a1', 'agent-team:tester')
+  await ask($, 'a1')
+  await wake($, 'a1', 'agent-team:tester')
+  await $.turn.complete({ answer: 'QUESTIONS:\n1. And this?', durationMs: 1000, isAborted: false, turnId: 'q2', agentId: 'a1', reason: 'answer' } as never)
+  await wake($, 'a1', 'agent-team:tester')
+  expect(await shows($, 'desktop', /↻/)).toBe(false)
+})
+
+/** What the session files hold, each file once (an append writes its path again). */
+const filesText = (world: World): string => [...new Set(logFiles(world))].map(path => world.files[path] ?? '').join('')
+/** The entries in the session files, in order. */
+const entriesOf = (world: World): string[] => filesText(world).split(/^(?=## )/m).filter(part => part.startsWith('## '))
+
+test('a remembered session file that was deleted in between gives a new file and overwrites nothing', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
+  await finish($, 'a1')
+  const [first = ''] = logFiles(world)
+  expect(world.files[first]).toContain('first job')
+
+  delete world.files[first]
+  await world.clock.advance(120_000)
+  // a file of someone else sits where the new entry would go
+  const taken = `${RUNS}/${runsFileName(world.clock.now(), '')}.md`
+  world.files[taken] = 'not ours\n'
+  await spawn($, 'a2', 'agent-team:tester', { description: 'second job' })
+  await finish($, 'a2')
+
+  expect(world.files[taken]).toBe('not ours\n')
+  const second = logFiles(world).at(-1) ?? ''
+  expect(second).not.toBe(taken)
+  expect(second).not.toBe(first)
+  expect(world.files[second]).toContain('second job')
+  expect(world.files[second]).not.toContain('first job')
+})
+
+test('an agent that is asking is logged as asking, and again once answered and ended', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await spawn($, 'a1', 'agent-team:explorer', { description: 'quick job' })
+  await spawn($, 'a2', 'agent-team:implementer', { description: 'asking job' })
+  await ask($, 'a2')
+  await world.clock.advance(5000)
+  await finish($, 'a1')
+
+  const before = filesText(world)
+  expect(before.match(/asking job/g)).toHaveLength(1)
+  expect(before).toContain('estado: preguntando')
+  expect(before.match(/quick job/g)).toHaveLength(1)
+
+  await world.clock.advance(5000)
+  await wake($, 'a2', 'agent-team:implementer')
+  await finish($, 'a2')
+  const entries = entriesOf(world)
+  const mine = entries.filter(entry => entry.includes('asking job'))
+  expect(mine).toHaveLength(2)
+  expect(mine[0]).toContain('estado: preguntando')
+  expect(mine[1]).toContain('estado: hecho')
+  // the one that ended earlier is not repeated
+  expect(entries.filter(entry => entry.includes('quick job'))).toHaveLength(1)
+})
+
+test('the session end after agent ends repeats no row and counts no total twice', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
+  await spawn($, 'a2', 'agent-team:explorer', { description: 'second job' })
+  await spawn($, 'a3', 'agent-team:explorer', { description: 'third job' })
+  await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 1000, 0))
+  await finish($, 'a2', 'answer', usage('claude-haiku-5-5', 2000, 0))
+  expect(entriesOf(world)).toHaveLength(2)
+  const written = world.written.length
+
+  // the harness has no session id for an agent's end: the session ends under the same empty one
+  await $.session.end({ reason: 'other', sessionId: '', resume: { id: '' } })
+  expect(new Set(logFiles(world)).size).toBe(1)
+  expect(world.written.length).toBe(written + 1)
+  const text = filesText(world)
+  expect(text.match(/first job/g)).toHaveLength(1)
+  expect(text.match(/second job/g)).toHaveLength(1)
+  expect(text.match(/third job/g)).toHaveLength(1)
+  // the spend of the first two was reported with them: the last entry carries no spend of theirs
+  const last = entriesOf(world).at(-1) ?? ''
+  expect(last).toContain('third job')
+  expect(last).not.toContain('3.0k')
+  expect(last).not.toContain('explorer 1.0k')
+  expect(last).not.toContain('explorer 2.0k')
+
+  // and a second end writes nothing
+  await $.session.end({ reason: 'other', sessionId: '', resume: { id: '' } })
+  expect(world.written.length).toBe(written + 1)
+})
+
+test('two agents ending at the same moment each leave their entry once, in one file', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
+  await spawn($, 'a2', 'agent-team:tester', { description: 'second job' })
+  await Promise.all([finishAgent($, 'a1', 'answer', usage('claude-haiku-5-5', 100, 10)), finishAgent($, 'a2', 'answer', usage('claude-sonnet-5-5', 200, 20))])
+  await settleLog()
+
+  expect(new Set(logFiles(world)).size).toBe(1)
+  const text = filesText(world)
+  expect(text.match(/first job/g)).toHaveLength(1)
+  expect(text.match(/second job/g)).toHaveLength(1)
+})
+
+test('a turn that ends unseen for an agent that asked, answering it, counts no round', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer')
+  await $.turn.start({ text: 'go', turnId: 'first', agentId: 'a1' } as never)
+  await $.turn.complete({ answer: 'QUESTIONS:\n1. Which file?', durationMs: 1000, isAborted: false, turnId: 'first', agentId: 'a1', reason: 'answer' } as never)
+  await endAlone($, 'a1', 'second', usage('claude-sonnet-5-5', 10, 10))
+  expect(await shows($, 'desktop', /↻/)).toBe(false)
+})
+
+test('a row the list closed is logged again once its tokens arrive', () => {
+  const row = {
+    id: 'a1', type: 'agent-team:explorer', role: 'explorer' as const, description: 'job', prompt: '', startedAt: 0, endedAt: 5, calls: 0,
+    lastActiveAt: 0, status: 'done' as const, closedByList: true as const,
+  }
+  const closed = { ...EMPTY, agents: [row] }
+  const mark = markOf(closed)
+  expect(runsEntry(closed, { folder: '/w' }, 0, mark)).toBe('')
+  const filled = { ...EMPTY, agents: [{ ...row, closedByList: undefined, tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 } }] }
+  expect(runsEntry(filled, { folder: '/w' }, 0, mark)).toContain('5 entrada')
+})
+
+test('waking an agent keeps the task it had, in the pane and in the log', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer', { description: 'Add paging' })
+  await finish($, 'a1')
+  await spawn($, 'a1', 'agent-team:implementer', { description: 'Job a1', prompt: 'again', resume: { agentId: 'a1' } })
+  await $.turn.start({ text: 'again', turnId: 't-a1-2', agentId: 'a1' } as never)
+  await finish($, 'a1')
+
+  const text = filesText(world)
+  expect(text.match(/Add paging/g)).toHaveLength(2)
+  expect(text).not.toContain('Job a1')
+})
+
+test('the file comes from the log mark alone, and only for its own session', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
+  await finish($, 'a1')
+  const [first = ''] = logFiles(world)
+
+  // the same session appends to the file the mark names: no variable of the module holds it
+  await spawn($, 'a2', 'agent-team:explorer', { description: 'second job' })
+  await finish($, 'a2')
+  expect(new Set(logFiles(world))).toEqual(new Set([first]))
+
+  // another session id never writes into it
+  await spawn($, 'a3', 'agent-team:explorer', { description: 'third job' })
+  await $.session.end({ reason: 'other', sessionId: 'other-session', resume: { id: 'other-session' } })
+  expect(new Set(logFiles(world)).size).toBe(2)
+  expect(world.files[first]).not.toContain('third job')
 })
