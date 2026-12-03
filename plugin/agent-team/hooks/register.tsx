@@ -7,7 +7,7 @@ import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { NO_STATS, STATS_SHAPE } from './stats'
 import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
@@ -263,15 +263,21 @@ export const register: Register = (on, options) => {
       await quietly(ensureChoices($, namesPicked(loose, await read($, packs), packIds)))
     }
     const packList = await read($, packs)
-    const picked = pickedSkills(loose, packList, packIds, await read($, choices))
-    // A picked pack's skills whose plugin is off here: named, so the model can offer to enable them.
     const seen = await read($, plugins)
-    const offPicked = [...new Set(packList.flatMap(p => (p !== null && packIds.includes(p.id) ? p.skills : [])))].filter(n =>
-      seen.off.some(o => o.skills.includes(n)),
-    )
+    const hidden = seen.hidden ?? []
+    const picked = pickedSkills(loose, packList, packIds, await read($, choices), hidden)
+    // A picked pack's skills whose plugin is off here: named, so the model can offer to enable them;
+    // those skillOverrides hides from the model: named, so it can tell the person.
+    const packSkills = [...new Set(packList.flatMap(p => (p !== null && packIds.includes(p.id) ? p.skills : [])))]
+    const offPicked = packSkills.filter(n => seen.off.some(o => o.skills.includes(n)))
+    const hiddenPicked = packSkills.filter(n => hidden.includes(n))
     // The packs' whole text, descriptions and all, is read once per conversation and again when it changes;
     // the prompts between carry their names alone.
-    const packText = [...(picked.offer.length === 0 ? [] : [packContext(picked.offer)]), ...(offPicked.length === 0 ? [] : [offSkillsNote(offPicked)])].join('\n')
+    const packText = [
+      ...(picked.offer.length === 0 ? [] : [packContext(picked.offer)]),
+      ...(offPicked.length === 0 ? [] : [offSkillsNote(offPicked)]),
+      ...(hiddenPicked.length === 0 ? [] : [hiddenSkillsNote(hiddenPicked)]),
+    ].join('\n')
     const sent = await read($, packsSent)
     const packLine =
       packText === '' ? [] : textHash(packText) !== sent ? [packText] : picked.offer.length > 0 ? [packReminder(picked.offer)] : []
@@ -369,7 +375,7 @@ export const register: Register = (on, options) => {
     if (isTeam) {
       await quietly(followProject($))
       await quietly(ensureChoices($, namesPicked(await read($, armed), await read($, packs), await read($, armedPacks))))
-      const picked = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices))
+      const picked = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices), (await read($, plugins)).hidden)
       const where = whereOf(e.cwd, await read($, cwd), await read($, git))
       const zones = await zonesFor($, where.folder).catch(() => ({}))
       // What the other roles reported this session goes with the brief, so Claude need not retell it.
@@ -535,7 +541,7 @@ export const register: Register = (on, options) => {
         return withNotes($, ran, [overReadNote((await read($, team)).main.reads.length)])
       }
       if (edit !== undefined && (await read($, team)).main.skillsTold !== true) {
-        const offer = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices)).offer
+        const offer = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices), (await read($, plugins)).hidden).offer
         const loaded = (await read($, team)).loaded ?? []
         if (offer.length > 0 && !offer.some(p => p.skills.some(n => loaded.includes(n)))) {
           const ran = await next(e)

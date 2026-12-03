@@ -443,8 +443,12 @@ export type SkillView = { kind: 'packs' } | { kind: 'loose' } | { kind: 'inactiv
 /** A plugin off for this session, with the skills its files hold, each as the Skill tool would name it (`plugin:skill`). */
 export type OffPlugin = { id: string; name: string; skills: string[] }
 
-/** What the pane knows of the installed plugins that carry skills, on and off here; `isRead` false until it was read. */
-export type PluginsSeen = { isRead: boolean; on: string[]; off: OffPlugin[] }
+/**
+ * What the pane knows of the installed plugins that carry skills, on and off
+ * here, and the skills `skillOverrides` hides from the model (`hidden`, absent
+ * in a store written before it); `isRead` false until it was read.
+ */
+export type PluginsSeen = { isRead: boolean; on: string[]; off: OffPlugin[]; hidden?: string[] }
 
 /** Where `claude plugin enable` turns a plugin on. */
 export type EnableScope = 'local' | 'user'

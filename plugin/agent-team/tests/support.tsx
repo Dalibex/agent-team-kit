@@ -406,7 +406,20 @@ export const boot = (
     return { value: fileAt(e.path) !== undefined || Object.keys(world.files).some(k => k.startsWith(`${asked}/`)) }
   })
   on('session.surfaces', () => ({ value: world.surfaces as never }))
-  on('settings.read', (_, e) => ({ value: (e.source === undefined ? {} : world.settings[e.source]) ?? {} }))
+  // With no source, the layers merged as the engine merges them: later sources win, an object value merged per key.
+  on('settings.read', (_, e) => {
+    if (e.source !== undefined) return { value: world.settings[e.source] ?? {} }
+    const merged: Record<string, unknown> = {}
+    for (const source of ['user', 'project', 'local', 'flag', 'policy'] as const) {
+      for (const [key, value] of Object.entries(world.settings[source] ?? {})) {
+        const was = merged[key]
+        const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+        merged[key] = isObject(was) && isObject(value) ? { ...was, ...value } : value
+      }
+    }
+
+    return { value: merged }
+  })
   on('fs.write', (_, e) => {
     if (world.failWrite?.(plainPath(e.path)) === true) throw new Error('EACCES: permission denied')
     // a write over a link's own path replaces the link with a file: only a write to what it leads to keeps it

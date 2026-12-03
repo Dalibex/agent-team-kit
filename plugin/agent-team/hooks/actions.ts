@@ -11,7 +11,7 @@ import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT 
 import type { UpdateRecord } from './update'
 import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
-import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import { NO_USAGE } from './usage'
@@ -732,8 +732,12 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
     if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
     const off = (await read($, plugins)).off
     const offText = off.length === 0 ? [] : ['Skill plugins off here (enable asks the person):', ...off.map(p => `- ${p.id}: ${p.skills.join(', ')}`)]
+    // The packs' skills skillOverrides hides: listed in a pack, yet never loadable.
+    const inPacks = new Set((stored ?? (await read($, packs))).flatMap(p => p?.skills ?? []))
+    const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n))
+    const hiddenText = hidden.length === 0 ? [] : [`Skills off in skillOverrides (cannot be loaded): ${hidden.join(', ')}.`]
 
-    return { text: [outcome.text, ...offText].join('\n'), isError: false }
+    return { text: [outcome.text, ...offText, ...hiddenText].join('\n'), isError: false }
   }
   // Set inside the change, which runs over what the store holds then.
   const made: { outcome?: PackToolOutcome } = {}
@@ -1576,7 +1580,8 @@ async function syncedPlugins($: EngineInterface, config: string): Promise<Instal
  * Reads which installed skill plugins are on and off for this session: the
  * installs listed in `installed_plugins.json` and the synced ones, the skills
  * their files hold, and `enabledPlugins` merged from the user's, the
- * project's and the local settings. Nothing is written.
+ * project's and the local settings, with the skills `skillOverrides` (as the
+ * engine merges it) hides from the model. Nothing is written.
  */
 export async function readPlugins($: EngineInterface): Promise<void> {
   const config = await configDir($)
@@ -1591,8 +1596,10 @@ export async function readPlugins($: EngineInterface): Promise<void> {
   for (const plugin of all) withSkills.push({ ...plugin, skills: await skillsOnDisk($, plugin.path) })
   const layers = []
   for (const source of ['user', 'project', 'local'] as const) layers.push(await $.settings.read({ source }).catch(() => ({})))
+  // skillOverrides as the engine merged it over every source (flag and policy included).
+  const merged = (await $.settings.read().catch(() => ({}))) as { skillOverrides?: unknown }
   const session = (await read($, choices)).map(c => c.name)
-  await update($, plugins, () => pluginsSeen(withSkills, enabledFrom(layers), session))
+  await update($, plugins, () => pluginsSeen(withSkills, enabledFrom(layers), session, hiddenSkillsFrom(merged.skillOverrides)))
 }
 
 /**

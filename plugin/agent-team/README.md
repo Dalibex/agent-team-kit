@@ -115,7 +115,16 @@ What you see:
     earlier versions (the 0.7 `skillSlots` store key, read as it was), with
     the same ✎ Editar and keys 1 to 8. Resting the pointer on a slot or a
     pack shows its whole name and what it does; a skill the session no
-    longer has shows ⚠ and is not sent. Packs and slots are kept in the
+    longer has shows ⚠ and is not sent. A skill your `skillOverrides` setting
+    hides from the model (`"off"` or `"user-invocable-only"`, by its bare
+    name, `apple-design`; a plugin's skills are not covered by
+    `skillOverrides`, so a `plugin:skill` key hides nothing) is greyed (○),
+    in its slot and in the picker, its card saying it is off in your
+    settings; it is neither loaded, offered nor listed in a team agent's
+    `<team-context>`, and a picked pack holding one adds one line for Claude
+    naming it, sent with the packs' text. The setting is read as the engine
+    merges it over every source; a key naming a skill the session does not
+    have is ignored. Packs and slots are kept in the
     plugin's store, which is yours and not a project's, so they are the same
     everywhere. The packs live under the `skillPacks2` key, without padding;
     when it is absent, the first read copies the 0.9.3 `skillPacks` key there.
@@ -211,7 +220,14 @@ What you see:
     Enable runs `claude plugin enable <plugin> --scope local` in the
     project's folder (through `cmd.exe` when Windows cannot start `claude`
     by name), then `/reload-plugins`; a failure stays on screen with its
-    first error line.
+    first error line. Under the plugins, the skills `skillOverrides` hides
+    from the model (`"off"` or `"user-invocable-only"`; `"on"` and
+    `"name-only"` leave a skill available; bare names only, those the session
+    has), read as the engine merges the setting over every source, as their
+    own group with no Enable: the pane never
+    writes your settings, so its hint says to remove the skill from
+    `skillOverrides`. The Inactive button counts the plugins off and these
+    skills.
   - **Setup card**: at an interactive start, a project never set up, or
     changed since, shows "Set up this project?" or "This project changed:
     update setup?" with Set up (Update) and Not now. The change is read off a

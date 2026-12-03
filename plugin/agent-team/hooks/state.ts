@@ -920,15 +920,17 @@ const isInstalled = (name: string, installed: readonly SkillChoice[]): boolean =
  * What a prompt carries: the loose skills picked, loaded whole, and the picked
  * packs, offered. A skill picked loose is not offered again by a pack, a skill
  * in two picked packs is offered by the first, and a skill the session no
- * longer has is left out of both.
+ * longer has, or one `skillOverrides` hides from the model (`hidden`), is left
+ * out of both.
  */
 export const pickedSkills = (
   armed: readonly string[],
   packs: readonly (Pack | null)[],
   armedPacks: readonly string[],
   installed: readonly SkillChoice[],
+  hidden: readonly string[] = [],
 ): { load: string[]; offer: OfferedPack[] } => {
-  const load = armed.filter(n => isInstalled(n, installed))
+  const load = armed.filter(n => isInstalled(n, installed) && !hidden.includes(n))
   const seen = new Set(load)
   const offer: OfferedPack[] = []
   for (const pack of packs) {
@@ -936,7 +938,7 @@ export const pickedSkills = (
     const skills: string[] = []
     const about: Record<string, string> = {}
     for (const name of pack.skills) {
-      if (seen.has(name) || !isInstalled(name, installed)) continue
+      if (seen.has(name) || !isInstalled(name, installed) || hidden.includes(name)) continue
       seen.add(name)
       skills.push(name)
       const said = shortAbout(installed.find(c => c.name === name)?.description ?? '')
@@ -2042,8 +2044,27 @@ export const enabledFrom = (layers: readonly unknown[]): Record<string, boolean>
   return merged
 }
 
+/** The `skillOverrides` values that hide a skill from the model; `on`, `name-only` and none leave it available. */
+const HIDING_OVERRIDES: readonly unknown[] = ['off', 'user-invocable-only']
+
+/**
+ * The skills `skillOverrides` hides from the model, read off the value the
+ * engine merged over every settings source; sorted. Keys are bare skill
+ * names: a plugin's skill (`plugin:skill`) is not covered by `skillOverrides`
+ * (plugins are managed with /plugin), so such a key hides nothing.
+ */
+export const hiddenSkillsFrom = (overrides: unknown): string[] => {
+  if (overrides === null || typeof overrides !== 'object' || Array.isArray(overrides)) return []
+  const entries = Object.entries(overrides as Record<string, unknown>)
+
+  return entries
+    .filter(([name, value]) => !name.includes(':') && HIDING_OVERRIDES.includes(value))
+    .map(([name]) => name)
+    .sort()
+}
+
 /** Nothing read yet. */
-export const NO_PLUGINS: PluginsSeen = { isRead: false, on: [], off: [] }
+export const NO_PLUGINS: PluginsSeen = { isRead: false, on: [], off: [], hidden: [] }
 
 /**
  * Splits the installed plugins that carry skills into on and off. A plugin is
@@ -2054,6 +2075,7 @@ export const pluginsSeen = (
   installed: readonly (InstalledPlugin & { skills: string[] })[],
   enabled: Record<string, boolean>,
   sessionSkills: readonly string[],
+  hidden: readonly string[] = [],
 ): PluginsSeen => {
   const live = new Set(sessionSkills.flatMap(n => (n.includes(':') ? [n.slice(0, n.indexOf(':'))] : [])))
   const withSkills = installed.filter(p => p.skills.length > 0)
@@ -2067,8 +2089,13 @@ export const pluginsSeen = (
       .filter(isOff)
       .map(p => ({ id: p.id, name: p.name, skills: [...new Set(p.skills)].sort().map(s => `${p.name}:${s}`) }))
       .sort(byId),
+    // Only skills the session lists (when it lists any) and none an off plugin already accounts for: a leftover key counts nothing.
+    hidden: hidden.filter(n => !n.includes(':') && (sessionSkills.length === 0 || sessionSkills.includes(n))),
   }
 }
+
+/** Whether `skillOverrides` hides a skill from the model; a store from before the field hides none. */
+export const isHiddenSkill = (skill: string, seen: PluginsSeen): boolean => (seen.hidden ?? []).includes(skill)
 
 /** The plugin off here that a skill name belongs to (`plugin:skill`), if any. */
 export const offPluginOf = (skill: string, seen: PluginsSeen): OffPlugin | undefined => seen.off.find(p => p.skills.includes(skill))
@@ -2079,6 +2106,10 @@ export const NO_ASKS: EnableAsk[] = []
 /** The model's note on its next prompt for a picked pack holding skills that are off here. */
 export const offSkillsNote = (skills: readonly string[]): string =>
   `Picked pack skills that are off here: ${skills.join(', ')}. These are off; if the task needs them, tell the person and offer to enable them with skill_packs enable.`
+
+/** The model's note on its next prompt for a picked pack holding skills that `skillOverrides` hides from it. */
+export const hiddenSkillsNote = (skills: readonly string[]): string =>
+  `Picked pack skills turned off in skillOverrides: ${skills.join(', ')}. They cannot be loaded; if the task needs one, tell the person it is off in their settings.`
 
 /** The model's note naming the installed skill plugins that are off here, so it can spot one that fits. */
 export const offPluginsNote = (seen: PluginsSeen): string | undefined =>

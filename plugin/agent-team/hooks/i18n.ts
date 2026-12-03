@@ -143,6 +143,8 @@ const en = {
   'inactive.hint': 'Read-only. Enable turns the plugin on for this project (local scope) and reloads the plugins.',
   'inactive.none': 'No installed skill plugin is off here.',
   'inactive.unread': 'Reading the installed plugins...',
+  'inactive.hiddenTitle': 'Off in your settings (skillOverrides)',
+  'inactive.hiddenHint': 'Read-only. Claude cannot load these; to turn one back on, remove it from skillOverrides in your settings.json.',
   'enable.button': 'Enable',
   'enable.ask': 'Claude asks to enable {plugin} (scope {scope})',
   'enable.no': 'No',
@@ -152,6 +154,7 @@ const en = {
   'enable.done': '{plugin} enabled ({scope}); reloading the plugins.',
   'enable.reload': '{plugin} is enabled: type /reload-plugins to load its skills.',
   'pack.off': 'Off here: {plugin}',
+  'pack.hidden': 'Off in your settings (skillOverrides): Claude cannot load it.',
 
   // the session log
   'runs.heading': '{date} · {folder}',
@@ -525,6 +528,8 @@ const es: Record<Key, string> = {
   'inactive.hint': 'Solo lectura. Activar enciende el plugin para este proyecto (scope local) y recarga los plugins.',
   'inactive.none': 'Ningún plugin de skills instalado está apagado aquí.',
   'inactive.unread': 'Leyendo los plugins instalados...',
+  'inactive.hiddenTitle': 'Apagadas en tus ajustes (skillOverrides)',
+  'inactive.hiddenHint': 'Solo lectura. Claude no puede cargarlas; para volver a encender una, quítala de skillOverrides en tu settings.json.',
   'enable.button': 'Activar',
   'enable.ask': 'Claude pide activar {plugin} (scope {scope})',
   'enable.no': 'No',
@@ -534,6 +539,7 @@ const es: Record<Key, string> = {
   'enable.done': '{plugin} activado ({scope}); recargando los plugins.',
   'enable.reload': '{plugin} está activado: escribe /reload-plugins para cargar sus skills.',
   'pack.off': 'Apagado aquí: {plugin}',
+  'pack.hidden': 'Apagada en tus ajustes (skillOverrides): Claude no puede cargarla.',
 
   // el registro de sesión
   'runs.heading': '{date} · {folder}',

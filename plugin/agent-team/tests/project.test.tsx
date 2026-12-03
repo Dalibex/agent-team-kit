@@ -147,6 +147,51 @@ test('a picked pack with skills that are off names them, and the off plugins are
   expect(await find($, { type: 'Button', key: 'pack-enable-blender-skills@dalibex-skills' })).toBeDefined()
 })
 
+test('a skill off in skillOverrides is not offered nor sent to agents, is named once, greyed in its pack and listed in Inactive', async ($, on) => {
+  const world = boot(on, {
+    env: { HOME },
+    store: { ...PICKED, skillPacks2: [{ id: 'p1', name: 'Art', skills: ['review', 'blender-skills:blender-core'] }] },
+  })
+  machine(world)
+  world.commands = [
+    { name: 'review', description: 'Reviews', source: 'user' },
+    { name: 'web:audit', description: 'Audits', source: 'plugin' },
+    { name: 'apple-design', description: 'Apple design', source: 'user' },
+  ] as never
+  world.settings = {
+    ...world.settings,
+    // a plugin's skill key hides nothing, and a key for a skill the session lacks is not counted
+    user: { ...world.settings.user, skillOverrides: { review: 'off', 'apple-design': 'user-invocable-only', kept: 'off', 'web:audit': 'off', gone: 'off' } },
+    local: { enabledPlugins: {}, skillOverrides: { kept: 'on' } },
+  }
+  await start($)
+  await world.clock.advance(2100)
+  await ask($, 'uno')
+  const first = (world.submitted.at(-1)?.context ?? []).join('\n')
+  expect(first).toContain(
+    'Picked pack skills turned off in skillOverrides: review. They cannot be loaded; if the task needs one, tell the person it is off in their settings.',
+  )
+  expect(first).not.toContain('- "review"')
+  await ask($, 'dos')
+  expect((world.submitted.at(-1)?.context ?? []).some(line => line.includes('skillOverrides'))).toBe(false)
+  // a team agent's brief does not list it either
+  await spawn($, 'a1', 'agent-team:implementer', { prompt: '**Goal**: x\n**Why**: y' })
+  expect(world.spawned.at(-1)?.prompt).not.toContain('"review"')
+  // the pack tool's list names it under the packs
+  expect(answered(await packTool($, { action: 'list' }))).toContain('Skills off in skillOverrides (cannot be loaded): review.')
+  // the Inactive button counts it, and its view lists it read-only, with no Enable
+  expect(String((await find($, { type: 'Button', key: 'skills-inactive' }))?.props.label)).toBe('Inactivas (4)')
+  await press($, 'skills-inactive')
+  expect(await find($, { type: 'Text', text: /^apple-design · review$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /quítala de skillOverrides/ })).toBeDefined()
+  // in the open pack its slot is greyed, its card saying it is off in the settings
+  await press($, 'pack-back', 'skills-edit', 'pack-btn-0')
+  const slot = await find($, { type: 'Button', key: 'pack-slot-0' })
+  expect(String(slot?.props.label)).toBe('○ review')
+  expect(slot?.props.plain).toBe(true)
+  expect(await find($, { type: 'Text', text: /^Apagada en tus ajustes \(skillOverrides\)/ })).toBeDefined()
+})
+
 test('enable only raises the pane card; the press runs claude plugin enable in the project, reloads, and tells the model', async ($, on) => {
   let reloaded = 0
   on('command.run', { command: 'reload-plugins' }, () => {

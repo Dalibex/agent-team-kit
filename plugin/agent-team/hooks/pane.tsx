@@ -9,7 +9,7 @@ import { barCells, cacheShare, contextPercent, inTokens, NO_STATS, STATS_SHAPE, 
 import { declineEnable, dismissSetup, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
 import { drawTeam, gaugesOf, overReadTitle, slotsOf, usageAlt } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, nameOf, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
-import { NO_ZONES, savingsOf, savingsTexts, agentTokens, fileUrlOf, isOverTokens, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { NO_ZONES, savingsOf, savingsTexts, agentTokens, fileUrlOf, isOverTokens, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
@@ -66,6 +66,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const squad = await read($, team)
   const tick = await read($, now)
   const seenPlugins = await read($, plugins)
+  const hiddenSkills = seenPlugins.hidden ?? []
+  // The Inactive button counts the plugins off here and the skills skillOverrides hides.
+  const inactiveCount = seenPlugins.off.length + hiddenSkills.length
   const asks = await read($, enableAsks)
   const setupState = await read($, setup)
   const isSetupOffered = await read($, setupCard)
@@ -681,8 +684,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
             <Button
               key={`skills-choice-${i}`}
               {...(c.name === current ? { variant: 'primary' as const } : {})}
-              {...(heldElsewhere.has(c.name) ? { dimColor: true } : {})}
-              label={`${heldElsewhere.has(c.name) ? '✓ ' : ''}${slotLabel(c.name)}`}
+              {...(heldElsewhere.has(c.name) ? { dimColor: true } : isHiddenSkill(c.name, seenPlugins) ? { plain: true as const, dimColor: true } : {})}
+              label={`${heldElsewhere.has(c.name) ? '✓ ' : isHiddenSkill(c.name, seenPlugins) ? '○ ' : ''}${slotLabel(c.name)}`}
               onPress={() => (heldElsewhere.has(c.name) ? undefined : void choose($, c.name))}
             />
           ),
@@ -716,13 +719,20 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const skillTip = (name: string | null): Omit<Cell, 'cell'> => {
     if (name === null) return {}
     const off = offPluginOf(name, seenPlugins)
-    const detail = off !== undefined ? t('pack.off', { plugin: off.id }) : isMissing(name) ? t('skill.missing') : describe(name)
+    const detail = isHiddenSkill(name, seenPlugins)
+      ? t('pack.hidden')
+      : off !== undefined
+        ? t('pack.off', { plugin: off.id })
+        : isMissing(name)
+          ? t('skill.missing')
+          : describe(name)
 
     return detail === undefined ? { tip: name } : { tip: name, detail }
   }
-  /** A slot's label: its short name, flagged when the skill is gone. */
-  const skillLabel = (name: string): string =>
-    `${offPluginOf(name, seenPlugins) !== undefined ? '○ ' : isMissing(name) ? '⚠ ' : ''}${slotLabel(name)}`
+  /** A skill off here: its plugin is off, or skillOverrides hides it from the model. */
+  const isOff = (name: string): boolean => isHiddenSkill(name, seenPlugins) || offPluginOf(name, seenPlugins) !== undefined
+  /** A slot's label: its short name, flagged when the skill is off or gone. */
+  const skillLabel = (name: string): string => `${isOff(name) ? '○ ' : isMissing(name) ? '⚠ ' : ''}${slotLabel(name)}`
 
   /**
    * Eight loose slots in four rows of two, wide enough for a name. A press
@@ -896,8 +906,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         />
         <Button
           key="skills-inactive"
-          {...(seenPlugins.off.length === 0 ? { plain: true as const, dimColor: true } : {})}
-          label={`${t('inactive.button')}${seenPlugins.off.length > 0 ? ` (${seenPlugins.off.length})` : ''}`}
+          {...(inactiveCount === 0 ? { plain: true as const, dimColor: true } : {})}
+          label={`${t('inactive.button')}${inactiveCount > 0 ? ` (${inactiveCount})` : ''}`}
           onPress={() => void showSkills($, { kind: 'inactive' })}
         />
       </Box>,
@@ -925,7 +935,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         cell: (
           <Button
             key={`pack-slot-${i}`}
-            {...(name === null || offPluginOf(name, seenPlugins) !== undefined ? { plain: true as const, dimColor: true } : {})}
+            {...(name === null || isOff(name) ? { plain: true as const, dimColor: true } : {})}
             label={name === null ? '＋' : skillLabel(name)}
             onPress={() => void openPicker($, i, pack.id, name ?? undefined)}
           />
@@ -991,7 +1001,22 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         </Box>
       ))
 
-  /** The Inactive pack: read-only, the skills of each plugin off here, grouped by plugin, each with Enable. */
+  /** The skills skillOverrides hides from the model, as one read-only group with how to turn one back on. */
+  const hiddenRows = (): RenderChildren[] =>
+    hiddenSkills.length === 0
+      ? []
+      : [
+          <Box key="inactive-hidden" flexDirection="column">
+            <Text bold wrap="wrap">{t('inactive.hiddenTitle')}</Text>
+            <Text dimColor wrap="wrap">{hiddenSkills.join(' · ')}</Text>
+            <Text dimColor wrap="wrap">{t('inactive.hiddenHint')}</Text>
+          </Box>,
+        ]
+
+  /**
+   * The Inactive pack: read-only, the skills of each plugin off here, grouped
+   * by plugin, each with Enable, then those skillOverrides hides, with no Enable.
+   */
   const inactiveBody = (): RenderChildren[] => [
     <Box key="inactive-head" flexDirection="column" rowGap="xs">
       <Box>
@@ -1002,17 +1027,20 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     </Box>,
     ...(!seenPlugins.isRead
       ? [<Text key="inactive-wait" dimColor>{t('inactive.unread')}</Text>]
-      : seenPlugins.off.length === 0
+      : inactiveCount === 0
         ? [<Text key="inactive-none" dimColor>{t('inactive.none')}</Text>]
-        : seenPlugins.off.map(p => (
-            <Box key={`inactive-${p.id}`} flexDirection="column">
-              <Box flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
-                <Text bold wrap="wrap">{p.id}</Text>
-                <Button key={`inactive-enable-${p.id}`} label={t('enable.button')} onPress={() => void enablePlugin($, p.id, 'local')} />
+        : [
+            ...seenPlugins.off.map(p => (
+              <Box key={`inactive-${p.id}`} flexDirection="column">
+                <Box flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+                  <Text bold wrap="wrap">{p.id}</Text>
+                  <Button key={`inactive-enable-${p.id}`} label={t('enable.button')} onPress={() => void enablePlugin($, p.id, 'local')} />
+                </Box>
+                <Text dimColor wrap="wrap">{p.skills.map(slotLabel).join(' · ')}</Text>
               </Box>
-              <Text dimColor wrap="wrap">{p.skills.map(slotLabel).join(' · ')}</Text>
-            </Box>
-          ))),
+            )),
+            ...hiddenRows(),
+          ]),
   ]
 
   /** The skills tab: a picker while one is open, else the view it is on. */
