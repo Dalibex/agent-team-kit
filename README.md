@@ -9,7 +9,7 @@ Watch your agents work, tune each one's model and effort, and keep token use lea
 [![Release](https://img.shields.io/github/v/release/Dalibex/agent-team-kit)](https://github.com/Dalibex/agent-team-kit/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-<img src="docs/images/cover.svg" alt="The agent-team drawing: Claude at work, the explorer just sent off, the implementer hammering, the tester just done, the clock beside Claude and the usage gauges above" width="820">
+<img src="docs/images/cover.svg" alt="The agent-team drawing: Claude at work, the explorer just sent off, the implementer hammering, the tester just done, the clock and the usage gauges in the header above" width="664">
 
 [🚀 Install](#-install) · [👥 The team](#-the-team) · [💻 The pane](#-the-pane) · [🎒 Skill packs](#-skill-packs) · [📜 Team rules](#-team-rules) · [🔧 Settings](#-settings) · [🔄 Update](#-update-and-uninstall) · [🧰 Development](#-development)
 
@@ -20,7 +20,7 @@ Watch your agents work, tune each one's model and effort, and keep token use lea
 | | |
 | --- | --- |
 | 👥 **A real team** | Explorer, implementer, tester and reviewer, each with its own model, job and limits. |
-| 👀 **See them work** | Round little figures stand up, work, hand back a report and sit down, with a clock beside Claude; a raised hand and a **?** when one stops to ask. |
+| 👀 **See them work** | Round little figures stand up, work, hand back a report and sit down, with the time and date in the header; a raised hand and a **?** when one stops to ask. |
 | 🪙 **Lean on tokens** | The explorer reads on Haiku, briefs carry their context, and the pane flags spawns that waste tokens or cost too much. |
 | 🤝 **A team that talks** | A shared board for notes, reports passed on to new agents, warnings when two agents edit the same file, and an estimate of what the team saves. |
 | 🎛️ **Yours to tune** | Pick each role's model (Haiku, Sonnet, Opus) and effort (low to max) from the pane. |
@@ -86,7 +86,7 @@ Four agents ship inside the plugin; Claude sees them as `agent-team:<name>`.
   the Team tab turns it off, from the next conversation on.
 
 <p align="center">
-  <img src="docs/images/asking.svg" alt="The reviewer stopped to ask: its slot is violet with a question mark and its pulse runs back to Claude" width="820">
+  <img src="docs/images/asking.svg" alt="The reviewer stopped to ask: its slot is violet with a question mark and a violet paper plane leaves its box" width="664">
 </p>
 
 ## 💻 The pane
@@ -95,9 +95,10 @@ The drawing shows Claude and its agents as round figures with big eyes, each
 holding its role's tool: an agent sits at rest until it gets a task, works
 while it runs, raises a hand with a "?" when it asks, and finishes with a
 small check and a sound of its own. Each has its own loops and one-shot
-moves, and an envelope or a paper plane runs along the wire between Claude
-and an agent. A clock beside Claude shows the time and the date. In the
-header, beside the title, your usage limits: the 5-hour window with the
+moves: an envelope drops into an agent's box with its task, and a paper
+plane leaves it with the report. The slots wrap onto more rows in a narrow
+pane. In the header, the time and the date beside the title, and under it
+your usage limits: the 5-hour window with the
 time it fills at the current pace, the weekly window and the session's
 context; the limits turn amber at 80 % and red at 95 %, the context at
 85 % and 95 % of where auto-compaction runs (or of your compaction window),
@@ -109,12 +110,12 @@ animations (🎞/⏸), leaving every figure in a still pose; all are remembered.
 
 <table align="center">
   <tr>
-    <td align="center"><img src="docs/images/stand.svg" alt="A task lands: Claude and the agents stand up to work and an envelope runs down each wire" width="400"><br><sub>A task lands: they stand up and an envelope runs down the wire.</sub></td>
-    <td align="center"><img src="docs/images/message.svg" alt="An envelope goes down to a new agent while a paper plane comes back up with a report" width="400"><br><sub>An envelope goes out, a paper plane brings the report back.</sub></td>
+    <td align="center"><img src="docs/images/stand.svg" alt="A task lands: Claude and the agents stand up to work as an envelope drops into each box" width="400"><br><sub>A task lands: an envelope drops in and they stand up.</sub></td>
+    <td align="center"><img src="docs/images/message.svg" alt="An envelope drops into a new agent's box while a paper plane leaves another with its report" width="400"><br><sub>An envelope goes out, a paper plane brings the report back.</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/hand.svg" alt="The reviewer waits with a raised hand and a question mark" width="400"><br><sub>An agent that asks keeps a raised hand and a <b>?</b>.</sub></td>
-    <td align="center"><img src="docs/images/rest.svg" alt="The whole team at rest in still poses" width="400"><br><sub>After a quiet minute the team rests in still poses.</sub></td>
+    <td align="center"><img src="docs/images/rest.svg" alt="The whole team at rest, each figure seated with its prop" width="400"><br><sub>At rest each figure sits with its prop.</sub></td>
   </tr>
 </table>
 
@@ -124,10 +125,12 @@ off). At red it offers **New session with handover**: Claude saves a summary
 with the project, branch, uncommitted files and the team, and the next
 session in that project gets it once, within 7 days.
 
-<p align="center">
-  <img src="docs/images/done.svg" alt="Work handed back: confetti and a check over the implementer and the tester, Claude sitting down" width="820">
-  <img src="docs/images/limits.svg" alt="Near the limit: the 5-hour bar is red and blinks, and a line says when it fills at the current pace" width="820">
-</p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/done.svg" alt="Work handed back: confetti and a check over the implementer and the tester, Claude sitting down" width="400"><br><sub>Work handed back: a check and confetti.</sub></td>
+    <td align="center"><img src="docs/images/limits.svg" alt="Near the limit: the 5-hour bar is red and blinks, and a line says when it fills at the current pace" width="400"><br><sub>Near the limit the bar turns red and blinks.</sub></td>
+  </tr>
+</table>
 
 Under the drawing, one tab at a time; a hidden tab's button flags what is
 happening in it, and the open tab is remembered.

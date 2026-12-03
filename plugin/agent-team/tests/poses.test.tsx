@@ -5,8 +5,11 @@ import type { Engine } from 'claude-code/testing'
 import { figure, scaleOfModel, teamDrawing } from '../hooks/drawing'
 import type { Leaf, Pose } from '../hooks/drawing'
 import { setLanguage } from '../hooks/i18n'
-import { MOTION_OFF, MOTION_ON } from '../hooks/look'
-import { AFTERGLOW_MS, EMPTY, MOTION_KEY, PULSE_MS } from '../hooks/state'
+import { MOTION_OFF, MOTION_ON, pixelWord, wordWidth } from '../hooks/look'
+
+/** The "?" mark in a box's top-right corner. */
+const QMARK = pixelWord('?', 119, 9, 2)
+import { AFTERGLOW_MS, EMPTY, FRAME_HOLD_MS, MOTION_KEY, PULSE_MS, SETTLE_MS } from '../hooks/state'
 import type { AgentRow, MainLoop, Role, Team, Usage } from '../types'
 import { PANE, boot, drawing, drawingLeaves, spawn, start } from './support'
 
@@ -32,7 +35,7 @@ const agent = (extra: Partial<AgentRow> = {}): AgentRow => ({
 const leaves = (squad: Team, at = AT, isMotionOn = true): Map<string, string> => {
   const d = teamDrawing(squad, at, USAGE, isMotionOn)
 
-  return new Map([d.header, d.lead, ...d.slots, d.wires].map((leaf: Leaf) => [leaf.key, leaf.source]))
+  return new Map([d.header, d.lead, ...d.slots].map((leaf: Leaf) => [leaf.key, leaf.source]))
 }
 const slotOf = (squad: Team, role: Role, isMotionOn = true): string => leaves(squad, AT, isMotionOn).get(`drawing-${role}`) ?? ''
 
@@ -41,7 +44,8 @@ const slotOf = (squad: Team, role: Role, isMotionOn = true): string => leaves(sq
 test('each role has a pose per state, all different, and none of them moves', () => {
   for (const role of ROLES) {
     const drawn = POSES.map(pose => figure(role, pose, 70, 86))
-    expect(new Set(drawn).size).toBe(POSES.length)
+    // the done check is the slot's, in its corner: the figure sits as idle does
+    expect(new Set(drawn).size).toBe(POSES.length - 1)
     for (const one of drawn) expect(animations(one)).toBe(0)
   }
 })
@@ -66,8 +70,7 @@ test('working stands with its tool, idle sits with half-shut eyes, asking raises
     expect(asking).toContain('M 13 34 L 5 15')
     expect(asking).toContain('>?</text>')
     const done = figure(role, 'done', 70, 86)
-    expect(done).toContain('fill="#3fbf7f"')
-    expect(done.replace(/<circle cx="55" cy="6"[^>]*\/><path d="M 51\.8[^>]*\/>/, '')).toBe(figure(role, 'idle', 70, 86))
+    expect(done).toBe(figure(role, 'idle', 70, 86))
   }
 })
 
@@ -101,10 +104,10 @@ test('a slot takes the pose of its state: running works, asking asks, freshly do
 
 test('the state is never told by the figure alone: the "?", the ×2 and the name stay as text', () => {
   const asking = slotOf(team({}, [agent({ status: 'done', endedAt: AT - 1000, questions: ['a?'] })]), 'explorer')
-  expect(asking).toContain('fill="#e040fb">?</text>')
+  expect(asking).toContain(QMARK)
   const two = slotOf(team({}, [agent(), agent({ id: 'a2' })]), 'explorer')
-  expect(two).toContain('>×2</text>')
-  expect(two).toContain('>Explorer</text>')
+  expect(two).toContain(pixelWord('×2', 70 - wordWidth('×2', 1.6) / 2, 104.5, 1.6))
+  expect(two).toContain(pixelWord('EXPLORER', 70 - wordWidth('EXPLORER', 1.5) / 2, 91, 1.5))
 })
 
 test('a figure is 0.88 of its size on Haiku, 1.08 on Opus, as is on Sonnet or an unknown model', () => {
@@ -119,24 +122,23 @@ test('a figure is 0.88 of its size on Haiku, 1.08 on Opus, as is on Sonnet or an
 
 // ------------------------------------------------------------ one image per agent
 
-test('the drawing is a header, Claude, the wires and one image per slot, each its own document', () => {
+test('the drawing is a header, Claude and one image per slot, each its own document, with no wires', () => {
   const d = teamDrawing(team(), AT, USAGE)
-  expect([d.header.key, d.lead.key, d.wires.key, ...d.slots.map(s => s.key)]).toEqual([
+  expect([d.header.key, d.lead.key, ...d.slots.map(s => s.key)]).toEqual([
     'drawing-header',
     'drawing-claude',
-    'drawing-wires',
     'drawing-explorer',
     'drawing-implementer',
     'drawing-tester',
     'drawing-reviewer',
   ])
-  for (const leaf of [d.header, d.lead, d.wires, ...d.slots]) {
+  expect(Object.keys(d)).not.toContain('wires')
+  for (const leaf of [d.header, d.lead, ...d.slots]) {
     expect(leaf.source.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" id="${leaf.key}"`)).toBe(true)
     expect(leaf.source.endsWith('</svg>')).toBe(true)
     expect(leaf.alt.length).toBeGreaterThan(0)
+    expect(leaf.source).not.toContain('stroke-dasharray')
   }
-  // the wires span the slots below them, one image wide each
-  expect(d.wires.width).toBe(d.slots.length * d.slots[0]!.width)
 })
 
 test('in one state every image is the same markup on every tick, motion on or off', () => {
@@ -148,8 +150,9 @@ test('in one state every image is the same markup on every tick, motion on or of
   ]
   for (const squad of squads) {
     for (const isMotionOn of [true, false]) {
-      const first = leaves(squad, AT, isMotionOn)
-      for (const later of [1000, 2000, 3000]) expect(leaves(squad, AT + later, isMotionOn)).toEqual(first)
+      // past the settle redraws, the one change a state's images make at rest
+      const first = leaves(squad, AT + SETTLE_MS, isMotionOn)
+      for (const later of [1000, 2000, 3000]) expect(leaves(squad, AT + SETTLE_MS + later, isMotionOn)).toEqual(first)
     }
   }
 })
@@ -171,7 +174,7 @@ test("an agent's change redraws its own image alone; Claude, the header and the 
     expect(after.get(key)).toBe(before.get(key))
   }
 
-  // a question from the tester touches the tester's image, and its wire, alone
+  // a question from the tester touches the tester's image alone
   const quiet = team({}, [agent({ id: 't1', role: 'tester', type: 'agent-team:tester', status: 'done', endedAt: AT - AFTERGLOW_MS - 5000 })])
   const asks = team({}, [agent({ id: 't1', role: 'tester', type: 'agent-team:tester', status: 'done', endedAt: AT - AFTERGLOW_MS - 5000, questions: ['a?'] })])
   const [a, b] = [leaves(quiet), leaves(asks)]
@@ -195,7 +198,7 @@ test('with motion off no image carries SMIL, nor the one-shot pieces that would 
   expect(on).toContain('<animateMotion')
 
   expect(animations(off)).toBe(0)
-  // no confetti left standing at its start, no pulse dot at the wire's corner
+  // no confetti left standing at its start, no pulse dot left over a slot
   expect(off).not.toContain('width="4" height="4" fill="#ff7a45"')
   expect(off).not.toContain('<circle r="6"')
   // the poses are the same either way: the done mark and the asking hand are still drawn
@@ -241,6 +244,7 @@ test('a press turns the animations off, stores it, and the drawing holds still; 
   await spawn($, 'a1', 'Explore')
   expect(animations(await drawing($))).toBeGreaterThan(0)
 
+  await world.clock.advance(FRAME_HOLD_MS)
   await press($, 'toggle-motion')
   expect(await label($)).toBe(MOTION_OFF)
   expect(world.stored[MOTION_KEY]).toBe(false)
@@ -248,6 +252,7 @@ test('a press turns the animations off, stores it, and the drawing holds still; 
   // the explorer still works, in its working pose
   expect((await drawingLeaves($)).get('drawing-explorer')).toContain('url(#dx-beam)')
 
+  await world.clock.advance(FRAME_HOLD_MS)
   await press($, 'toggle-motion')
   expect(await label($)).toBe(MOTION_ON)
   expect(world.stored[MOTION_KEY]).toBe(true)
@@ -268,8 +273,8 @@ test('a stored value that is not false starts the animations on', async ($, on) 
   expect(await label($)).toBe(MOTION_ON)
 })
 
-test('a fresh pulse runs down the wire only with motion on', () => {
+test('a fresh pulse drops into its slot only with motion on', () => {
   const sent = team({ status: 'working' }, [agent({ startedAt: AT - PULSE_MS / 2 })])
-  expect(leaves(sent, AT, true).get('drawing-wires')).toContain('<animateMotion')
-  expect(leaves(sent, AT, false).get('drawing-wires')).not.toContain('<circle')
+  expect(leaves(sent, AT, true).get('drawing-explorer')).toContain('<animateMotion')
+  expect(leaves(sent, AT, false).get('drawing-explorer')).not.toContain('dx-mail')
 })

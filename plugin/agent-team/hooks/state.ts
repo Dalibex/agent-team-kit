@@ -100,7 +100,7 @@ export const subTabsFrom = (value: unknown): SubTabs => {
   }
 }
 
-export const PULSE_MS = 2500
+export const PULSE_MS = 3500
 export const AFTERGLOW_MS = 6000
 /** A background shell with no news for this long is no longer drawn as running. */
 export const SHELL_MS = 60 * 60 * 1000
@@ -263,9 +263,7 @@ export const familyOf = (model: string | undefined): string | undefined => {
 }
 
 /** How long Claude's own end of turn (the check, the shake) stays drawn. */
-export const MAIN_END_MS = 2500
-/** With nothing live for this long the team is at rest: the ticker draws once more, then stops. */
-export const STILL_MS = 60 * 1000
+export const MAIN_END_MS = 3500
 
 /**
  * When the API error Claude's row shows came: its own stamp, or, in a state
@@ -285,26 +283,6 @@ export const isAlive = (t: Team, at: number): boolean =>
   t.shells.some(s => isShellShown(s, at)) ||
   t.jobs.some(j => j.status === 'running')
 
-/** The latest moment anything of the team started, moved or ended; 0 when nothing did yet. */
-export const lastActivityOf = (t: Team): number =>
-  Math.max(
-    t.main.since,
-    t.main.endedAt ?? 0,
-    t.main.openedAt ?? 0,
-    t.main.apiErrorAt ?? 0,
-    ...t.agents.map(a => Math.max(a.startedAt, a.endedAt ?? 0, a.lastActiveAt)),
-    ...t.shells.map(s => Math.max(s.startedAt, s.endedAt ?? 0, s.lastNewsAt ?? 0)),
-    ...t.jobs.map(j => Math.max(j.startedAt, j.endedAt ?? 0)),
-  )
-
-/**
- * Whether nothing has been live for STILL_MS: the team is at rest. The
- * session's opening counts as activity.
- */
-export const isStill = (t: Team, at: number): boolean => !isAlive(t, at) && at - lastActivityOf(t) >= STILL_MS
-
-/** How long the figures take to ease into their still poses as the team comes to rest. */
-export const SETTLE_MS = 600
 /** The shortest wait the drawing's edge timer is armed for: an edge already due is drawn at once, not in a busy loop. */
 export const EDGE_MIN_MS = 20
 
@@ -312,90 +290,11 @@ export const EDGE_MIN_MS = 20
 const shellNewsOf = (s: ShellTask): number => Math.max(s.startedAt, s.lastNewsAt ?? s.startedAt)
 
 /**
- * The moment the team comes to rest as it stands: a quiet minute after its
- * last activity, once every window of its has closed. Infinity while
- * something runs. `isStill(t, at)` is `at >= stillAtOf(t)`.
- */
-export const stillAtOf = (t: Team): number => {
-  if (t.main.status === 'working' || t.agents.some(a => a.status === 'running') || t.jobs.some(j => j.status === 'running')) return Infinity
-
-  return Math.max(
-    lastActivityOf(t) + STILL_MS,
-    t.main.endedAt === undefined ? 0 : t.main.endedAt + MAIN_END_MS,
-    (apiErrorAtOf(t.main) ?? -Infinity) + MAIN_END_MS,
-    ...t.agents.map(a => (a.endedAt === undefined ? 0 : a.endedAt + AFTERGLOW_MS)),
-    ...t.shells.map(s => (s.endedAt === undefined ? shellNewsOf(s) + SHELL_MS : s.endedAt + SHELL_DONE_MS)),
-  )
-}
-
-/** Every moment the team's activity is stamped with: what a wake is found among. */
-const activityTimes = (t: Team): number[] => [
-  t.main.since,
-  t.main.endedAt ?? 0,
-  t.main.toolSince ?? 0,
-  t.main.openedAt ?? 0,
-  t.main.apiErrorAt ?? 0,
-  ...t.agents.flatMap(a => [a.startedAt, a.endedAt ?? 0, a.lastActiveAt]),
-  ...t.shells.flatMap(s => [s.startedAt, s.endedAt ?? 0, s.lastNewsAt ?? 0]),
-  ...t.jobs.flatMap(j => [j.startedAt, j.endedAt ?? 0]),
-]
-
-/**
- * When the team woke from its last rest: the stored moment, or, before the
- * ticker stored it, the first activity after the rest began. Undefined while
- * at rest or before any rest.
- */
-export const wokeAtOf = (t: Team, at: number): number | undefined => {
-  const rest = t.rest
-  if (rest === undefined || isStill(t, at)) return undefined
-  if (rest.wokeAt !== undefined) return rest.wokeAt
-  // every stamp is a past fact, even one newer than a stale `at`
-  const after = activityTimes(t).filter(x => x > rest.at)
-
-  return after.length === 0 ? undefined : Math.min(...after)
-}
-
-/**
- * While the team rests, the wake that came before this rest: the loops it
- * eases out of ran from there. The marker carries it once rewritten for this
- * rest (`after`); before that, it is the old marker's wake, stored or found.
- */
-export const wokeBeforeOf = (t: Team): number | undefined => {
-  const rest = t.rest
-  if (rest === undefined) return undefined
-  if (rest.at === stillAtOf(t)) return rest.after
-  if (rest.wokeAt !== undefined) return rest.wokeAt
-  const after = activityTimes(t).filter(x => x > rest.at)
-
-  return after.length === 0 ? undefined : Math.min(...after)
-}
-
-/**
- * The rest marker as it should stand at `at`: a new rest once the team comes
- * to rest, its wake filled in once it woke, else as it is (the same object,
- * so an unchanged marker writes nothing).
- */
-export const restMarkOf = (t: Team, at: number): Team['rest'] => {
-  if (isStill(t, at)) {
-    const since = stillAtOf(t)
-    if (t.rest?.at === since && t.rest.wokeAt === undefined) return t.rest
-    const before = wokeBeforeOf(t)
-
-    return before === undefined ? { at: since } : { at: since, after: before }
-  }
-  if (t.rest === undefined || t.rest.wokeAt !== undefined) return t.rest
-  const woke = wokeAtOf(t, at)
-
-  return woke === undefined ? t.rest : { ...t.rest, wokeAt: woke }
-}
-
-/**
  * The next moment after `at` the drawing changes with no event to say so: a
- * pulse, an afterglow or Claude's end mark closing, a shell's window, the
- * team coming to rest and its settle ending. Undefined when none is ahead.
+ * pulse, an afterglow or Claude's end mark closing, a shell's window.
+ * Undefined when none is ahead.
  */
 export const nextEdgeOf = (t: Team, at: number): number | undefined => {
-  const still = stillAtOf(t)
   const edges = [
     t.main.status === 'working' ? t.main.since + PULSE_MS : undefined,
     t.main.endedAt === undefined ? undefined : t.main.endedAt + MAIN_END_MS,
@@ -404,8 +303,6 @@ export const nextEdgeOf = (t: Team, at: number): number | undefined => {
       a.status === 'running' ? [a.startedAt + PULSE_MS] : a.endedAt === undefined ? [] : [a.endedAt + PULSE_MS, a.endedAt + AFTERGLOW_MS],
     ),
     ...t.shells.map(s => (s.endedAt === undefined ? shellNewsOf(s) + SHELL_MS : s.endedAt + SHELL_DONE_MS)),
-    Number.isFinite(still) ? still : undefined,
-    Number.isFinite(still) ? still + SETTLE_MS : undefined,
   ].filter((e): e is number => e !== undefined && e > at)
 
   return edges.length === 0 ? undefined : Math.min(...edges)
@@ -420,6 +317,175 @@ export const nextEdgeOf = (t: Team, at: number): number | undefined => {
  */
 export const edgeToArm = (pending: number | undefined, next: number | undefined, at: number): number | undefined =>
   pending !== undefined && pending > at && (next === undefined || pending < next) ? pending : next
+
+/**
+ * How long a drawing leaf's last frame stays on top of its new one. The desktop
+ * keeps a frame whose markup is unchanged and paints a new one white until its
+ * markup loads, so the old frame covers the new one while it loads.
+ */
+export const FRAME_HOLD_MS = 1000
+/** How long a changed frame's last picture, drawn inside it, takes to fade off the new one once the hold is over. */
+export const FRAME_FADE_MS = 300
+/**
+ * How long after a moment that changes a lead's or a slot's picture every
+ * one-shot in it has finished, so a redraw this much later holds none still
+ * running. They last from the moment, frame hold of 1 s included: a stand-up
+ * after its message's delay 2.7 s, a recolor as a task lands 2.3 s, a message's
+ * flight 2.2 s, confetti and the shake 1.9 s, all inside the 3.5 s pulse; the
+ * done mark's fade runs to the end of the 6 s afterglow. Rounded up above that
+ * to leave room for a late redraw. The desktop restarts a frame's SMIL when it
+ * recreates it, so the last change would replay; the settled redraw is the one
+ * it replays instead.
+ */
+export const SETTLE_MS = 6500
+/** The most characters an Svg's source may hold. */
+export const SVG_SOURCE_MAX = 131072
+
+/** What a drawing frame shows: the desktop keeps a frame only while all four stay the same. */
+export type Picture = { source: string; alt: string; width: number; height: number }
+
+/**
+ * A leaf's frames: the picture it shows and, for FRAME_HOLD_MS after a change,
+ * the one it showed before, on top; each since the moment it was first shown.
+ * A frame is drawn with `drawn` (`previousDrawn`) when set, a cross-fade from
+ * the picture before onto its own, else with its picture's source.
+ */
+export type Frames = {
+  shown: Picture
+  since: number
+  drawn?: string
+  previous?: Picture
+  previousSince?: number
+  previousDrawn?: string
+  /** The latest change that came during the hold, shown as a change of its own once the hold is over. */
+  queued?: Picture
+  /** The moment `queued` was computed: its SMIL is timed from then, so it is shifted by the wait when it is shown. */
+  queuedAt?: number
+  /** How many seconds ahead of the frame's own load its SMIL runs: a queued picture is shown carried on by its wait. */
+  shift?: number
+}
+
+const isSamePicture = (a: Picture, b: Picture): boolean =>
+  a.source === b.source && a.alt === b.alt && a.width === b.width && a.height === b.height
+
+/** The SMIL tags of a piece of markup: their name and attributes. */
+export const SMIL_TAG = /<(animate(?:Transform|Motion)?)\b([^>]*?)\/>/g
+export const attrOf = (attrs: string, name: string): string | undefined => new RegExp(`\\s${name}="([^"]*)"`).exec(attrs)?.[1]
+export const isLoop = (attrs: string): boolean => attrs.includes('repeatCount="indefinite"')
+
+/**
+ * Markup as it stands `seconds` after its timeline started: every loop begins
+ * that much further into its lap, every one-shot that much further in, a
+ * finished one held a millisecond before its end so it shows its frozen end.
+ */
+export const shiftedSmil = (markup: string, seconds: number): string =>
+  seconds <= 0
+    ? markup
+    : markup.replace(SMIL_TAG, (tag, name: string, attrs: string) => {
+        const dur = Number.parseFloat(attrOf(attrs, 'dur') ?? '')
+        if (!(dur > 0)) return tag
+        const from = Number.parseFloat(attrOf(attrs, 'begin') ?? '0')
+        const begin = isLoop(attrs) ? -((((seconds - from) % dur) + dur) % dur) : Math.max(from - seconds, 0.001 - dur)
+
+        return `<${name}${attrs.replace(/\sbegin="[^"]*"/, '')} begin="${Number(begin.toFixed(3))}s"/>`
+      })
+
+/** Marks the cover layer of a cross-fade: the last picture, drawn inside the new one's frame. */
+export const COVER_CLASS = 'dx-cover'
+
+/**
+ * A changed frame's source: `picture`, with the last picture (`cover`, a raw
+ * one, never a cross-fade) drawn over it, `seconds` into its own timeline as
+ * the frame still on top is, held for FRAME_HOLD_MS from the frame's load and
+ * then faded off over FRAME_FADE_MS. The cover's ids get a suffix, so its clip
+ * paths and gradients never stand in for the new picture's own, and its
+ * tooltips are dropped and the layer takes no pointer, so the new picture's own
+ * answer. The picture's own source when either is no `<svg>` document or the
+ * whole would be too long.
+ */
+export const crossFaded = (picture: Picture, cover: Picture, seconds: number): string => {
+  const open = /^<svg\b[^>]*>/.exec(cover.source)
+  const end = picture.source.lastIndexOf('</svg>')
+  if (open === null || !cover.source.endsWith('</svg>') || !picture.source.startsWith('<svg') || end < 0) return picture.source
+  const inner = cover.source
+    .slice(open[0].length, -'</svg>'.length)
+    .replace(/<title>[\s\S]*?<\/title>/g, '')
+    .replace(/\sid="([^"]+)"/g, ' id="$1-cover"')
+    .replace(/url\(#([^)]+)\)/g, 'url(#$1-cover)')
+  const hold = FRAME_HOLD_MS / 1000
+  const total = (FRAME_HOLD_MS + FRAME_FADE_MS) / 1000
+  const fade =
+    `<animate attributeName="opacity" values="1;1;0" keyTimes="0;${Number((hold / total).toFixed(3))};1" calcMode="spline" ` +
+    `keySplines="0 0 1 1;0.42 0 0.58 1" dur="${total}s" fill="freeze"/>`
+  const source = `${picture.source.slice(0, end)}<g class="${COVER_CLASS}" pointer-events="none">${shiftedSmil(inner, seconds)}${fade}</g>${picture.source.slice(end)}`
+
+  return source.length > SVG_SOURCE_MAX ? picture.source : source
+}
+
+/**
+ * A leaf's frames as of `at`, from the last ones drawn. A change puts the
+ * picture on top until then (the one already on top, if still held: it is the
+ * one loaded) over the new one; the hold ends FRAME_HOLD_MS after the change.
+ * The new frame draws that same picture over its own, in phase with the frame
+ * on top, and fades it off once the hold is over: no cut as the cover goes.
+ * A queued picture was computed earlier than it is shown: its SMIL is carried
+ * on by that wait, so it plays in step with the cover. With motion off there is
+ * no SMIL, so no cross-fade: the old frame still sits on top for the hold.
+ */
+export const nextFrames = (last: Frames | undefined, picture: Picture, at: number, isMotionOn = true): Frames => {
+  if (last === undefined) return { shown: picture, since: at }
+  const { queued, queuedAt, ...rest } = last
+  const isHeld = last.previous !== undefined && at - last.since < FRAME_HOLD_MS
+  // a change during a hold waits for it: only the latest is kept, and none when the picture is back to the shown one
+  if (isHeld) {
+    if (isSamePicture(last.shown, picture)) return queued === undefined ? last : rest
+    return queued !== undefined && isSamePicture(queued, picture) ? last : { ...rest, queued: picture, queuedAt: at }
+  }
+
+  // the hold is over (or there was none): the shown frame is the one on top, and a queued picture is the change
+  const settled: Frames = {
+    shown: last.shown,
+    since: last.since,
+    ...(last.drawn === undefined ? {} : { drawn: last.drawn }),
+    ...(last.shift === undefined ? {} : { shift: last.shift }),
+  }
+  const target = queued ?? picture
+  if (isSamePicture(settled.shown, target)) return last.previous === undefined && queued === undefined ? last : settled
+  const waited = queued === undefined ? 0 : (at - (queuedAt ?? at)) / 1000
+  const running: Picture = waited > 0 ? { ...target, source: shiftedSmil(target.source, waited) } : target
+  const drawn = isMotionOn ? crossFaded(running, settled.shown, (at - settled.since) / 1000 + (settled.shift ?? 0)) : target.source
+  const changed: Frames = {
+    shown: target,
+    since: at,
+    ...(waited > 0 ? { shift: waited } : {}),
+    ...(drawn === target.source ? {} : { drawn }),
+    previous: settled.shown,
+    previousSince: settled.since,
+    ...(settled.drawn === undefined ? {} : { previousDrawn: settled.drawn }),
+  }
+
+  return queued !== undefined && !isSamePicture(queued, picture) ? { ...changed, queued: picture, queuedAt: at } : changed
+}
+
+/** The soonest moment a held frame is to be drawn away, or undefined when none is held. */
+export const holdEndOf = (all: Iterable<Frames>): number | undefined => {
+  const ends = [...all].flatMap(f => (f.previous === undefined ? [] : [f.since + FRAME_HOLD_MS]))
+
+  return ends.length === 0 ? undefined : Math.min(...ends)
+}
+
+/**
+ * The soonest moment after `at` a frame is to be drawn once more with its
+ * transition over (SETTLE_MS after its picture began), or undefined when none
+ * is ahead. A frame redrawn then is a new one shown from that moment, whose own
+ * settle finds the same markup and changes nothing, so it stops there.
+ */
+export const settleEdgeOf = (all: Iterable<Frames>, at: number): number | undefined => {
+  // from the picture's own start: a promoted queued frame was computed `shift` seconds before it was shown
+  const edges = [...all].map(f => f.since - (f.shift ?? 0) * 1000 + SETTLE_MS).filter(e => e > at)
+
+  return edges.length === 0 ? undefined : Math.min(...edges)
+}
 
 /**
  * The windows the team is live in, as isAlive reads them, each from the

@@ -234,8 +234,8 @@ test('a slot is wide enough for its name, and the pointer on it shows the whole 
   const cell = (await ui.findAll({ type: 'Box' })).find(box => box.key === 'slots-0')
   expect(cell?.props.width).toBe('50%')
   // the tooltip: hidden until the pointer rests on its slot, with the full name and the description
-  // (the drawing's own card, under the pointer over the drawing, is the first hidden box: left out)
-  const tips = (await ui.findAll({ type: 'Box' })).filter(box => box.props.display === 'none').slice(1)
+  // (the three switches' cards and the drawing's own card, under the pointer over the drawing, come first: left out)
+  const tips = (await ui.findAll({ type: 'Box' })).filter(box => box.props.display === 'none').slice(4)
   expect(tips).toHaveLength(2)
   // (the hover that reveals them is applied by the surface; the test kit does not expose it)
   expect(await ui.find({ type: 'Text', text: new RegExp(`^${LONG}$`) })).toBeDefined()

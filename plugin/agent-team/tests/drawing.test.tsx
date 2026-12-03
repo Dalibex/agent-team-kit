@@ -3,7 +3,8 @@ import { test } from './support'
 
 import { drawTeam, FAILED_RESTING, SHAKE, teamDrawing, toolKindOf } from '../hooks/drawing'
 import { setLanguage } from '../hooks/i18n'
-import { AFTERGLOW_MS, EMPTY, isAlive, isStill, MAIN_END_MS, STILL_MS } from '../hooks/state'
+import { pixelWord } from '../hooks/look'
+import { AFTERGLOW_MS, EMPTY, FRAME_HOLD_MS, isAlive, MAIN_END_MS, PULSE_MS, SETTLE_MS } from '../hooks/state'
 import type { AgentRow, MainLoop, Team, Usage } from '../types'
 import { boot, drawing, spawn, start } from './support'
 
@@ -32,7 +33,7 @@ const agent = (extra: Partial<AgentRow> = {}): AgentRow => ({
 const leafOf = (squad: Team, key: string, isMotionOn = true): string => {
   const d = teamDrawing(squad, AT, USAGE, isMotionOn)
 
-  return [d.header, d.lead, ...d.slots, d.wires].find(leaf => leaf.key === key)?.source ?? ''
+  return [d.header, d.lead, ...d.slots].find(leaf => leaf.key === key)?.source ?? ''
 }
 
 test('an idle Claude sits with its headset on and its eyes shut; a working one stands with its mic', async () => {
@@ -45,14 +46,15 @@ test('an idle Claude sits with its headset on and its eyes shut; a working one s
   expect(busy).not.toContain('>♪</text>')
 })
 
-test('the figures hold still: no SMIL in an agent nobody sent work to', async () => {
+test('an agent nobody sent work to idles with its loops, and draws the same on the next tick', async () => {
   for (const key of ['drawing-explorer', 'drawing-implementer', 'drawing-tester', 'drawing-reviewer']) {
-    expect(animations(leafOf(team(), key))).toBe(0)
+    expect(animations(leafOf(team(), key))).toBeGreaterThan(0)
+    expect(teamDrawing(team(), AT + 1000, USAGE).slots.find(s => s.key === key)?.source).toBe(leafOf(team(), key))
   }
 })
 
-test('the idle pane animates fewer elements than before the change (32)', async () => {
-  expect(animations(drawTeam(team(), AT, USAGE))).toBeLessThanOrEqual(16)
+test('the idle pane animates fewer elements than before the change (32), its empty slots idling included', async () => {
+  expect(animations(drawTeam(team(), AT, USAGE))).toBeLessThanOrEqual(26)
 })
 
 // ------------------------------------------------------------ after the afterglow
@@ -94,27 +96,16 @@ test('a stopped agent rests too; a failed one keeps a dimmed red border and its 
   expect(failed.bar).toContain('fill="#d9534f"')
 })
 
-// ------------------------------------------------------------ a minute at rest
+// ------------------------------------------------------------ a quiet team
 
-test('after a quiet minute nothing moves, and the drawing moves again when something happens', async () => {
-  const resting = team({}, [], STILL_MS + 1000)
-  const svg = drawTeam(resting, AT, USAGE)
-
-  expect(isStill(resting, AT)).toBe(true)
-  // nothing moves at rest: the title has no twinkling stars since 0.9.1
-  expect(animations(svg)).toBe(0)
-
-  const woken: Team = { ...resting, main: { ...resting.main, status: 'working' } }
-  expect(isStill(woken, AT)).toBe(false)
-  expect(animations(drawTeam(woken, AT, USAGE))).toBeGreaterThan(0)
-})
-
-test('a team that did something less than a minute ago is not at rest, and a fresh session waits its minute', async () => {
-  expect(isStill(team({}, [], STILL_MS - 1000), AT)).toBe(false)
-  expect(isStill(team({ openedAt: AT - 1000 }, [], AT), AT)).toBe(false)
-  expect(isStill(team({ openedAt: AT - STILL_MS }, [], AT), AT)).toBe(true)
-  // an aborted turn still counts as activity: a long turn stopped with Esc does not freeze at once
-  expect(isStill(team({ endedAt: AT - 1000, endedOk: false }, [], AT), AT)).toBe(false)
+test('a quiet team keeps Claude and the empty slots looping with motion on; the header holds still, and motion off stills it all', async () => {
+  const resting = team({}, [], 10 * 60_000)
+  const d = teamDrawing(resting, AT, USAGE)
+  expect(animations(d.lead.source)).toBeGreaterThan(0)
+  // the title has no twinkling stars since 0.9.1; an empty slot idles with its loops
+  expect(animations(d.header.source)).toBe(0)
+  for (const slot of d.slots) expect(animations(slot.source)).toBeGreaterThan(0)
+  expect(animations(drawTeam(resting, AT, USAGE, false))).toBe(0)
 })
 
 // ------------------------------------------------------------ thinking and tools
@@ -153,9 +144,10 @@ test('a running tool shows the icon of its kind, and none while Claude is not in
 
 test('the markup is the same on every tick of a state', async () => {
   for (const squad of [team(), working(), working({ lastTool: 'Bash' }), working({}, [agent()])]) {
-    const first = drawTeam(squad, AT, USAGE)
-    expect(drawTeam(squad, AT + 1000, USAGE)).toBe(first)
-    expect(drawTeam(squad, AT + 2000, USAGE)).toBe(first)
+    // past the leaves' settle redraws (SETTLE_MS after each change), the markup's one change at rest
+    const first = drawTeam(squad, AT + SETTLE_MS, USAGE)
+    expect(drawTeam(squad, AT + SETTLE_MS + 1000, USAGE)).toBe(first)
+    expect(drawTeam(squad, AT + SETTLE_MS + 2000, USAGE)).toBe(first)
   }
 })
 
@@ -176,8 +168,8 @@ test('a busy pane, limits near their end included, draws the same markup a secon
     context: { percent: 31, tokens: 62_000, window: 200_000 },
     trail: { points: [[AT - 90 * 60_000, 40], [AT - 30_000, 85]] },
   }
-  const first = drawTeam(squad, AT, busy)
-  for (const later of [1000, 2000, 3000]) expect(drawTeam(squad, AT + later, busy)).toBe(first)
+  const first = drawTeam(squad, AT + SETTLE_MS, busy)
+  for (const later of [1000, 2000, 3000]) expect(drawTeam(squad, AT + SETTLE_MS + later, busy)).toBe(first)
 })
 
 test('every eased animation has a spline per interval and key times from 0 to 1, as many as its values', async () => {
@@ -253,12 +245,12 @@ test('an API error shakes Claude and marks it with a red !, and no check', async
   const svg = drawTeam(failed, AT, USAGE)
 
   expect(svg).toContain(SHAKE)
-  expect(svg).toContain('fill="#ff5c5c">!</text>')
+  expect(svg).toContain(pixelWord('!', 119, 9, 2))
   expect(svg).not.toContain('stroke="#4caf50"')
   // later the shake is gone and the mark stays until the next turn
   const later = drawTeam(team({ endedAt: AT - 5000, apiError: 'overloaded' }), AT, USAGE)
   expect(later).not.toContain(SHAKE)
-  expect(later).toContain('fill="#ff5c5c">!</text>')
+  expect(later).toContain(pixelWord('!', 119, 9, 2))
 })
 
 // ------------------------------------------------------------ the cost
@@ -314,17 +306,19 @@ test('a turn of tools redraws only when the kind of tool changes, and checks off
     await world.clock.advance(1500)
     seen.push(await sourceOf($))
   }
-  // changes at each new kind of tool (1, 3, 5) and once as the stand-up's window ends (2, at 3 s), never between two tools of a kind
+  // changes at each new kind of tool (1, 3, 5) and as the stand-up's window ends (3.5 s, with the third tool's change at 4.5 s), never between two tools of a kind
   const changes = seen.flatMap((source, i) => (i > 0 && source !== seen[i - 1] ? [i] : []))
-  expect(changes).toEqual([1, 2, 3, 5])
+  expect(changes).toEqual([1, 3, 5])
   expect(seen[1]).toContain('fill="freeze"')
   expect(seen[1]).toContain('id="dx-tool-read"')
   expect(seen[3]).toContain('id="dx-tool-search"')
   expect(seen.slice(1).every(source => !source.includes('dx-thinking'))).toBe(true)
 
+  // the last change is held a second: the end is drawn once that is over
+  await world.clock.advance(FRAME_HOLD_MS)
   await $.turn.complete({ answer: 'done', durationMs: 1000, isAborted: false, turnId: 't1', reason: 'answer' })
   expect(await sourceOf($)).toContain('stroke="#4caf50"')
-  await world.clock.advance(3000)
+  await world.clock.advance(4000)
   expect(await sourceOf($)).not.toContain('stroke="#4caf50"')
 })
 
@@ -345,8 +339,8 @@ test('while Claude, an agent and a background shell work, the ticker redraws the
   world.toolResult = () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' }, text: 'Command running in background with ID: b1.' })
   await $.tool.call({ tool: 'Bash', command: 'sleep 100', description: 'Sleep', run_in_background: true } as never)
   world.toolResult = undefined
-  // past the out pulse, so no window edge falls in the seconds measured
-  await world.clock.advance(5000)
+  // past the out pulse and its settle redraw (SETTLE_MS on from the pulse's end), so no window edge falls in the seconds measured
+  await world.clock.advance(PULSE_MS + SETTLE_MS + 1000)
   await world.clock.settle()
   const first = await sourceOf($)
   expect(first).toContain(`stroke="${'#5b8def'}"`)

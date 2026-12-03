@@ -112,8 +112,9 @@ test('English: the card titles are pixel plates TEAM, SKILLS, JOBS, GITHUB and U
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const svg = await ui.find({ type: 'Svg' })
   await ui.unmount()
-  expect(String(svg?.props.alt)).toBe(
-    'Agent team: Claude and its agents are drawn below, each standing while it works. Above them, usage, which arrives with the first answer. Animations on.',
+  // the clock's words close it
+  expect(String(svg?.props.alt)).toMatch(
+    /^Agent team: Claude and its agents are drawn below, each standing while it works\. Above them, usage, which arrives with the first answer\. Animations on\. Clock: \d\d:\d\d, \w+ \d+ \w+$/,
   )
 })
 

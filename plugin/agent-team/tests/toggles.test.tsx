@@ -43,6 +43,29 @@ for (const surface of SURFACES) {
   })
 }
 
+test('beside the drawing each switch has a hover card that says what it switches and how it stands; on the title line none', async ($, on) => {
+  boot(on)
+  await start($)
+  const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['toggle-sound', 'toggle-notify', 'toggle-motion']) expect(await desktop.findAll({ key: `${key}-wrap` })).toHaveLength(1)
+  // each card hidden until the pointer is over its switch, opening to its right, over the drawing
+  const cards = (await desktop.findAll({ type: 'Box' })).filter(box => box.props.display === 'none' && box.props.left === 5)
+  // (the hover that reveals them is applied by the surface; the test kit does not expose it)
+  expect(cards.map(card => [card.props.position, card.props.left])).toEqual(Array(3).fill(['absolute', 5]))
+  for (const text of [/^(The pane's sounds are on|Los sonidos del panel están activados)$/, /^(System notifications are on|Las notificaciones del sistema están activadas)$/, /^(The drawing's animations are on|Las animaciones del dibujo están activadas)$/]) {
+    expect(await desktop.find({ type: 'Text', text })).toBeDefined()
+  }
+  await desktop.unmount()
+  await press($, 'toggle-sound')
+  const muted = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await muted.find({ type: 'Text', text: /^(The pane's sounds are muted|Los sonidos del panel están silenciados)$/ })).toBeDefined()
+  await muted.unmount()
+  const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await terminal.findAll({ key: 'toggle-sound-wrap' })).toHaveLength(0)
+  expect(await terminal.find({ type: 'Text', text: /^(The pane's sounds are on|Los sonidos del panel están activados)$/ })).toBeUndefined()
+  await terminal.unmount()
+})
+
 test('a press mutes the sounds, shows the muted icon; another turns them on', async ($, on) => {
   const world = boot(on)
   await start($)

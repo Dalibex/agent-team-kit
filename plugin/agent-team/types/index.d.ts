@@ -160,7 +160,7 @@ export type MainLoop = {
   calls: number
   lastTool?: string
   lastDetail?: string
-  /** When the session opened: the count of a quiet minute starts there. */
+  /** When the session opened: an idle Claude's loops and the header's epoch are timed from it. */
   openedAt?: number
   /** When the last turn ended, whatever the reason; cleared when the next turn starts. */
   endedAt?: number
@@ -193,15 +193,6 @@ export type MainLoop = {
   toolSince?: number
 }
 
-/**
- * The team's last rest: when it came to rest (a quiet minute with nothing
- * live), and the first activity after it once it woke. The drawing eases the
- * figures into their still poses from `at` and back into motion from `wokeAt`.
- * `after` is the wake before this rest, when there was one: the loops the
- * figures ease out of ran from it.
- */
-export type Rest = { at: number; wokeAt?: number; after?: number }
-
 /** One role's runs this session and the fresh tokens they used (cache reads left out). */
 export type RoleTotal = { runs: number; tokens: number }
 
@@ -227,8 +218,6 @@ export type Team = {
   boardLastId?: number
   /** When the last /clear ran: the handoff only quotes agents that started after it. */
   handoffSince?: number
-  /** The team's last rest, for the drawing; absent until it first comes to rest. A /clear keeps it, as it keeps the rows it is timed from. */
-  rest?: Rest
 }
 
 /** One rate-limit window: five_hour, seven_day or a gateway's spend_limit. */

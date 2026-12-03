@@ -7,8 +7,8 @@ import { boot, drawing, finish, PANE, shows, spawn, start, SURFACES, unfold, usa
 /** The drawing's source on the desktop, where the pane carries its images. */
 const svgOf = drawing
 
-// A confetti rect is the only element animated for 0.9 s and frozen at its end.
-const CONFETTI = 'dur="0.9s" fill="freeze"'
+// A confetti rect is the only element animated for 1.9 s (the frame hold, then its 0.9 s burst) from its leaf's start and frozen at its end.
+const CONFETTI = 'dur="1.9s" fill="freeze"'
 // The done pose's mark: a small green disc with a check, fixed.
 const DONE_MARK = 'fill="#3fbf7f"'
 const SHIMMER = 'attributeName="gradientTransform"'
@@ -309,7 +309,7 @@ test('TaskStop closes a shell whose task id was never read, by the command its a
 
 // ---------------------------------------------------------------- the drawing
 
-test('confetti and the done mark appear for the first 2.5 s of an ending', async ($, on) => {
+test('confetti and the done mark appear for the first 3.5 s of an ending', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'Explore')
@@ -321,12 +321,12 @@ test('confetti and the done mark appear for the first 2.5 s of an ending', async
   expect(source).toContain(DONE_MARK)
 })
 
-test('after 2.5 s the confetti is gone and the done mark stays until 6 s', async ($, on) => {
+test('after 3.5 s the confetti is gone and the done mark stays until 6 s', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'Explore')
   await finish($, 'a1')
-  await world.clock.advance(3000)
+  await world.clock.advance(4000)
 
   const source = await svgOf($)
   expect(source).not.toContain(CONFETTI)

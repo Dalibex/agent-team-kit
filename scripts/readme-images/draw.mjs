@@ -1,5 +1,5 @@
 // Draws the README's pictures with the plugin's own drawing code: each scene is
-// a made-up moment of the team, its images (header, Claude and the clock, wires,
+// a made-up moment of the team, its images (header, Claude,
 // slots) laid out as the pane lays them and saved as one animated SVG.
 // Run from the repository's root (Node 22.18 or later):
 //   node --import ./scripts/readme-images/register.mjs scripts/readme-images/draw.mjs
@@ -14,7 +14,6 @@ const hooks = join(root, 'plugin', 'agent-team', 'hooks')
 const load = path => import(new URL(`file:///${join(hooks, path).replace(/\\/g, '/')}`).href)
 const { beginLanguage } = await load('i18n.ts')
 const { teamDrawing } = await load('drawing.ts')
-const { clockLeaf } = await load('clock.ts')
 
 beginLanguage('en')
 
@@ -115,7 +114,7 @@ const SCENES = {
     ]),
     usage(44, 30, 170_000),
   ],
-  // The team at rest: a quiet minute and more, every figure in its still pose, nothing moving.
+  // The team at rest: seated with their props, Claude and each agent's slot playing their drowsy idle loops.
   rest: [
     team({ ...idleMain, endedAt: AT - 10 * MIN, endedOk: true }, [
       agent('r1', 'agent-team:explorer', 'explorer', 'Map the billing module', { ago: 50_000, status: 'done', endedAgo: 12 * MIN }),
@@ -141,33 +140,32 @@ const SCENES = {
 }
 
 const PAD = 16
-const GAP = 6
+const GAP = 10
 const BACKGROUND = '#120f18'
 
 /** A leaf's document placed at (x, y) inside the scene: its own svg element, nested. */
 const placed = (leaf, x, y) => leaf.source.replace('<svg ', `<svg x="${x}" y="${y}" `)
 
-/** One scene as one SVG, its images where the pane puts them: header; a spacer, Claude and the clock; the wires; the slots. */
+
+/** One scene as one SVG, its images where the pane puts them: the header, and under it Claude leading the slots' row, bottoms aligned. */
 const compose = (squad, usageNow) => {
   const d = teamDrawing(squad, AT, usageNow, true)
-  const clock = clockLeaf(AT)
-  const width = Math.max(d.header.width, d.wires.width) + 2 * PAD
+  const row = [d.lead, ...d.slots]
+  const rowW = row.reduce((w, leaf) => w + leaf.width, 0)
+  const rowH = Math.max(...row.map(leaf => leaf.height))
+  const width = Math.max(d.header.width, rowW) + 2 * PAD
   const centred = w => (width - w) / 2
-  const leadRowW = 3 * d.lead.width
   const parts = []
   let y = PAD
   parts.push(placed(d.header, centred(d.header.width), y))
   y += d.header.height + GAP
-  // the spacer is as wide as the clock, so Claude stays centred over the wires
-  const leadX = centred(leadRowW) + d.lead.width
-  parts.push(placed(d.lead, leadX, y), placed(clock, leadX + d.lead.width, y))
-  y += d.lead.height
-  parts.push(placed(d.wires, centred(d.wires.width), y))
-  y += d.wires.height
-  const slotsX = centred(d.slots.length * d.slots[0].width)
-  d.slots.forEach((slot, i) => parts.push(placed(slot, slotsX + i * slot.width, y)))
-  y += d.slots[0].height + PAD
-  const alt = [d.header, d.lead, clock, ...d.slots].map(leaf => leaf.alt).join('. ')
+  let x = centred(rowW)
+  for (const leaf of row) {
+    parts.push(placed(leaf, x, y + rowH - leaf.height))
+    x += leaf.width
+  }
+  y += rowH + PAD
+  const alt = [d.header, d.lead, ...d.slots].map(leaf => leaf.alt).join('. ')
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${y}" width="${width}" height="${y}" role="img" aria-label="${alt.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">` +
