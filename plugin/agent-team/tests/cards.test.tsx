@@ -590,13 +590,17 @@ test('each card is titled in the drawing’s neon pixel letters, and in words on
     await onTab($, id)
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     const images = await ui.findAll({ type: 'Svg' })
-    // the drawing's images (header, the spacer, Claude, the clock, the wires, four slots), then the shown card's plate
-    expect(images).toHaveLength(10)
-    expect(images.slice(0, 9).every(svg => String(svg.props.source).includes(' id="drawing-'))).toBe(true)
-    titles.push(images[9]?.props.alt)
-    // every image is plain, the drawing too: an interactive frame would keep the wheel and stop the pane scrolling
-    expect(images.filter(svg => svg.props.isInteractive === true)).toHaveLength(0)
-    expect(String(images[9]?.props.source)).toContain('<rect')
+    // the drawing's images (header, Claude, four slots), then the shown card's plate
+    expect(images).toHaveLength(7)
+    expect(images.slice(0, 6).every(svg => String(svg.props.source).includes(' id="drawing-'))).toBe(true)
+    titles.push(images[6]?.props.alt)
+    // the drawing's leaves are frames, which the desktop keeps across renders (an image is rebuilt and its SMIL restarts);
+    // the card's plate does not move and stays a plain image
+    const framed = images.filter(svg => svg.props.isInteractive === true)
+    expect(framed).toHaveLength(6)
+    expect(framed.every(svg => typeof svg.props.width === 'number' && typeof svg.props.height === 'number')).toBe(true)
+    expect(images[6]?.props.isInteractive).not.toBe(true)
+    expect(String(images[6]?.props.source)).toContain('<rect')
     await ui.unmount()
   }
   expect(titles).toEqual(['Equipo', 'Skills', 'Instalaciones y procesos', 'GitHub'])
@@ -612,9 +616,9 @@ test('the desktop Team card is titled by its pixel plate, while its "Equipo" sec
   await onTab($, 'team')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const images = await ui.findAll({ type: 'Svg' })
-  // the drawing's nine images (the spacer and the clock beside Claude), then the team card's plate
-  expect(images).toHaveLength(10)
-  expect(images[9]?.props.alt).toBe('Equipo')
+  // the drawing's six images (the header, Claude and four slots), then the team card's plate
+  expect(images).toHaveLength(7)
+  expect(images[6]?.props.alt).toBe('Equipo')
   // the card's own title in words (✦ and the name) is the terminal's: the desktop draws the plate instead
   expect(await ui.find({ type: 'Text', text: /^✦ $/ })).toBeUndefined()
   // the section header that folds the team's settings is a button with its title in words

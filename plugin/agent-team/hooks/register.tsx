@@ -7,13 +7,13 @@ import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { NO_STATS, STATS_SHAPE } from './stats'
 import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
 import { noteHandoverSaved } from './actions'
 import { rootNamesOf } from './actions'
-import { armEdge, markRest } from './actions'
+import { armEdge } from './actions'
 import { stampTool } from './state'
 import { NO_PENDING } from './state'
 import { autoCompact, dropRedProposal, noteMeasured, noteTypedPrompt, propose, takeHandover, writeHandover } from './actions'
@@ -136,7 +136,7 @@ export const register: Register = (on, options) => {
       v => v === false,
       () => false,
     )
-    // The sprites hold a still pose only after a quiet minute: the count starts with the session, before the pane's first frame.
+    // When the session opened: an idle Claude's loops and the header's epoch are timed from it, before the pane's first frame.
     const openedAt = await $.clock.now()
     await quietly(update($, team, t => ({ ...t, main: { ...t.main, openedAt } })))
     // The drawing's next edge is timed now, not at the ticker's first second: a reload or a resume may be close to one.
@@ -194,22 +194,16 @@ export const register: Register = (on, options) => {
     let tailedAt = 0
     let wasAlive = false
     let updatedAt = await $.clock.now()
-    // ...and once when a quiet minute begins, so the drawing is redrawn at rest.
-    let wasStill = false
     let wasMinute = Math.floor((await $.clock.now()) / 60_000)
     $.clock.every(1000, async () => {
       try {
         const t = await read($, team)
         const at = await $.clock.now()
         const alive = isAlive(t, at)
-        const still = isStill(t, at)
-        // the rest marker first (a wake is stored within a second), then the redraw, then the edge timer
-        await quietly(markRest($, at))
-        // ...and as the minute turns, so the clock beside Claude moves at rest too; no other image depends on it
+        // ...and as the minute turns, so the header's clock moves at rest too; no other image depends on it
         const minute = Math.floor(at / 60_000)
-        if (alive || wasAlive || still !== wasStill || minute !== wasMinute) await update($, now, () => at)
+        if (alive || wasAlive || minute !== wasMinute) await update($, now, () => at)
         wasAlive = alive
-        wasStill = still
         wasMinute = minute
         await quietly(armEdge($))
         if (at - checkedAt >= RECONCILE_MS && t.agents.some(a => a.status === 'running')) {

@@ -4,8 +4,8 @@ import type { Engine } from 'claude-code/testing'
 
 import { drawTeam, pulseColorOf } from '../hooks/drawing'
 import { setLanguage } from '../hooks/i18n'
-import { ASK, LOOK } from '../hooks/look'
-import { AFTERGLOW_MS, EMPTY, isAsking, QUESTION_CHARS, questionsOf, QUESTIONS_MAX } from '../hooks/state'
+import { ASK, LOOK, pixelWord } from '../hooks/look'
+import { AFTERGLOW_MS, EMPTY, FRAME_HOLD_MS, isAsking, QUESTION_CHARS, questionsOf, QUESTIONS_MAX } from '../hooks/state'
 import type { AgentRow, Team, Usage } from '../types'
 import { SURFACES, boot, drawing, finish, shows, spawn, start, unfold } from './support'
 
@@ -14,6 +14,8 @@ setLanguage('es')
 const AT = 1_000_000
 const USAGE: Usage = { at: 0, windows: [] }
 const PURPLE = '#e040fb'
+/** The "?" mark in a box's top-right corner. */
+const QMARK = pixelWord('?', 119, 9, 2)
 
 const row = (extra: Partial<AgentRow> = {}): AgentRow => ({
   id: 'a1', type: 'Explore', role: 'explorer', description: 'look', prompt: '', startedAt: AT - 100_000, calls: 0, lastActiveAt: 0, status: 'done', endedAt: AT - 1000, ...extra,
@@ -144,27 +146,27 @@ test('an agent that asks keeps a purple border and a "?" after its afterglow; on
     const { slot, border } = explorerSlot(drawTeam(asking(ago), AT, USAGE))
     expect(border).toBe(ASK)
     expect(border).toBe(PURPLE)
-    expect(slot).toMatch(new RegExp(`font-weight="bold" fill="${PURPLE}">\\?</text>`))
+    expect(slot).toContain(QMARK)
   }
   const resting = explorerSlot(drawTeam(plain(AFTERGLOW_MS + 1000), AT, USAGE))
   expect(resting.border).toBe('#2e2a3a')
-  expect(resting.slot).not.toContain('>?</text>')
+  expect(resting.slot).not.toContain(QMARK)
 })
 
 test('a failed agent keeps its red border and shows no "?"', () => {
   const failed = explorerSlot(drawTeam(teamOf([row({ status: 'failed', endedAt: AT - 1000 })]), AT, USAGE))
   expect(failed.border).toBe('#d9534f')
-  expect(failed.slot).not.toContain('>?</text>')
+  expect(failed.slot).not.toContain(QMARK)
 })
 
 test('an agent that runs again is no longer asking: its border is its own colour and the "?" is gone', () => {
   const running = row({ status: 'running', endedAt: undefined, startedAt: AT - 10_000, questions: undefined })
   const { slot, border } = explorerSlot(drawTeam(teamOf([running]), AT, USAGE))
   expect(border).toBe(LOOK.explorer.color)
-  expect(slot).not.toContain('>?</text>')
+  expect(slot).not.toContain(QMARK)
 })
 
-test('the wire pulses purple back from an agent that asks and out to one woken to answer, in its own colour otherwise', () => {
+test('the message flies purple back from an agent that asks and out to one woken to answer, in its own colour otherwise', () => {
   const color = LOOK.explorer.color
   expect(PURPLE).not.toBe(color)
 
@@ -177,7 +179,7 @@ test('the wire pulses purple back from an agent that asks and out to one woken t
   expect(pulseColorOf(row({ questions: ['a'] }), undefined, color)).toBe(color)
   expect(pulseColorOf(undefined, 'back', color)).toBe(color)
 
-  // the message along the wire, an envelope out or a paper plane back, in the pulse's colour
+  // the message into or out of the slot, an envelope in or a paper plane out, in the pulse's colour
   const dot = (svg: string, fill: string): boolean => svg.includes(`<g class="dx-mail" fill="${fill}"`)
   const back = drawTeam(teamOf([row({ questions: ['a'], endedAt: AT - 500 })]), AT, USAGE)
   expect(dot(back, PURPLE)).toBe(true)
@@ -203,14 +205,15 @@ test('an agent whose report opens with QUESTIONS: stays asking after the aftergl
   await world.clock.settle()
   const rested = explorerSlot(await drawingOf($))
   expect(rested.border).toBe(PURPLE)
-  expect(rested.slot).toContain('>?</text>')
+  expect(rested.slot).toContain(QMARK)
 
-  // the resume: a turn of the same agent starts again
+  // the resume: a turn of the same agent starts again, once the hold on the rested frame is over
+  await world.clock.advance(FRAME_HOLD_MS)
   await $.turn.start({ text: 'src, two levels', turnId: 't2', agentId: 'a1' } as never)
   const woken = explorerSlot(await drawingOf($))
   expect(woken.border).toBe(LOOK.explorer.color)
-  expect(woken.slot).not.toContain('>?</text>')
-  // woken to answer: its wire's pulse out is purple
+  expect(woken.slot).not.toContain(QMARK)
+  // woken to answer: the envelope into its slot is purple
   expect(await drawingOf($)).toContain(`<g class="dx-mail" fill="${PURPLE}"`)
 
   // its next report, a plain one, ends it for good
@@ -219,7 +222,7 @@ test('an agent whose report opens with QUESTIONS: stays asking after the aftergl
   await world.clock.settle()
   const done = explorerSlot(await drawingOf($))
   expect(done.border).toBe('#2e2a3a')
-  expect(done.slot).not.toContain('>?</text>')
+  expect(done.slot).not.toContain(QMARK)
 })
 
 test('a woken agent that is not asking again does not pulse purple, and one that asks again is asking again', async ($, on) => {
@@ -274,7 +277,7 @@ test('a report that is not asking, or an end that is not an answer, leaves no qu
   await start($)
   await spawn($, 'a1', 'Explore')
   await finish($, 'a1', 'answer')
-  expect(explorerSlot(await drawingOf($)).slot).not.toContain('>?</text>')
+  expect(explorerSlot(await drawingOf($)).slot).not.toContain(QMARK)
   expect(await shows($, 'desktop', /^pregunta/)).toBe(false)
 
   await spawn($, 'a2', 'Explore')

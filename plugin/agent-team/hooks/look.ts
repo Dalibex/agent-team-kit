@@ -68,7 +68,7 @@ export const esc = (text: string): string =>
 
 // ------------------------------------------------------------- the title
 
-/** A 5x7 pixel font: A-Z, 0-9 and the hyphen; a space draws nothing. */
+/** A 5x7 pixel font: A-Z, 0-9, the hyphen and a few marks; a space draws nothing. */
 export const FONT: Record<string, readonly string[]> = {
   A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
   B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
@@ -113,6 +113,10 @@ export const FONT: Record<string, readonly string[]> = {
   '.': ['00000', '00000', '00000', '00000', '00000', '01100', '01100'],
   ':': ['00000', '01100', '01100', '00000', '01100', '01100', '00000'],
   '/': ['00001', '00010', '00010', '00100', '01000', '01000', '10000'],
+  // For the figures' labels: their marks and the count of running agents.
+  '?': ['01110', '10001', '00001', '00010', '00100', '00000', '00100'],
+  '!': ['00100', '00100', '00100', '00100', '00100', '00000', '00100'],
+  '×': ['00000', '10001', '01010', '00100', '01010', '10001', '00000'],
 }
 
 export const wordWidth = (word: string, p: number): number => (word.length * 6 - 1) * p

@@ -6,6 +6,42 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- With animations on, Claude and every slot holding an agent keep playing
+  their loops at rest too: the figures no longer ease into still poses after a
+  quiet minute and wake all together, which froze and restarted every image at
+  once. The 🎞 switch is how to stop them.
+- A change in the drawing no longer cuts in: the old picture stays on top
+  for a second while the new one loads, then fades out over it, and a change
+  that comes meanwhile waits its turn instead of being skipped.
+- No more wires: an envelope drops into the agent's box with its task and a
+  paper plane leaves it with the report, more slowly, and the slot changes
+  colour as the envelope lands. Claude now leads one row with the slots,
+  which are a size smaller, and the slots wrap onto more rows in a narrow
+  pane instead of breaking the layout; nothing is scaled.
+- A figure's pose changes in one frame inside a hop or a jump, no longer
+  blended with the next one, which showed two figures at once.
+- Each slot shows its name, model and count (×2) in pixel letters under its
+  figure, and its marks (the check, "?", "!") in its top-right corner.
+- The clock moved into the header's top-right corner, the time larger and
+  the date under it. Claude's over-reading warning moved to the left of its
+  box, clear of the corner marks.
+- Each of the three switches beside the drawing (sounds, notifications,
+  animations) shows under the pointer what it switches and how it stands.
+
+### Fixed
+
+- In the desktop app the figures no longer freeze, rewind and jump all together
+  about once a second while anything runs. The app rebuilt every drawing image
+  on each redraw of the pane, which restarted its animation; the drawing's
+  pieces are now sandboxed frames, which the app keeps while they stay the
+  same.
+- Re-entering an open session in the desktop app no longer replays the last
+  change of every image (idle slots showing green with a status bar for a
+  second before turning grey): Claude's and each slot's image is drawn once
+  more a few seconds after it changed, with its transitions already over.
+
 ## [0.10.2] - 2026-12-03
 
 ### Added

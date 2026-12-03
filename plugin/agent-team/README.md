@@ -20,23 +20,25 @@ What you see:
   eyes (Claude with its headset, the explorer by its lantern, the implementer
   with a sandwich, the tester with a bubble wand, the reviewer with a book and
   tea). With animations on, Claude and each slot holding an agent play a
-  loop (busy at work, drowsy at rest), and a quiet minute after the last
-  activity every figure eases into its still pose and holds it until the team
-  wakes. When Claude sends a task an envelope runs down the wire and the agent
-  stands, its tool raised: the explorer's lantern, the implementer's hammer,
+  loop all the time (busy at work, drowsy at rest); only the 🎞 switch stops
+  them. When Claude sends a task an envelope drops into the agent's box and,
+  as it lands, the agent stands, its tool raised: the explorer's lantern, the implementer's hammer,
   the tester's test tube, the reviewer's clipboard. When it finishes it sits
   again with a small green check for a few seconds, with confetti while
   animations are on (or a shake and a red mark if it failed). A figure is a
-  little smaller on Haiku and a little bigger on Opus. The state never shows
-  by the figure alone: the rows keep their ● / ? marks and the slot its "?"
-  and ×2. Role names are capitalized (Explorer, Implementer). An agent whose
+  little smaller on Haiku and a little bigger on Opus. A pose changes in one
+  frame, hidden inside a hop or a jump, never blended with the next. Each
+  slot's name, model and count (×2) are pixel letters under its figure, and
+  its marks (the check, "?", "!") sit in its top-right corner. The state
+  never shows by the figure alone: the rows keep their ● / ? marks and the
+  slot its "?" and ×2. Role names are capitalized (Explorer, Implementer). An agent whose
   report opens with
   `QUESTIONS:` or `PREGUNTAS:` (bold or as a heading too, with a
   parenthetical before the colon, or the word alone on its line) is asking: its
   slot's border turns violet with a "?" in its corner, the figure raises a
-  hand with a "?" bubble, and the paper plane it sends back
-  up the wire is violet; both hold until Claude continues it with
-  SendMessage, whose envelope down the wire is violet as well, until Claude
+  hand with a "?" bubble, and the paper plane that leaves its box is
+  violet; both hold until Claude continues it with SendMessage, whose
+  envelope is violet as well, until Claude
   sends a new agent of that role instead, or until a `/clear`. An asking
   agent's row is kept in the history like a running one.
 - At the drawing's left, three switches, each its icon alone: 🔊 mutes the
@@ -44,7 +46,8 @@ What you see:
   (🔕 while off; toasts still show) and 🎞 turns the drawing's animations off
   (⏸ while off: every figure holds its still pose and nothing in the drawing
   moves). The desktop app draws a button's label and nothing else, so the
-  label is the icon: a longer one would squeeze the drawing. All three are
+  label is the icon: a longer one would squeeze the drawing. Under the
+  pointer each shows a card saying what it switches and how it stands. All three are
   kept in the store (`soundOn`, `notifyOn`, `motionOn`) and start on: the
   hooks are not told the viewer's reduce-motion setting (only a `Client`
   surface is), so turn the animations off by hand if you prefer less motion.
@@ -55,8 +58,12 @@ What you see:
   limit is where auto-compaction runs when it is on and comes before the
   model's window, else your compaction window when it is smaller than the
   model's, else the model's window; the gauge's tip says which, with the
-  model's window. The
-  header is wide and low, so it fills the pane's width. Limits turn amber at 80 % and red at
+  model's window. The time (HH:MM) and the date sit in the header's top-right
+  corner, beside the title. Under the header Claude leads one row with the
+  slots, a little apart and a size up from them (each slot shows at 86 % of
+  Claude's size), the header exactly as wide as that row of four, so the four
+  fit wherever the header does; in a narrower pane, or with more slots, the
+  slots wrap onto more rows. Nothing scales with the pane. Limits turn amber at 80 % and red at
   95 %, where the bar blinks; the context bar turns amber at 85 % and red at
   95 %, where it blinks too. While the context is amber or red, every prompt
   you type carries one line for Claude: at amber, finish the current topic
@@ -613,44 +620,63 @@ check finds the release again, until the plugins are reloaded. A step that fails
 stops the update and says why; while it runs, the chip says so and a second
 press does nothing. The mod calls no model and costs no tokens.
 
-Resources: the drawing is a few plain SVG images, not interactive frames: a
-frame keeps the wheel to itself and the pane would not scroll with the
-pointer over it. A header (the title and the usage gauges), Claude with a
-clock beside it (local HH:MM and the date in pixel lettering, redrawn alone
-once a minute, also at rest), the wires, and one image per slot, which wrap onto a second row in a narrow pane
-(the wires then no longer meet them). Each image's markup depends only on
+Resources: the drawing is a few SVG leaves drawn as sandboxed interactive
+frames, each with a fixed size. The desktop app rebuilds a plain image on
+every redraw of the pane, which restarted its animation (all figures rewound
+together about once a second), while it keeps a frame whose markup is
+unchanged. A frame may keep the wheel to itself while the pointer is over it.
+A header (the title, the clock and the usage gauges, redrawn once a minute
+for the clock, also at rest), Claude, and one image per slot, in one row
+after Claude's that wraps in a narrow pane. Each image's markup depends only on
 its own part of the team, so a change to one agent redraws that agent's
 image alone and the others' SMIL animations run on instead of restarting.
 What the gauges' tooltips said shows in a card under the pointer; the stars,
 title shimmer and bar glints move only while something is working. The
 gauges show wall-clock reset times, never a countdown, so the header's
-markup does not change every minute. The cards
+markup changes only with the clock's minute. The cards
 are text elements; their four pixel titles are plain images built once and
 reused, so they add no frames. A one-second ticker redraws only while
 something is alive, and a redraw in the same state yields the same markup,
 so the animations are never restarted by the ticker. An image's markup
 changes only at a change of its own state or at a window's edge (a stand-up,
-a message's flight, an afterglow, the rest), and every loop and one-shot in
+a message's flight, an afterglow), and every loop and one-shot in
 it is phase-locked to the real moment its state changed (a negative
 `begin`), so a redraw continues in phase instead of replaying; a finished
 one-shot is held at its frozen end. Claude's tool picture is stamped with
 `main.toolSince`, its API-error shake with `main.apiErrorAt` (the turn's end
-in a state stored before that field), and the team's rest and wake with
-`rest` in the team state. The header's loops (stars, title shimmer, bar
+in a state stored before that field). A figure's loops run on at rest as at
+work, so a quiet team changes no image. The header's loops (stars, title shimmer, bar
 glints and blinks) are phase-locked to the clock as of the header's last
 change: a new reading (`at` of the usage figures), a compaction clearing the
 context (`forgotAt`), the pane opening, liveness flipping (the start of the
-team's current live or quiet stretch), an agent of another type coming or
-going (the header's width) or midnight (a reset's day); an agent's own change
-leaves the header alone. An edge timer (one pending `$.clock.after`, armed
+team's current live or quiet stretch), the clock's minute turning or
+midnight (a reset's day); an agent's own change leaves the header alone.
+The header is too big to cross-fade (see below), so its change is a cut,
+its loops carried on in phase. An edge timer (one pending `$.clock.after`, armed
 for `nextEdgeOf`) redraws at the exact moment a window closes, not at the
 ticker's next second; it is armed by the ticker, as the session starts,
 resumes or is cleared, and as the pane opens, each arming replacing the
-pending timer or keeping it. Each loop's first frame is the still pose: at rest, a short eased
-one-shot takes every loop from where it stood to that frame, after which
-the images carry no SMIL; waking, the loops start from that frame again.
-Every move (bobbing, sweeps, the envelopes and paper planes along the
-wires, the bar glides, the confetti) is eased in and out with SMIL splines
+pending timer or keeping it. Each loop's first frame is the still pose, so a
+loop starting with its state moves off that pose without a jump.
+A changed image does not replace the old one at once: the pane keeps the old
+frame on top for a second (`FRAME_HOLD_MS`), while the new frame loads
+underneath, and the new frame's markup embeds the old picture, its loops
+carried on in phase, fading out over `FRAME_FADE_MS` once the hold ends. Its
+one-shots hold their first pose through that second, so the change starts in
+sight. A change that comes during a hold waits in a queue and is shown when
+the hold ends, so a short state is never skipped. A frame whose markup with
+the old picture would pass the engine's source limit changes with a cut.
+A frame's markup encodes its last change from the moment it was drawn, and
+the desktop restarts a frame's SMIL when it recreates the frame (the person
+re-enters the session), which would replay that change. So Claude's and each
+slot's and the header's image is drawn once more `SETTLE_MS` after its last
+change (`settledEpochOf`, which moves its epoch on by that): by then every
+one-shot has finished and sits at its end, and the loops stay in phase. The
+edge timer arms it from the frames (`settleEdgeOf`, `SETTLE_MS` after a frame
+was first shown), so it is drawn even with nothing alive; that redraw's own
+settle finds the same markup and stops. The header settles too: its composite would replay the old minute.
+Every move (bobbing, sweeps, the envelopes and paper planes, the bar
+glides, the confetti) is eased in and out with SMIL splines
 and fades swell softly, and only transforms and opacity move; a shake is a
 small wobble that dies down rather than whole-pixel jumps. With the
 animations off, every image is drawn without SMIL and without the one-shot
@@ -663,8 +689,8 @@ Code, in `hooks/`:
 | `register.tsx` | The hooks, wired to the engine's events; nothing else |
 | `../agents/*.md` | The four team agents |
 | `pane.tsx` | The pane's render: the drawing, the line under it and the cards |
-| `clock.ts` | The clock image beside Claude's |
-| `drawing.ts` | The team drawing as SVG images: the figures and their poses, the header with the usage gauges, the slots and the wires |
+| `clock.ts` | The header clock's time and date |
+| `drawing.ts` | The team drawing as SVG images: the figures and their poses, the header with the clock and the usage gauges, the slots |
 | `actions.ts` | Everything that acts through `$`: state writes, git and gh, sounds, notices, skill slots and packs |
 | `state.ts` | Limits, timings, store keys, atoms' starts and shapes, and the pure logic over the team, the picks, the briefs and the waste warnings |
 | `look.ts` | Colours, the pixel font, small SVG pieces and text helpers |

@@ -2,7 +2,8 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, SessionMeasureInput, Timer, UiPressArgument } from 'claude-code'
-import { EDGE_MIN_MS, edgeToArm, nextEdgeOf, restMarkOf } from './state'
+import { EDGE_MIN_MS, edgeToArm, holdEndOf, nextEdgeOf, nextFrames, settleEdgeOf } from './state'
+import type { Frames, Picture } from './state'
 import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, PackZones, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail, ZoneBook } from '../types'
 import { ciFinished, opsOf, readGit } from './github'
 import { classify, progressOf } from './jobs'
@@ -1392,23 +1393,42 @@ export function scheduleGit($: EngineInterface, remote: boolean, delayMs = 2500)
 let edgeTimer: Timer | undefined
 let edgeAt: number | undefined
 
+// Each drawing leaf's frames, by its key, as last drawn: a module variable, since a render may not write state.
+// A reload starts it over, and the reopened pane's frames are all new anyway.
+const frames = new Map<string, Frames>()
+// The keys the render in progress has asked frames for.
+let drawnNow = new Set<string>()
+
+/** The keys frames are kept for. */
+export const frameKeys = (): string[] => [...frames.keys()]
+
+/**
+ * The frames to draw for the leaf `key` showing `picture` at `at`, remembered
+ * for the next render. While one is held on top, the edge timer (armEdge, on
+ * the ticker's next second at the latest) redraws the pane as the hold ends.
+ */
+export const framesOf = (key: string, picture: Picture, at: number, isMotionOn = true): Frames => {
+  // A key asked for twice means a new render has begun: the leaves of the last one are the ones still drawn, so the
+  // frames of any other (an "other" slot whose agent is gone) are dropped. Leaves of one render keep their hold and queue.
+  if (drawnNow.has(key)) {
+    for (const k of frames.keys()) if (!drawnNow.has(k)) frames.delete(k)
+    drawnNow = new Set()
+  }
+  drawnNow.add(key)
+  const next = nextFrames(frames.get(key), picture, at, isMotionOn)
+  frames.set(key, next)
+
+  return next
+}
+
 /** The edge the drawing's timer waits for, or undefined when none is armed. */
 export const pendingEdge = (): number | undefined => (edgeTimer === undefined ? undefined : edgeAt)
 
 /**
- * Keeps the team's rest marker as it should stand at `at`: a rest once the
- * team comes to rest, its wake once it woke. Writes only a change.
- */
-export async function markRest($: EngineInterface, at: number): Promise<void> {
-  const t = await read($, team)
-  if (restMarkOf(t, at) === t.rest) return
-  await update($, team, x => ({ ...x, rest: restMarkOf(x, at) }))
-}
-
-/**
  * Arms the drawing's edge timer for the team's next window edge (a pulse, an
- * afterglow, a rest), so the pane redraws at that very moment and not at the
- * ticker's next second: the drawing is timed from its edges, and a late
+ * afterglow, a shell's window, a held frame's end or its settle), so the pane redraws at
+ * that very moment and not at the ticker's next second: the drawing is timed
+ * from its edges, and a late
  * redraw would put its loops out of phase. The previous timer is cancelled
  * first, so exactly one is pending, and none when no edge is ahead.
  */
@@ -1416,7 +1436,8 @@ export async function armEdge($: EngineInterface): Promise<void> {
   // the time first, then the team: the read is the last wait, so the team is as fresh as it can be
   const at = await $.clock.now()
   const t = await read($, team)
-  const next = edgeToArm(pendingEdge(), nextEdgeOf(t, at), at)
+  const edges = [nextEdgeOf(t, at), holdEndOf(frames.values()), settleEdgeOf(frames.values(), at)].filter((edge): edge is number => edge !== undefined)
+  const next = edgeToArm(pendingEdge(), edges.length === 0 ? undefined : Math.min(...edges), at)
   if (next === edgeAt && edgeTimer !== undefined) return
   edgeTimer?.cancel()
   edgeTimer = undefined
@@ -1429,10 +1450,13 @@ export async function armEdge($: EngineInterface): Promise<void> {
   })
 }
 
-/** At an edge: the rest marker, a redraw at this moment, and the timer armed for the next edge. Harmless after a /clear or the session's end: it reads the team as it is then. */
+/** At an edge: a redraw at this moment, and the timer armed for the next edge. Harmless after a /clear or the session's end: it reads the team as it is then. */
 async function redrawAtEdge($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
-  await markRest($, at)
+  // a hold that has ended is dropped here too, so a pane not drawn meanwhile does not keep asking for this redraw;
+  // the latest picture is the queued one, which this promotes once the hold is over
+  const isMotionOn = await read($, motionOn)
+  for (const [key, held] of frames) frames.set(key, nextFrames(held, held.queued ?? held.shown, at, isMotionOn))
   await update($, now, () => at)
   await armEdge($)
 }

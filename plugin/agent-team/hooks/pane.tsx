@@ -7,17 +7,16 @@ import { t, tn } from './i18n'
 import { kilo, levelOf, percentText, projectionOf, refreshContext, resetClock, roundTokens, windowShort } from './usage'
 import { barCells, cacheShare, contextPercent, inTokens, NO_STATS, STATS_SHAPE, toolItems, topRest } from './stats'
 import { declineEnable, dismissSetup, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
-import { clockLeaf } from './clock'
-import { gaugesOf, LEAF_W, overReadTitle, slotsOf, teamDrawing } from './drawing'
+import { gaugesOf, overReadTitle, slotsOf, teamDrawing } from './drawing'
 import type { Leaf } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
 import { NO_ZONES, savingsOf, savingsTexts, agentCost, fileUrlOf, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
-import type { CardId } from './state'
+import type { CardId, Picture } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
 import { dismissProposal, pressNewSession } from './actions'
 import { NO_PENDING, NO_PROPOSAL } from './state'
-import { lastHandover, showSubTab } from './actions'
+import { framesOf, lastHandover, showSubTab } from './actions'
 import { FIRST_SUB_TABS, agentCacheShare, costCauseOf, lastRoundCost, usdText, PROJECT_SUBS, TEAM_SUBS } from './state'
 import type { AgentRow, BoardNote, TeamSub } from '../types'
 
@@ -53,9 +52,6 @@ const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, ''
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 const subTabs = atom({ plugin: 'agent-team', key: 'subTabs' } as const, FIRST_SUB_TABS)
-
-/** A blank as wide as the clock, left of Claude: Claude stays centred over the wires. Nothing to read, so no alt text. */
-const SPACER = { width: LEAF_W, height: 1, source: `<svg xmlns="http://www.w3.org/2000/svg" id="drawing-spacer" viewBox="0 0 ${LEAF_W} 1" width="${LEAF_W}" height="1"></svg>` }
 
 /** A model as its button names it. */
 const MODEL_LABEL: Record<TeamModel, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' }
@@ -345,11 +341,44 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
    */
   const toggles = (direction: 'row' | 'column') => (
     <Box key="toggles" flexDirection={direction} flexShrink={0} rowGap="xs" columnGap={1} {...(direction === 'column' ? { paddingTop: 'sm' as const } : {})}>
-      <Button key="toggle-sound" label={isSoundOn ? SOUND_ON : SOUND_OFF} onPress={() => void toggleSound($)} />
-      <Button key="toggle-notify" label={isNotifyOn ? NOTIFY_ON : NOTIFY_OFF} onPress={() => void toggleNotify($)} />
-      <Button key="toggle-motion" label={isMotionOn ? MOTION_ON : MOTION_OFF} onPress={() => void toggleMotion($)} />
+      {switchButton('toggle-sound', isSoundOn ? SOUND_ON : SOUND_OFF, t(isSoundOn ? 'toggles.sound.on' : 'toggles.sound.off'), () => void toggleSound($), direction)}
+      {switchButton('toggle-notify', isNotifyOn ? NOTIFY_ON : NOTIFY_OFF, t(isNotifyOn ? 'toggles.notify.on' : 'toggles.notify.off'), () => void toggleNotify($), direction)}
+      {switchButton('toggle-motion', isMotionOn ? MOTION_ON : MOTION_OFF, t(isMotionOn ? 'toggles.motion.on' : 'toggles.motion.off'), () => void toggleMotion($), direction)}
     </Box>
   )
+  /**
+   * A switch: its icon alone (the desktop draws a button's label and nothing else). Beside the drawing a card to its
+   * right says, under the pointer, what it switches and how it stands; on the title's line it is the icon alone.
+   */
+  const switchButton = (key: string, icon: string, state: string, onPress: () => void, direction: 'row' | 'column') =>
+    direction === 'row' ? (
+      <Button key={key} label={icon} onPress={onPress} />
+    ) : (
+      <Box key={`${key}-wrap`} flexDirection="column">
+        <Button key={key} label={icon} onPress={onPress} />
+        {/* hidden until the pointer is over the switch: hover is scoped to the keyed Box around both */}
+        <Box
+          position="absolute"
+          top={0}
+          left={5}
+          width={Math.min(tipWidth, 36)}
+          display="none"
+          hover={{ display: 'flex' }}
+          flexDirection="column"
+          borderStyle="round"
+          borderColor={CONTEXT_COLOR}
+          backgroundColor="#1b1726"
+          paddingX={1}
+        >
+          <Text bold wrap="wrap">
+            {state}
+          </Text>
+          <Text dimColor wrap="wrap">
+            {t('toggles.hint')}
+          </Text>
+        </Box>
+      </Box>
+    )
 
   /** One of the Team tab's sections: a header that folds it, its arrow and bold title, over its rows. */
   const section = (id: string, title: string, rows: RenderChildren[]) => {
@@ -1912,21 +1941,45 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
   // Desktop, editor and mobile all carry Svg; only the terminal lacks it.
   const { Svg } = $.ui.resolve(e) as Elements['desktop']
-  // The drawing is its images: the header (title and usage), Claude, the wires and a slot each. Each is
-  // its own Svg, so an agent's change redraws that agent's image alone and the others' animations run on.
-  const drawing = teamDrawing(squad, at, u, isMotionOn)
-  // An agent's image keeps its size; the header and the wires take theirs up to the pane's width.
-  const leaf = (one: Leaf, isFixed: boolean) =>
-    isFixed ? (
-      <Svg key={one.key} source={one.source} alt={one.alt} width={one.width} height={one.height} />
-    ) : (
-      <Svg key={one.key} source={one.source} alt={one.alt} />
-    )
+  // The drawing is its images: the header (title, clock and usage), Claude and a slot each.
+  // Each is its own Svg, so an agent's change redraws that agent's image alone and the others' animations run on.
+  // an empty slot shows the model its role is set to
+  const drawing = teamDrawing(squad, at, u, isMotionOn, {
+    explorer: chosenModels.explorer.model,
+    implementer: chosenModels.implementer.model,
+    tester: chosenModels.tester.model,
+    reviewer: chosenModels.reviewer.model,
+  })
+  // The frames' hold runs on the real clock: `at` may be a tick a minute old at rest.
+  const wall = await $.clock.now()
+  // Each leaf is an interactive frame, not a plain image: the desktop rebuilds every image on every
+  // render, which restarts its SMIL (all figures rewound together once a second), while it keeps a
+  // frame whose source is unchanged. A frame needs its size, so every leaf gives one. What a frame's
+  // tooltips would say, a card under the pointer says instead.
+  // A changed frame paints white until its markup loads, so for a moment after a change the last one stays on top:
+  // a stack holds the frame shown in the flow and, after it, the one shown before, placed over it. Both sit at the
+  // same depth (stack, slot, frame), so the desktop keeps the old frame as the one on top, then as nothing.
+  // The new frame draws the old picture over its own and fades it off after the hold, so the cover's going is no cut.
+  const frame = (one: Leaf, picture: Picture) => (
+    <Svg key={one.key} source={picture.source} alt={picture.alt} width={picture.width} height={picture.height} isInteractive />
+  )
+  const leaf = (one: Leaf) => {
+    const { shown, drawn, previous, previousDrawn } = framesOf(one.key, one, wall, isMotionOn)
 
-  // Each image is plain, not an interactive frame: a frame keeps the
-  // wheel to itself, so the pane would not scroll with the pointer over it.
-  // Its SMIL animation still runs; what the frame's tooltips said, a card
-  // under the pointer says instead.
+    return (
+      <Box key={`${one.key}-stack`} flexDirection="column">
+        <Box key={`${one.key}-shown`} flexDirection="column">
+          {frame(one, { ...shown, source: drawn ?? shown.source })}
+        </Box>
+        {previous !== undefined && (
+          <Box key={`${one.key}-previous`} position="absolute" top={0} left={0} flexDirection="column">
+            {frame(one, { ...previous, source: previousDrawn ?? previous.source })}
+          </Box>
+        )}
+      </Box>
+    )
+  }
+
   const tips = [
     ...gaugesOf(u, at).map(g => g.tip),
     ...(isOverReading(squad.main) ? [`${overReadTitle(squad.main.reads.length)}.`] : []),
@@ -1934,45 +1987,47 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
   return (
     <Box flexDirection="column" rowGap="sm" paddingX={1} paddingY="xs">
-      <Box key="drawing" flexDirection="row" columnGap={1} alignItems="flex-start">
-        {toggles('column')}
+      {/* row-reverse: the switches come after the drawing in the tree, so their hover cards paint over its frames,
+          and still sit at its left */}
+      <Box key="drawing" flexDirection="row-reverse" columnGap={1} alignItems="flex-start">
         <Box key="drawing-art" flexDirection="column" flexGrow={1} flexShrink={1} alignItems="center">
           <Box key="drawing-top" flexDirection="column">
-            {leaf(drawing.header, false)}
+            {leaf(drawing.header)}
+            {/* The tip's own keyed layer over the header: the desktop never keeps a frame inside the Box a hover card hangs from. */}
             {tips.length > 0 && (
-              <Box
-                position="absolute"
-                bottom={0}
-                right={0}
-                width={tipWidth}
-                display="none"
-                hover={{ display: 'flex' }}
-                flexDirection="column"
-                borderStyle="round"
-                borderColor={CONTEXT_COLOR}
-                backgroundColor="#1b1726"
-                paddingX={1}
-              >
-                {tips.map((tip, i) => (
-                  <Text key={`drawing-tip-${i}`} dimColor={i > 0} wrap="wrap">
-                    {tip}
-                  </Text>
-                ))}
+              <Box key="drawing-tip" position="absolute" top={0} bottom={0} left={0} right={0}>
+                <Box
+                  position="absolute"
+                  bottom={0}
+                  right={0}
+                  width={tipWidth}
+                  display="none"
+                  hover={{ display: 'flex' }}
+                  flexDirection="column"
+                  borderStyle="round"
+                  borderColor={CONTEXT_COLOR}
+                  backgroundColor="#1b1726"
+                  paddingX={1}
+                >
+                  {tips.map((tip, i) => (
+                    <Text key={`drawing-tip-${i}`} dimColor={i > 0} wrap="wrap">
+                      {tip}
+                    </Text>
+                  ))}
+                </Box>
               </Box>
             )}
           </Box>
-          {/* Claude between a blank as wide as the clock and the clock, so it stays centred over the wires; a narrow pane wraps the row. */}
-          <Box key="drawing-lead-row" flexDirection="row" flexWrap="wrap" justifyContent="center">
-            <Svg key="drawing-spacer" source={SPACER.source} alt="" width={SPACER.width} height={SPACER.height} />
-            {leaf(drawing.lead, true)}
-            {leaf(clockLeaf(at), true)}
-          </Box>
-          {leaf(drawing.wires, false)}
-          {/* A narrow pane wraps the slots onto a second row; the wires then no longer meet them. */}
-          <Box key="drawing-slots" flexDirection="row" flexWrap="wrap" justifyContent="center">
-            {drawing.slots.map(one => leaf(one, true))}
+          {/* Claude leads one row with the slots (its image holds the gap after it), a size up, a touch below the header and
+              exactly as wide as it; a narrower pane wraps the slots. */}
+          <Box key="drawing-row" flexDirection="row" flexWrap="wrap" justifyContent="center" alignItems="flex-end" marginTop="xs">
+            <Box key="drawing-lead-gap" flexDirection="column">
+              {leaf(drawing.lead)}
+            </Box>
+            {drawing.slots.map(one => leaf(one))}
           </Box>
         </Box>
+        {toggles('column')}
       </Box>
       {cards}
     </Box>

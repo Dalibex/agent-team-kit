@@ -2,6 +2,8 @@ import { mock, test as engineTest } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, AgentSpawnInput, CommandInfo, EngineInterface, HttpInit, HttpResponse, On, ProcessRunInit, ToolCallResult, ToolSpec } from 'claude-code'
 
+import { COVER_CLASS } from '../hooks/state'
+
 /**
  * How long one test may run: the engine's 5 s default was tight on GitHub's
  * runners, where a test that takes 3 s here sometimes passed 5 s and failed CI
@@ -596,16 +598,28 @@ export const unfold = async ($: Engine, id: string): Promise<void> => {
   await ui.unmount()
 }
 
-/** The drawing's images as the desktop draws them, by key: the header, Claude, each slot and the wires. */
+/** A frame's source without the cover a change draws inside it for a moment: the leaf's own picture. */
+export const pictureOf = (source: string): string => {
+  const cover = source.indexOf(`<g class="${COVER_CLASS}"`)
+
+  return cover < 0 ? source : source.slice(0, cover) + source.slice(source.lastIndexOf('</svg>'))
+}
+
+/** The drawing's images as the desktop draws them, by key: the header, Claude, each slot and the wires; each its own picture, without a cover. */
 export const drawingLeaves = async ($: Engine): Promise<Map<string, string>> => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const svgs = await ui.findAll({ type: 'Svg' })
   await ui.unmount()
 
   // each image's root carries its key as its id; a card's plate has none
-  const keyed = svgs.map(svg => String(svg.props.source ?? '')).map(source => [/^<svg [^>]*id="(drawing-[^"]+)"/.exec(source)?.[1], source] as const)
+  const keyed = svgs
+    .map(svg => pictureOf(String(svg.props.source ?? '')))
+    .map(source => [/^<svg [^>]*id="(drawing-[^"]+)"/.exec(source)?.[1], source] as const)
+  // a leaf's first frame is the one it shows: the one after it is its last picture, held on top for a moment
+  const shown = new Map<string, string>()
+  for (const [key, source] of keyed) if (key !== undefined && !shown.has(key)) shown.set(key, source)
 
-  return new Map(keyed.flatMap(([key, source]) => (key === undefined ? [] : [[key, source] as const])))
+  return shown
 }
 
 /** The drawing's markup as the desktop draws it: its images, the header with the usage first, one after another. */

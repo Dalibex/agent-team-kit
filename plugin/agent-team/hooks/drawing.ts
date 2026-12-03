@@ -1,10 +1,11 @@
-// The drawing: the team as vector figures wired to Claude, under a header with the title and the usage gauges.
+// The drawing: the team as vector figures, Claude over its agents, under a header with the title, the usage gauges and the clock's tile.
 
 import type { AgentRow, AgentStatus, Role, Team, Usage } from '../types'
+import { clockParts } from './clock'
 import { t } from './i18n'
 import { contextLevelOf, levelOf, percentText, projectionOf, resetClock, roundTokens, windowName } from './usage'
 import { ASK, BRAND, branding, CARD, CONTEXT_COLOR, EASE, EASE_OUT, esc, INK, LEVEL_COLOR, LOOK, neonTint, neonWord, pixelWord, roleName, SOFT, spline, starfield, statusText, WARN, wordWidth } from './look'
-import { AFTERGLOW_MS, apiErrorAtOf, familyOf, isAlive, isAsking, isOverReading, isShellRunning, isStill, MAIN_END_MS, PULSE_MS, SETTLE_MS, SHELL_DONE_MS, SHELL_MS, liveStretchOf, stillAtOf, toolKindOf, wokeAtOf, wokeBeforeOf } from './state'
+import { AFTERGLOW_MS, apiErrorAtOf, attrOf, familyOf, FRAME_HOLD_MS, isAlive, isAsking, isLoop, isOverReading, isShellRunning, MAIN_END_MS, PULSE_MS, SHELL_DONE_MS, SETTLE_MS, SHELL_MS, SMIL_TAG, liveStretchOf, toolKindOf } from './state'
 import type { ToolKind } from './state'
 
 // ---------------------------------------------------------------- figures
@@ -89,23 +90,37 @@ const loop = (what: Moved, values: readonly (string | number)[], dur: number, ti
 const held = (begin: number, total: number): number => num(Math.max(begin, 0.001 - total))
 
 /**
+ * The seconds every one-shot that starts with a change waits on its first
+ * value before it plays: the frame hold, while the last frame still covers the
+ * new one (whose timeline starts as it loads), so it plays in sight.
+ */
+const HOLD_S = FRAME_HOLD_MS / 1000
+
+/** A one-shot's keyframes with `delay` seconds held on its first value before them: its values, key times and whole length. */
+const delayed = (
+  values: readonly (string | number)[],
+  dur: number,
+  delay: number,
+  times?: readonly number[],
+): { values: (string | number)[]; times: number[]; total: number } => {
+  const at = times ?? values.map((_, i) => i / (values.length - 1))
+  const total = delay + dur
+
+  return delay > 0
+    ? { values: [...values.slice(0, 1), ...values], times: [0, ...at.map(x => (delay + x * dur) / total)], total }
+    : { values: [...values], times: [...at], total }
+}
+
+/**
  * A one-shot: played once from the leaf's start, `delay` seconds held on its
  * first value, then frozen on its last. `begin` (0 or less) is how far into it
  * the leaf was drawn, so a redraw resumes it instead of playing it again.
  */
 const shot = (what: Moved, values: readonly (string | number)[], dur: number, delay: number, begin: number, times?: readonly number[], curve = EASE): string => {
-  const at = times ?? values.map((_, i) => i / (values.length - 1))
-  const total = delay + dur
-  const vs = delay > 0 ? [...values.slice(0, 1), ...values] : [...values]
-  const ts = delay > 0 ? [0, ...at.map(x => (delay + x * dur) / total)] : [...at]
+  const d = delayed(values, dur, delay, times)
 
-  return `${opening(what)} values="${vs.join(';')}" ${spline(vs.length, curve, ts)} dur="${num(total)}s" begin="${held(begin, total)}s" fill="freeze"/>`
+  return `${opening(what)} values="${d.values.join(';')}" ${spline(d.values.length, curve, d.times)} dur="${num(d.total)}s" begin="${held(begin, d.total)}s" fill="freeze"/>`
 }
-
-/** The SMIL tags of a piece of markup: their name and attributes. */
-const SMIL_TAG = /<(animate(?:Transform|Motion)?)\b([^>]*?)\/>/g
-const attrOf = (attrs: string, name: string): string | undefined => new RegExp(`\\s${name}="([^"]*)"`).exec(attrs)?.[1]
-const isLoop = (attrs: string): boolean => attrs.includes('repeatCount="indefinite"')
 
 /**
  * Loops phase-locked to the moment their state began, `elapsed` seconds before
@@ -124,61 +139,6 @@ export const phased = (markup: string, elapsed: number): string =>
 
         return `<${name}${attrs.replace(/\sbegin="[^"]*"/, '')} begin="${-num(into)}s"/>`
       })
-
-/** Where a cubic-bezier easing curve (x1 y1 x2 y2) stands at `u` of its way. */
-const eased = (curve: readonly number[], u: number): number => {
-  const [x1 = 0, y1 = 0, x2 = 1, y2 = 1] = curve
-  const at = (a: number, b: number, s: number): number => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3
-  let lo = 0
-  let hi = 1
-  for (let i = 0; i < 24; i += 1) {
-    const mid = (lo + hi) / 2
-    if (at(x1, x2, mid) < u) lo = mid
-    else hi = mid
-  }
-
-  return at(y1, y2, (lo + hi) / 2)
-}
-
-/** A loop's value `t` seconds after its begin: its keyframes, eased as its splines say. */
-const loopValueAt = (attrs: string, t: number): string => {
-  const values = (attrOf(attrs, 'values') ?? '').split(';').map(v => v.trim().split(/[\s,]+/).map(Number))
-  const times = (attrOf(attrs, 'keyTimes') ?? values.map((_, i) => i / Math.max(1, values.length - 1)).join(';')).split(';').map(Number)
-  const curves = (attrOf(attrs, 'keySplines') ?? '').split(';').map(c => c.trim().split(/[\s,]+/).map(Number))
-  const dur = Number.parseFloat(attrOf(attrs, 'dur') ?? '1')
-  const p = ((((t - Number.parseFloat(attrOf(attrs, 'begin') ?? '0')) % dur) + dur) % dur) / dur
-  let i = 0
-  while (i < times.length - 2 && p >= (times[i + 1] ?? 1)) i += 1
-  const t0 = times[i] ?? 0
-  const t1 = times[i + 1] ?? 1
-  const u = t1 > t0 ? Math.min(1, Math.max(0, (p - t0) / (t1 - t0))) : 0
-  const e = attrs.includes('calcMode="spline"') ? eased(curves[i] ?? [], u) : u
-  const a = values[i] ?? []
-  const b = values[i + 1] ?? a
-
-  return a.map((x, j) => num(x + ((b[j] ?? x) - x) * e)).join(' ')
-}
-
-/**
- * The figure coming to rest: each loop, `elapsed` seconds into its lap, is
- * replaced by a one-shot that eases it from where it stands to its first
- * keyframe, which is the still pose, and the pieces only motion has fade out.
- * `begin` (0 or less) is how far into the settle the image is drawn.
- */
-export const settled = (markup: string, elapsed: number, begin: number): string =>
-  markup
-    .replace(SMIL_TAG, (tag, name: string, attrs: string) => {
-      if (!isLoop(attrs)) return tag
-      const what: Moved = name === 'animate' ? 'opacity' : ((attrOf(attrs, 'type') ?? 'translate') as Moved)
-      const rest = (attrOf(attrs, 'values') ?? '').split(';')[0]?.trim() ?? ''
-
-      return shot(what, [loopValueAt(attrs, elapsed), rest], SETTLE_S, 0, begin)
-    })
-    .split('<g class="fx">')
-    .join(`<g class="fx">${shot('opacity', [1, 0], SETTLE_S, 0, begin)}`)
-
-/** How long the settle takes, in seconds. */
-const SETTLE_S = SETTLE_MS / 1000
 
 /** SMIL, only while the figure moves. */
 const sm = (m: Mo, smil: string): string => (m.on ? smil : '')
@@ -446,7 +406,7 @@ const seated = (role: Role, m: Mo = STILL): string => {
         part(
           m,
           dot(30, 4, 3.5, Y, 0.25) + dot(30, 4, 1.3, '#fff6c8'),
-          // a lap round the lantern and back over the head, through eased waypoints, so the settle knows where it is
+          // a lap round the lantern and back over the head, through eased waypoints
           loop('translate', ['0 0', '20 -4', '24 10', '8 18', '-14 16', '-20 6', '0 0'], 5, undefined, SOFT),
           loop('opacity', [1, 0.5, 1], 0.7, undefined, SOFT),
         )
@@ -616,12 +576,12 @@ const raisedHand = (role: Role, begin?: number): string => {
   const moving: Mo = { on: true, busy: false }
 
   return (
-    `<g>${hand}${shot('rotate', ['-150 13 34', '12 13 34', '0 13 34'], 0.4, 0, begin, [0, 0.7, 1])}</g>` +
-    around(moving, 52 + dx, -1 + dy, bubble, shot('scale', [0, 1.25, 1], 0.35, 0.25, begin, [0, 0.6, 1], EASE_OUT))
+    `<g>${hand}${shot('rotate', ['-150 13 34', '12 13 34', '0 13 34'], 0.4, HOLD_S, begin, [0, 0.7, 1])}</g>` +
+    around(moving, 52 + dx, -1 + dy, bubble, shot('scale', [0, 1.25, 1], 0.35, HOLD_S + 0.25, begin, [0, 0.6, 1], EASE_OUT))
   )
 }
 
-/** A small green check by the figure: its work is done. Fixed, in place of the confetti. */
+/** A small green check: its work is done. Drawn around (55, 6); the slot places it in its box's corner. */
 const DONE_MARK =
   dot(55, 6, 6.5, '#3fbf7f') +
   '<path d="M 51.8 6.2 L 54.1 8.6 L 58.4 3.8" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'
@@ -640,28 +600,31 @@ export const scaleOfModel = (model: string | undefined): number => {
 
 /**
  * A one-shot a figure plays as its state changes, once, from its leaf's
- * start: `stand` up from its seat to work, `answer` from its raised hand back
- * to work, `finish` with a jump and down to its seat, `ask` with the hand
- * going up, `sit` back down, `react` with a small jump as a message comes in.
+ * start, after the frame hold (HOLD_S): `stand` up from its seat to work,
+ * `answer` from its raised hand back to work, `finish` with a jump and down to
+ * its seat, `ask` with the hand going up, `sit` back down, `react` with a
+ * small jump as a message comes in.
  */
 export type Transition = {
   kind: 'stand' | 'answer' | 'finish' | 'ask' | 'sit' | 'react'
-  /** Seconds held before it starts: the time a message takes along the wire. */
+  /** Seconds held after the frame hold before it starts: the time a message takes into its box. */
   delay: number
   /** Its SMIL begin, 0 or less: how far into it the leaf was drawn. */
   begin: number
 }
 
-/** How long a one-shot of each kind lasts, its delay aside, in seconds. */
+/** How long a one-shot of each kind lasts, the hold and its delay aside, in seconds. */
 const TRANSITION_S: Record<Transition['kind'], number> = { stand: 0.6, answer: 0.6, finish: 1, ask: 0.6, sit: 0.5, react: 0.35 }
 
-/** How long a one-shot lasts from its leaf's start, delay included, in seconds. */
-export const transitionSeconds = (kind: Transition['kind'], delay = 0): number => delay + TRANSITION_S[kind]
+/** How long a one-shot lasts from its leaf's start, the frame hold and its delay included, in seconds. */
+export const transitionSeconds = (kind: Transition['kind'], delay = 0): number => HOLD_S + delay + TRANSITION_S[kind]
 
-/** How long a message takes along a wire, in seconds; the receiver reacts as it lands. */
-export const FLIGHT_S = 0.9
-/** When the receiver starts its reaction: a little before the message's very end, as it arrives. */
-const LANDING_S = 0.8
+/** How long a message takes from its leaf's top edge into the box, or back out, in seconds; the receiver reacts as it lands. */
+export const FLIGHT_S = 1.2
+/** When the receiver starts its reaction, after the frame hold as the message: a little before the message's very end, as it arrives. */
+export const LANDING_S = 1.1
+/** How long a slot's look (border, name, box, bar) takes to switch to running as its task lands, in seconds. */
+const SWITCH_S = 0.2
 
 /**
  * A role's figure in a pose, its feet's centre at (`cx`, `base`), `k` times
@@ -676,24 +639,16 @@ const LANDING_S = 0.8
 export const figure = (role: Role, pose: Pose, cx: number, base: number, k = 1, motion?: FigureMotion): string => {
   const ox = Number((cx - 32 * k).toFixed(2))
   const oy = Number((base - 58 * k).toFixed(2))
-  // past its settle a figure at rest is its still pose, with no SMIL at all
-  if (motion?.settling !== undefined && motion.settling >= SETTLE_S) return figure(role, pose, cx, base, k)
-  const t = motion?.settling === undefined ? motion?.transition : undefined
+  const t = motion?.transition
   const posed = (p: Pose, m: Mo): string => {
     const isUp = p === 'working' || p === 'asking'
     const bob = isUp ? loop('translate', ['0 0', '0 -1.5', '0 0'], p === 'working' ? 0.6 : 2.4) : ''
     const body = part(m, isUp ? standing(role, m) : seated(role, m), bob)
-    // the done mark fades as the afterglow ends, so its going is no jump
-    const mark =
-      m.on && motion?.ended !== undefined
-        ? `<g>${DONE_MARK}${shot('opacity', [1, 0], MARK_FADE_S, AFTERGLOW_MS / 1000 - MARK_FADE_S, -motion.ended)}</g>`
-        : DONE_MARK
-
-    return body + (p === 'asking' ? raisedHand(role, m.on && t?.kind === 'ask' ? t.begin : undefined) : p === 'done' ? mark : '')
+    return body + (p === 'asking' ? raisedHand(role, m.on && t?.kind === 'ask' ? t.begin : undefined) : '')
   }
   const m: Mo = motion === undefined ? STILL : { on: true, busy: pose === 'working' }
   let drawn = posed(pose, m)
-  if (motion !== undefined) drawn = motion.settling === undefined ? phased(drawn, motion.elapsed) : settled(drawn, motion.elapsed, -motion.settling)
+  if (motion !== undefined) drawn = phased(drawn, motion.elapsed)
   // the pose it leaves, still; leaving its questions, the hand alone: their "?" goes as they are answered
   const was = (p: Pose): string => (p === 'asking' ? posed('working', STILL) + handUp(role) : posed(p, STILL)).replace(/dx-(coat|vest)/g, 'dx-$1-was')
   if (m.on && t !== undefined) drawn = transitioned(drawn, t, was)
@@ -706,13 +661,11 @@ const MARK_FADE_S = 0.4
 
 /**
  * How a figure moves, each figure timed from its leaf's epoch (the last
- * moment the image changed): `elapsed`, the seconds its loops have run then
- * (up to the rest, once the team rests); `transition`, the one-shot under
- * way; `settling`, the seconds since the team came to rest, while the loops
- * ease into the still pose; `ended`, the seconds since a done agent ended, for
- * its mark's fade.
+ * moment the image changed): `elapsed`, the seconds its loops have run then;
+ * `transition`, the one-shot under way; `ended`, the seconds since a done
+ * agent ended, for its mark's fade.
  */
-export type FigureMotion = { elapsed: number; transition?: Transition; settling?: number; ended?: number }
+export type FigureMotion = { elapsed: number; transition?: Transition; ended?: number }
 
 /**
  * A figure's state change around its new pose, `now`: the pose it leaves, a
@@ -720,26 +673,36 @@ export type FigureMotion = { elapsed: number; transition?: Transition; settling?
  * the new one fades in, with a hop or a settle; `ask` is drawn by the raised hand itself.
  */
 const transitioned = (now: string, t: Transition, was: (p: Pose) => string): string => {
-  const { delay: d, begin: b } = t
+  // every piece waits out the frame hold first, so the change plays in sight
+  const h = HOLD_S
+  const d = h + t.delay
+  const b = t.begin
   const moving: Mo = { on: true, busy: false }
+  // Poses swap in one frame, never blend: two poses at half opacity read as a flicker. The swap hides in motion.
+  const SWAP = 0.01
   switch (t.kind) {
     case 'stand':
-    case 'answer':
-      // up from its seat, or from its raised hand, with a hop as the message lands
+    case 'answer': {
+      // up from its seat, or from its raised hand: a hop as the message lands, on its feet at the top, a squash as it lands
+      const hop = shot('translate', ['0 0', '0 -9', '0 0'], 0.55, d, b, [0, 0.45, 1])
+      const top = d + 0.55 * 0.45
+
       return (
-        fx(moving, `<g>${was(t.kind === 'stand' ? 'idle' : 'asking')}${shot('opacity', [1, 0], 0.2, d, b)}</g>`) +
-        `<g>${now}${shot('opacity', [0, 1], 0.15, d + 0.05, b)}${shot('translate', ['0 0', '0 -9', '0 0'], 0.55, d, b, [0, 0.45, 1])}</g>`
+        fx(moving, `<g>${was(t.kind === 'stand' ? 'idle' : 'asking')}${shot('opacity', [1, 0], SWAP, top, b)}${hop}</g>`) +
+        `<g>${now}${shot('opacity', [0, 1], SWAP, top, b)}${hop}${shot('translate', ['0 0', '0 1.5', '0 0'], 0.18, d + 0.55, b)}</g>`
       )
+    }
     case 'finish':
-      // a jump on its feet, then down to its seat with a little settle
+      // a jump on its feet, then down to its seat as it lands, with a little settle
       return (
-        fx(moving, `<g>${was('working')}${shot('opacity', [1, 0], 0.2, 0.45, b)}${shot('translate', ['0 0', '0 -12', '0 0'], 0.5, 0, b, [0, 0.45, 1])}</g>`) +
-        `<g>${now}${shot('opacity', [0, 1], 0.2, 0.5, b)}${shot('translate', ['0 -5', '0 1', '0 0'], 0.35, 0.5, b, [0, 0.7, 1])}</g>`
+        fx(moving, `<g>${was('working')}${shot('opacity', [1, 0], SWAP, h + 0.5, b)}${shot('translate', ['0 0', '0 -12', '0 0'], 0.5, h, b, [0, 0.45, 1])}</g>`) +
+        `<g>${now}${shot('opacity', [0, 1], SWAP, h + 0.5, b)}${shot('translate', ['0 0', '0 1.5', '0 -1', '0 0'], 0.35, h + 0.5, b, [0, 0.35, 0.7, 1])}</g>`
       )
     case 'sit':
+      // down to its seat at once, with a little settle
       return (
-        fx(moving, `<g>${was('working')}${shot('opacity', [1, 0], 0.25, 0, b)}</g>`) +
-        `<g>${now}${shot('opacity', [0, 1], 0.25, 0.1, b)}${shot('translate', ['0 -4', '0 0'], 0.35, 0.1, b)}</g>`
+        fx(moving, `<g>${was('working')}${shot('opacity', [1, 0], SWAP, h, b)}</g>`) +
+        `<g>${now}${shot('opacity', [0, 1], SWAP, h, b)}${shot('translate', ['0 -3', '0 1', '0 0'], 0.3, h, b, [0, 0.6, 1])}</g>`
       )
     case 'react':
       return `<g>${now}${shot('translate', ['0 0', '0 -5', '0 0'], 0.35, d, b, [0, 0.45, 1])}</g>`
@@ -809,11 +772,17 @@ export const thoughtBubble = (leadX: number, leadTop: number): string => {
 }
 
 /** A green check; drawn on with a stroke when `isFresh`, else just there. */
-export const check = (x: number, y: number, isFresh: boolean): string =>
-  `<path d="M${x - 8},${y} l5,5 l11,-12" fill="none" stroke="#4caf50" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"` +
-  (isFresh
-    ? ` stroke-dasharray="30" stroke-dashoffset="30"><animate attributeName="stroke-dashoffset" values="30;0" ${spline(2, EASE_OUT)} dur="0.45s" fill="freeze"/></path>`
-    : '/>')
+export const check = (x: number, y: number, isFresh: boolean): string => {
+  const stroke = delayed([30, 0], 0.45, HOLD_S)
+
+  return (
+    `<path d="M${x - 8},${y} l5,5 l11,-12" fill="none" stroke="#4caf50" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"` +
+    (isFresh
+      ? ` stroke-dasharray="30" stroke-dashoffset="30"><animate attributeName="stroke-dashoffset" values="${stroke.values.join(';')}" ` +
+        `${spline(stroke.values.length, EASE_OUT, stroke.times)} dur="${num(stroke.total)}s" fill="freeze"/></path>`
+      : '/>')
+  )
+}
 
 /** How long the confetti and the shake last, in seconds. */
 export const BURST_S = 0.9
@@ -827,11 +796,16 @@ export const confetti = (cx: number, cy: number, begin = 0): string =>
     const angle = (i / 10) * Math.PI * 2
     const dx = Math.round(Math.cos(angle) * 48)
     const dy = Math.round(Math.sin(angle) * 34)
+    // both wait out the frame hold on their first values, in a heap at the centre
+    const fly = delayed(['0 0', `${dx} ${dy}`], BURST_S, HOLD_S)
+    const fade = delayed([1, 1, 0], BURST_S, HOLD_S, [0, 0.6, 1])
 
     return (
       `<rect x="${cx - 2}" y="${cy - 2}" width="4" height="4" fill="${BRAND[i % BRAND.length]}">` +
-      `<animateTransform attributeName="transform" type="translate" values="0 0;${dx} ${dy}" ${spline(2, EASE_OUT)} dur="${BURST_S}s"${beginAttr(begin, BURST_S)} fill="freeze"/>` +
-      `<animate attributeName="opacity" values="1;1;0" ${spline(3, SOFT, [0, 0.6, 1])} dur="${BURST_S}s"${beginAttr(begin, BURST_S)} fill="freeze"/></rect>`
+      `<animateTransform attributeName="transform" type="translate" values="${fly.values.join(';')}" ${spline(fly.values.length, EASE_OUT, fly.times)} ` +
+      `dur="${num(fly.total)}s"${beginAttr(begin, fly.total)} fill="freeze"/>` +
+      `<animate attributeName="opacity" values="${fade.values.join(';')}" ${spline(fade.values.length, SOFT, fade.times)} ` +
+      `dur="${num(fade.total)}s"${beginAttr(begin, fade.total)} fill="freeze"/></rect>`
     )
   }).join('')
 
@@ -840,12 +814,15 @@ export const confetti = (cx: number, cy: number, begin = 0): string =>
  * under a few units each way and eased between its keyframes, so it glides
  * instead of jumping a whole pixel at a time. A one-shot, as before.
  */
+/** The shake's keyframes: the frame hold on its rest, then the wobble. */
+const WOBBLE = delayed(['0 0', '-2.4 0', '2.4 0', '-1.8 0', '1.8 0', '-1 0', '1 0', '0 0'], BURST_S, HOLD_S)
 export const SHAKE =
-  `<animateTransform attributeName="transform" type="translate" values="0 0;-2.4 0;2.4 0;-1.8 0;1.8 0;-1 0;1 0;0 0" ` +
-  `${spline(8)} dur="${BURST_S}s" repeatCount="1"/>`
+  `<animateTransform attributeName="transform" type="translate" values="${WOBBLE.values.join(';')}" ` +
+  `${spline(WOBBLE.values.length, EASE, WOBBLE.times)} dur="${num(WOBBLE.total)}s" repeatCount="1"/>`
 
 /** The shake, `begin` seconds (0 or less) into it. */
-const shakeFrom = (begin: number): string => (begin === 0 ? SHAKE : SHAKE.replace('repeatCount="1"', `begin="${held(begin, BURST_S)}s" repeatCount="1"`))
+const shakeFrom = (begin: number): string =>
+  begin === 0 ? SHAKE : SHAKE.replace('repeatCount="1"', `begin="${held(begin, WOBBLE.total)}s" repeatCount="1"`)
 
 /**
  * A leaf's epoch: the last moment its image changed, so the moment it was
@@ -862,14 +839,28 @@ export const epochOf = (events: readonly (number | undefined)[], windows: readon
     ...windows.filter((e): e is number => e !== undefined && e <= at),
   )
 
+/**
+ * A leaf's epoch: epochOf, moved on SETTLE_MS from its last change once `at`
+ * reaches that. A leaf drawn then holds no one-shot still running, so a frame
+ * the desktop recreates later shows its state at once, not its last change
+ * again. It settles once, SETTLE_MS after its last change (what settleEdgeOf
+ * arms), not after each moment before it.
+ */
+const settledEpochOf = (events: readonly (number | undefined)[], windows: readonly (number | undefined)[], at: number): number => {
+  const base = epochOf(events, windows, at)
+
+  return base + SETTLE_MS <= at ? base + SETTLE_MS : base
+}
+
 /** How far, in seconds, a leaf drawn at `epoch` is into something that began at `from`; as a SMIL begin, its negative. */
 export const secondsSince = (from: number, epoch: number): number => num(Math.max(0, epoch - from) / 1000)
 
 /**
- * A message along a wire, flown once: an envelope down to an agent (its task,
- * or the answers to its questions), a paper plane back up to Claude (its
- * report, or its questions), in `color`. It fades in, flies and fades out,
- * then stays hidden; `begin` (0 or less) resumes it on a redraw.
+ * A message flown once along `d`, a path down from above a slot's top edge
+ * into its box: an envelope in to the agent (its task, or the answers to its
+ * questions), a paper plane back out of the box and up (its report, or its
+ * questions), in `color`. It fades in, flies and fades out, then stays hidden;
+ * `begin` (0 or less) resumes it on a redraw.
  */
 const message = (d: string, way: 'out' | 'back', color: string, begin: number): string => {
   const shape =
@@ -877,39 +868,30 @@ const message = (d: string, way: 'out' | 'back', color: string, begin: number): 
       ? '<rect x="-7" y="-5" width="14" height="10" rx="1.5"/><path d="M -7 -5 L 0 0.8 L 7 -5" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linejoin="round"/>'
       : '<path d="M -7 -5.5 L 8 0 L -7 5.5 L -3.5 0 Z"/><path d="M -3.5 0 L 8 0" stroke="#ffffff" stroke-width="1" stroke-linecap="round"/>'
 
+  // it waits out the frame hold unseen at its start, so it flies in sight, in step with the receiver's reaction
+  const fade = delayed([0, 1, 1, 0], FLIGHT_S, HOLD_S, [0, 0.12, 0.85, 1])
+  const flight = delayed(way === 'out' ? [0, 1] : [1, 0], FLIGHT_S, HOLD_S)
+
   return (
     `<g class="dx-mail" fill="${color}" opacity="0">${shape}` +
-    `<animate attributeName="opacity" values="0;1;1;0" ${spline(4, SOFT, [0, 0.12, 0.85, 1])} dur="${FLIGHT_S}s" begin="${held(begin, FLIGHT_S)}s" fill="freeze"/>` +
-    `<animateMotion path="${d}" keyPoints="${way === 'out' ? '0;1' : '1;0'}" ${spline(2)} dur="${FLIGHT_S}s" begin="${held(begin, FLIGHT_S)}s" fill="freeze"` +
+    `<animate attributeName="opacity" values="${fade.values.join(';')}" ${spline(fade.values.length, SOFT, fade.times)} ` +
+    `dur="${num(fade.total)}s" begin="${held(begin, fade.total)}s" fill="freeze"/>` +
+    `<animateMotion path="${d}" keyPoints="${flight.values.join(';')}" ${spline(flight.values.length, SOFT, flight.times)} ` +
+    `dur="${num(flight.total)}s" begin="${held(begin, flight.total)}s" fill="freeze"` +
     `${way === 'out' ? '' : ' rotate="auto-reverse"'}/></g>`
   )
 }
 
 /**
- * A wire from the lead's socket down to a slot, carrying a message when asked
- * (`begin` resumes its flight on a redraw). The marching dashes stay linear:
- * an endless flow, not a move.
+ * An attribute held on `from` through the frame hold and the message's flight,
+ * then switched to `to` over SWITCH_S as the message lands, and frozen there;
+ * nothing when the two are the same. `begin` (0 or less) resumes it on a redraw.
  */
-export const wire = (
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  color: string,
-  isLive: boolean,
-  pulse: 'out' | 'back' | undefined,
-  pulseColor = color,
-  begin = 0,
-): string => {
-  const ym = y0 + (y1 - y0) / 2
-  const d = `M${x0},${y0} L${x0},${ym} L${x1},${ym} L${x1},${y1}`
-  const stroke = isLive ? color : '#2e2a3a'
-  const dash = isLive
-    ? `stroke-dasharray="4 6"><animate attributeName="stroke-dashoffset" from="20" to="0" dur="0.8s" repeatCount="indefinite"/></path>`
-    : `/>`
-  const path = `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="3" ${dash}`
+const switched = (attr: 'fill' | 'stroke', from: string, to: string, begin: number): string => {
+  if (from === to) return ''
+  const d = delayed([from, to], SWITCH_S, HOLD_S + LANDING_S)
 
-  return path + (pulse === undefined ? '' : message(d, pulse, pulseColor, begin))
+  return `<animate attributeName="${attr}" values="${d.values.join(';')}" ${spline(d.values.length, SOFT, d.times)} dur="${num(d.total)}s" begin="${held(begin, d.total)}s" fill="freeze"/>`
 }
 
 export type Slot = { role: Role; agent?: AgentRow; running: number }
@@ -944,7 +926,7 @@ export const pulseOf = (a: AgentRow | undefined, at: number): 'out' | 'back' | u
 }
 
 /**
- * The colour of a wire's pulse: purple when it carries questions, back from an
+ * The colour of a slot's message: purple when it carries questions, back from an
  * agent that ended asking or out to one woken to have them answered.
  */
 export const pulseColorOf = (a: AgentRow | undefined, pulse: 'out' | 'back' | undefined, color: string): string =>
@@ -1086,17 +1068,25 @@ export const ROW_H = 7 * VALUE_P
 /** How tall a gauge stands: its label row, its bar, its note and its warning. */
 export const gaugeHeight = (g: Gauge): number => ROW_H + 8 + BAR_H + 17 + (g.projection === undefined ? 0 : 16)
 
-/** The gauges side by side from `x`, each in its tile of an equal share of `w`, with its tooltip. */
-export const usageRow = (gauges: Gauge[], x: number, y: number, w: number, isLive: boolean): string => {
+/** The width of each of `cells` equal tiles side by side across `w`, BAND_GAP apart. */
+export const cellWidth = (w: number, cells: number): number => (w - BAND_GAP * Math.max(0, cells - 1)) / Math.max(1, cells)
+
+/**
+ * The gauges side by side from `x`, each in its tile of an equal share of `w`
+ * among `cells` tiles (more than the gauges leaves the last tiles empty), with its tooltip.
+ */
+export const usageRow = (gauges: Gauge[], x: number, y: number, w: number, isLive: boolean, cells = gauges.length): string => {
   const out: string[] = []
-  const cell = (w - BAND_GAP * Math.max(0, gauges.length - 1)) / Math.max(1, gauges.length)
+  const cell = cellWidth(w, Math.max(cells, gauges.length))
   gauges.forEach((g, i) => {
     const x0 = x + i * (cell + BAND_GAP) + 8
     const inner = cell - 16
     const x1 = x0 + inner
     // Label and figure share a row, bottoms aligned; the figure shrinks before it would touch the label.
     const room = inner - wordWidth(g.label, LABEL_P) - 12
-    const vp = Math.max(1.6, Math.min(VALUE_P, room / Math.max(1, g.value.length * 6 - 1)))
+    const vp = Math.max(1.2, Math.min(VALUE_P, room / Math.max(1, g.value.length * 6 - 1)))
+    // the note shrinks to its tile rather than run past it (a monospace glyph is about 0.62em wide)
+    const noteFs = num(Math.min(12, inner / Math.max(1, g.note.length * 0.62)))
     const barY = y + ROW_H + 8
     const noteY = barY + BAR_H + 15
     out.push(
@@ -1105,7 +1095,7 @@ export const usageRow = (gauges: Gauge[], x: number, y: number, w: number, isLiv
       `<g fill="${HUD_MUTED}">${pixelWord(g.label, x0, y + ROW_H - 7 * LABEL_P, LABEL_P)}</g>`,
       neonTint(g.value, x1 - wordWidth(g.value, vp), y + ROW_H - 7 * vp, vp, g.color),
       ledBar(x0, barY, inner, g.percent, g.color, isLive, g.isHot === true),
-      `<text x="${x0}" y="${noteY}" font-size="12" fill="${HUD_MUTED}">${esc(g.note)}</text>`,
+      `<text x="${x0}" y="${noteY}" font-size="${noteFs}" fill="${HUD_MUTED}">${esc(g.note)}</text>`,
     )
     if (g.projection !== undefined) {
       out.push(`<text x="${x0}" y="${noteY + 16}" font-size="12" fill="${WARN}">${esc(g.projection)}</text>`)
@@ -1125,39 +1115,91 @@ export const usageRow = (gauges: Gauge[], x: number, y: number, w: number, isLiv
  */
 export type Leaf = { key: string; source: string; alt: string; width: number; height: number }
 
-/** The drawing's images: the header (title and usage), Claude, a slot each, and the wires between them. */
-export type TeamDrawing = { header: Leaf; lead: Leaf; slots: Leaf[]; wires: Leaf }
+/**
+ * The drawing's images: the header (title, clock and usage), Claude and a slot each.
+ */
+export type TeamDrawing = { header: Leaf; lead: Leaf; slots: Leaf[] }
 
 /** An agent's image, Claude's and each slot's: its box with one figure about 60 units tall. */
 export const LEAF_W = 140
 export const LEAF_H = 130
-/** The strip of wires between Claude and the slots. */
-export const WIRES_H = 36
+/**
+ * A slot is drawn as Claude's leaf is, then shown smaller: Claude leads the row it shares with the slots.
+ * The slot's size on screen, in CSS pixels; its markup keeps LEAF_W × LEAF_H as its viewBox.
+ */
+export const SLOT_SCALE = 0.86
+export const SLOT_W = Math.round(LEAF_W * SLOT_SCALE)
+export const SLOT_H = Math.round(LEAF_H * SLOT_SCALE)
+/** The clear space at the right of Claude's image, before the slots: part of its image, so its width is exact. */
+export const LEAD_GAP = 12
+/** Claude's image on screen: its box and the gap after it. */
+export const LEAD_W = LEAF_W + LEAD_GAP
+/** The header's width: exactly the row under it, Claude and four slots, so the four fit wherever the header does. */
+export const NATURAL_W = LEAD_W + 4 * SLOT_W
+
+/** The header's gauge row: its left edge and its width. */
+const ROW_X = 16
+const ROW_W = NATURAL_W - 2 * ROW_X
 /** Inside an agent's image: its box, the feet of its figure, its name and its bar. */
 const BOX = { x: 4, y: 2, w: LEAF_W - 8, h: LEAF_H - 4 }
 const BASE = 86
-const NAME_Y = 104
-const BAR_Y = BOX.y + BOX.h - 14
-const FS = 15
+const BAR_Y = BOX.y + BOX.h - 11
+/** The pixel size of the figures' labels: the name's at most, and the model tag's and the count's. */
+const NAME_P = 1.5
+const TAG_P = 1.25
+/** The tops of the name and of the count under it: the bar sits below both. */
+const NAME_TOP = 91
+const COUNT_Y = 104.5
+const COUNT_P = 1.6
+/** Clear space between a mark and the box's top-right corner, and the marks' pixel size. */
+const MARK_PAD = 7
+const MARK_P = 2
 
-/** An image's document, its `id` the leaf's key. */
-const svgDoc = (id: string, w: number, h: number, defs: string, body: string): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="ui-monospace, Menlo, Consolas, monospace">` +
+/** A label in the pixel font, without accents and in capitals; its `anchor` edge at `x`, its top at `y`. */
+const pixelLabel = (text: string, x: number, y: number, p: number, fill: string, anchor: 'start' | 'middle' | 'end' = 'start', inside = ''): string => {
+  const word = text.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()
+  const w = wordWidth(word, p)
+  const left = anchor === 'start' ? x : anchor === 'middle' ? x - w / 2 : x - w
+
+  return `<g fill="${fill}">${inside}${pixelWord(word, left, y, p)}</g>`
+}
+
+/** A figure's name, centred under it and shrunk to fit the box; `inside` is SMIL for its fill. */
+const nameLabel = (name: string, fill: string, inside = ''): string =>
+  pixelLabel(name, LEAF_W / 2, NAME_TOP, Math.min(NAME_P, (BOX.w - 16) / (name.length * 6 - 1)), fill, 'middle', inside)
+
+/** The done check in the box's top-right corner; with `ended` (seconds since the end) it fades as the afterglow ends. */
+const doneCorner = (ended?: number): string => {
+  const mark = `<g transform="translate(${BOX.x + BOX.w - MARK_PAD - 6.5 - 55} ${BOX.y + MARK_PAD + 6.5 - 6})">${DONE_MARK}</g>`
+
+  return ended === undefined ? mark : `<g>${mark}${shot('opacity', [1, 0], MARK_FADE_S, AFTERGLOW_MS / 1000 - MARK_FADE_S, -ended)}</g>`
+}
+
+/** A mark ("?" or "!") in the box's top-right corner. */
+const cornerMark = (mark: string, fill: string): string => pixelLabel(mark, BOX.x + BOX.w - MARK_PAD, BOX.y + MARK_PAD, MARK_P, fill, 'end')
+
+/** An image's document, its `id` the leaf's key; drawn `w` × `h`, shown `sw` × `sh` (the same by default). */
+const svgDoc = (id: string, w: number, h: number, defs: string, body: string, sw = w, sh = h): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" viewBox="0 0 ${w} ${h}" width="${sw}" height="${sh}" font-family="ui-monospace, Menlo, Consolas, monospace">` +
   `${defs === '' ? '' : `<defs>${defs}</defs>`}${body}</svg>`
 
 /**
- * The header: the title (the team's name and TEAM) over the usage gauges
- * side by side. Its stars, shimmer and glints move only while something is
+ * The header: the title (the team's name and TEAM) with the clock in its top
+ * right corner, over the usage gauges side by side. Its stars, shimmer and glints move only while something is
  * live: the blur over hundreds of pixels is the costly part of an idle pane.
  * Its loops are phase-locked to the clock itself, as of `epoch`, the moment
  * the header last changed: a redraw carries them on instead of restarting them.
+ * Always NATURAL_W wide, whatever the slots. The clock is part of its markup,
+ * so it is drawn again as the minute turns (the epoch moves to the minute, the
+ * loops' phase being the wall clock's: they carry on across the redraw).
  */
-const headerLeaf = (u: Usage, at: number, width: number, isLive: boolean, isMotionOn: boolean, epoch: number): Leaf => {
+const headerLeaf = (u: Usage, at: number, isLive: boolean, isMotionOn: boolean, epoch: number): Leaf => {
   const gauges = gaugesOf(u, at)
   const pad = 14
   const gy = pad + 44 + 18
-  const H = Math.ceil(gy + Math.max(...gauges.map(gaugeHeight)) + pad)
-  const W = width
+  const tileH = Math.max(...gauges.map(gaugeHeight))
+  const H = Math.ceil(gy + tileH + pad)
+  const W = NATURAL_W
   const left = branding.word
   const right = 'TEAM'
   const pr = 3.5
@@ -1176,7 +1218,15 @@ const headerLeaf = (u: Usage, at: number, width: number, isLive: boolean, isMoti
       `<text x="${lx + wordWidth(left, p)}" y="${mid + 3.5 * p + 16}" text-anchor="end" font-size="10" letter-spacing="2" fill="#8f8bb0">AGENT SQUAD</text>`,
     )
   }
-  body.push(usageRow(gauges, 16, gy, W - 32, isLive))
+  // the clock in the title row's top right corner: the time a size up, the date under it
+  // (two short lines fit beside the title where one long line did not)
+  const clock = clockParts(at)
+  const clockX = W - 22
+  body.push(
+    `<text x="${clockX}" y="${pad + 16}" text-anchor="end" font-size="18" font-weight="bold" fill="#c9c5e6">${esc(clock.time)}</text>`,
+    `<text x="${clockX}" y="${pad + 30}" text-anchor="end" font-size="11" fill="#8f8bb0">${esc(clock.date)}</text>`,
+  )
+  body.push(usageRow(gauges, ROW_X, gy, ROW_W, isLive))
   const defs =
     `<linearGradient id="dx-ink" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${W}" y2="0" spreadMethod="reflect">` +
     BRAND.map((c, i) => `<stop offset="${(i / (BRAND.length - 1)).toFixed(2)}" stop-color="${c}"/>`).join('') +
@@ -1187,35 +1237,22 @@ const headerLeaf = (u: Usage, at: number, width: number, isLive: boolean, isMoti
   return {
     key: 'drawing-header',
     source: phased(svgDoc('drawing-header', W, H, defs, body.join('')), secondsSince(0, epoch)),
-    alt: t('alt.drawing', { title: branding.title, usage: usageAlt(u), motion: t(isMotionOn ? 'alt.motion.on' : 'alt.motion.off') }),
+    alt: `${t('alt.drawing', { title: branding.title, usage: usageAlt(u), motion: t(isMotionOn ? 'alt.motion.on' : 'alt.motion.off') })} ${clock.alt}`,
     width: W,
     height: H,
   }
 }
 
 /**
- * The team's rest as the drawing reads it at `at`: `still`, when it came to
- * rest, while it rests; `woke`, when it last woke from a rest (while resting,
- * the wake before this rest). Every figure eases into its still pose from
- * `still` and its loops start over from `woke`, whose first frame is that
- * still pose, so a rest after a wake eases out of the loops the wake began.
- */
-type RestClock = { still?: number; woke?: number }
-
-/**
  * How a figure whose state began at `start` moves in a leaf drawn at `epoch`:
- * its loops phase-locked to that start (or to the wake, if later), or, at
- * rest, easing into its still pose from where they stood when the rest began.
+ * its loops phase-locked to that start, working or idle alike, so its image
+ * changes only when its own state does.
  */
-const motionOf = (start: number, epoch: number, rest: RestClock, transition?: Transition, ended?: number): FigureMotion => {
-  const from = Math.max(start, rest.woke ?? -Infinity)
-  if (rest.still !== undefined) return { elapsed: secondsSince(from, rest.still), settling: secondsSince(rest.still, epoch) }
-
-  return { elapsed: secondsSince(from, epoch), ...(transition === undefined ? {} : { transition }), ...(ended === undefined ? {} : { ended }) }
-}
-
-/** The windows of the rest a leaf counts as edges: the rest's start and its settle's end. */
-const restWindows = (rest: RestClock): (number | undefined)[] => (rest.still === undefined ? [] : [rest.still, rest.still + SETTLE_MS])
+const motionOf = (start: number, epoch: number, transition?: Transition, ended?: number): FigureMotion => ({
+  elapsed: secondsSince(start, epoch),
+  ...(transition === undefined ? {} : { transition }),
+  ...(ended === undefined ? {} : { ended }),
+})
 
 /**
  * Claude's one-shot, if one is under way: sitting down as its turn ends (not
@@ -1239,7 +1276,7 @@ const leadTransition = (squad: Team, at: number, epoch: number, isWorking: boole
 }
 
 /** Claude's image: its box, its figure standing while it works and seated while it waits, and its own marks. */
-const leadLeaf = (squad: Team, at: number, isMotionOn: boolean, rest: RestClock): Leaf => {
+const leadLeaf = (squad: Team, at: number, isMotionOn: boolean): Leaf => {
   // lit while its own turn runs or a background shell of its is alive
   const own = squad.shells.filter(sh => sh.owner === undefined)
   const shellsAlive = own.some(sh => isShellRunning(sh, at))
@@ -1257,14 +1294,13 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean, rest: RestClock)
   const errorAt = apiErrorAtOf(main)
   const cx = LEAF_W / 2
   // Everything moving here is timed from the last change it can see (its epoch): its own turn's start, end and
-  // tools, its agents' starts and ends, its shells, the team's rest and wake, and the windows they open.
-  const epoch = epochOf(
+  // tools, its agents' starts and ends, its shells, and the windows they open.
+  const epoch = settledEpochOf(
     [
       main.since,
       main.endedAt,
       main.toolSince,
       main.apiErrorAt,
-      rest.woke,
       ...squad.agents.flatMap(a => [a.startedAt, a.endedAt]),
       ...own.flatMap(sh => [sh.startedAt, sh.endedAt]),
     ],
@@ -1274,7 +1310,6 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean, rest: RestClock)
       errorAt === undefined ? undefined : errorAt + MAIN_END_MS,
       ...squad.agents.map(a => (a.endedAt === undefined ? undefined : a.endedAt + PULSE_MS)),
       ...own.map(sh => (sh.endedAt === undefined ? Math.max(sh.startedAt, sh.lastNewsAt ?? sh.startedAt) + SHELL_MS : sh.endedAt + SHELL_DONE_MS)),
-      ...restWindows(rest),
     ],
     at,
   )
@@ -1288,7 +1323,7 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean, rest: RestClock)
     cx + 6,
     BASE,
     1,
-    isMotionOn ? motionOf(start, epoch, rest, leadTransition(squad, at, epoch, isWorking)) : undefined,
+    isMotionOn ? motionOf(start, epoch, leadTransition(squad, at, epoch, isWorking)) : undefined,
   )
   if (isMotionOn && errorAt !== undefined && at - errorAt < MAIN_END_MS) {
     // a shake: the API cut the turn short
@@ -1299,15 +1334,15 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean, rest: RestClock)
   const out: string[] = [
     `<rect x="${BOX.x}" y="${BOX.y}" width="${BOX.w}" height="${BOX.h}" rx="12" fill="${isWorking ? '#241a22' : '#1a1622'}" stroke="${isWorking || anyRunning ? LOOK.main.color : '#5a3a2a'}" stroke-width="2"/>`,
     claude,
-    `<text x="${cx}" y="${NAME_Y}" text-anchor="middle" font-size="${FS}" fill="${LOOK.main.color}">Claude</text>`,
+    nameLabel('Claude', LOOK.main.color),
   ]
   if (isInTool) out.push(toolIcon(cx, BOX.y, toolKindOf(main.lastTool)))
   else if (isThinking) out.push(since(main.since, thoughtBubble(cx, BOX.y)))
   if (hasFailed) {
-    out.push(`<text x="${BOX.x + BOX.w - 14}" y="${BOX.y + 40}" text-anchor="middle" font-size="18" font-weight="bold" fill="#ff5c5c">!</text>`)
+    out.push(cornerMark('!', '#ff5c5c'))
   } else if (main.endedOk === true && main.endedAt !== undefined && sinceEnd < MAIN_END_MS) {
     // the check fades as its window ends, so its going is no jump
-    const mark = check(cx + 44, BOX.y + 28, false)
+    const mark = check(BOX.x + BOX.w - MARK_PAD - 8, BOX.y + MARK_PAD + 14, false)
     out.push(
       isMotionOn
         ? `<g>${mark}${shot('opacity', [1, 0], MARK_FADE_S, MAIN_END_MS / 1000 - MARK_FADE_S, -secondsSince(main.endedAt, epoch))}</g>`
@@ -1315,8 +1350,9 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean, rest: RestClock)
     )
   }
   if (isOverReading(squad.main)) {
-    const bx = BOX.x + BOX.w - 10
-    const by = BOX.y + 10
+    // on the box's left side, under the tool badge (Claude over-reads while it reads) and clear of the corner marks
+    const bx = BOX.x + 16
+    const by = BOX.y + BADGE.dy + BADGE.h + 24
     // no count in the title: each file read would change the markup and jump the loops (the tips card has the count)
     out.push(
       `<g><title>${esc(t('warn.overread.badge'))}</title>` +
@@ -1333,9 +1369,9 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean, rest: RestClock)
 
   return {
     key: 'drawing-claude',
-    source: svgDoc('drawing-claude', LEAF_W, LEAF_H, FIGURE_DEFS, out.join('')),
+    source: svgDoc('drawing-claude', LEAD_W, LEAF_H, FIGURE_DEFS, out.join('')),
     alt: t(isWorking ? 'alt.lead.working' : 'alt.lead.idle'),
-    width: LEAF_W,
+    width: LEAD_W,
     height: LEAF_H,
   }
 }
@@ -1376,27 +1412,25 @@ const agentWindows = (agents: readonly AgentRow[], withAfterglow: boolean): (num
         : [a.endedAt + PULSE_MS, withAfterglow ? a.endedAt + AFTERGLOW_MS : undefined],
   )
 
+/** How a slot looks with `a` in it at `at`: its border, its box's fill, its name's colour and its bar's state. */
+type SlotLook = { border: string; fill: string; name: string; bar: AgentStatus | undefined }
+
 /**
- * A slot's image. Past its afterglow an ended agent rests: a done or stopped
+ * A slot's look. Past its afterglow an ended agent rests: a done or stopped
  * slot like an empty one, a failed one keeps a dimmed red until the role runs
- * again. One that stopped to ask stays purple, a "?" over it, until it is
- * woken to have its questions answered.
+ * again. One that stopped to ask stays purple until it is woken.
  */
-const slotLeaf = (slot: Slot, i: number, at: number, isMotionOn: boolean, epoch: number, rest: RestClock): Leaf => {
-  const cx = LEAF_W / 2
-  const a = slot.agent
+const slotLook = (role: Role, a: AgentRow | undefined, at: number): SlotLook => {
   const isRunning = a?.status === 'running'
   const isGlowing = a?.endedAt !== undefined && at - a.endedAt < AFTERGLOW_MS
-  const color = LOOK[slot.role].color
   const isSettled = a !== undefined && !isRunning && !isGlowing
-  const asks = a !== undefined && isAsking(a)
   const border =
     a === undefined
       ? '#2e2a3a'
-      : asks
+      : isAsking(a)
         ? ASK
         : a.status === 'running'
-          ? color
+          ? LOOK[role].color
           : a.status === 'failed'
             ? isSettled
               ? FAILED_RESTING
@@ -1406,9 +1440,42 @@ const slotLeaf = (slot: Slot, i: number, at: number, isMotionOn: boolean, epoch:
               : a.status === 'stopped'
                 ? '#5d5a6b'
                 : '#3d6b3d'
-  const barStatus = isSettled && a?.status !== 'failed' ? undefined : a?.status
+
+  return {
+    border,
+    fill: isRunning ? '#1a1d24' : '#16131e',
+    name: isRunning ? LOOK[role].color : '#8a879c',
+    bar: isSettled && a?.status !== 'failed' ? undefined : a?.status,
+  }
+}
+
+/**
+ * A slot's image: its look (slotLook), its figure, and while motion is on the
+ * message of its pulse, dropping from above the top edge into the box as a
+ * task lands and rising out of it as a report leaves. As a task lands the slot
+ * keeps the look it had before (`prior`'s, the agent shown before this one
+ * started; a woken agent's own asking look) until the envelope arrives. One
+ * that stopped to ask has a "?" over it until it is woken.
+ */
+const slotLeaf = (slot: Slot, i: number, at: number, isMotionOn: boolean, epoch: number, prior?: AgentRow, roleModel?: string): Leaf => {
+  const cx = LEAF_W / 2
+  const a = slot.agent
+  const isRunning = a?.status === 'running'
+  const isGlowing = a?.endedAt !== undefined && at - a.endedAt < AFTERGLOW_MS
+  const color = LOOK[slot.role].color
+  const asks = a !== undefined && isAsking(a)
+  const look = slotLook(slot.role, a, at)
+  const pulse = isMotionOn ? pulseOf(a, at) : undefined
+  const pulseFrom = pulse === 'out' ? a?.startedAt : a?.endedAt
+  const pulseBegin = pulseFrom === undefined ? 0 : -secondsSince(pulseFrom, epoch)
+  // the look before the task: a woken agent's own, asking; else the one shown before it, as of its start
+  const before =
+    pulse === 'out' && a !== undefined
+      ? slotLook(slot.role, a.answering === true ? { ...a, status: 'done', endedAt: undefined, questions: a.questions ?? [] } : prior, a.startedAt)
+      : undefined
+  const recolor = (attr: 'fill' | 'stroke', to: string, from: string | undefined): string =>
+    from === undefined ? '' : switched(attr, from, to, pulseBegin)
   const pose: Pose = isRunning ? 'working' : asks ? 'asking' : isGlowing && a?.status === 'done' ? 'done' : 'idle'
-  const right = BOX.x + BOX.w
   const tip =
     a === undefined
       ? t('slot.idle', { name: roleName(slot.role) })
@@ -1417,68 +1484,61 @@ const slotLeaf = (slot: Slot, i: number, at: number, isMotionOn: boolean, epoch:
   // last change (`epoch`): a redraw inside it resumes them where they are, and none outlives it.
   const ended = isMotionOn && a?.endedAt !== undefined && at - a.endedAt < PULSE_MS ? a.endedAt : undefined
   const burst = ended === undefined ? undefined : -secondsSince(ended, epoch)
-  // An empty slot holds still; one with an agent moves, its loops timed from its run's start or its end.
-  const start = a === undefined ? undefined : isRunning ? a.startedAt : (a.endedAt ?? a.startedAt)
-  const motion =
-    !isMotionOn || a === undefined || start === undefined
-      ? undefined
-      : motionOf(start, epoch, rest, slotTransition(a, asks, at, epoch), pose === 'done' && a.endedAt !== undefined ? secondsSince(a.endedAt, epoch) : undefined)
+  // Every slot moves: an empty one idles with its loops as drawn (its source never changes, so its frame runs on),
+  // one with an agent has its loops timed from its run's start or its end.
+  const start = a === undefined ? 0 : isRunning ? a.startedAt : (a.endedAt ?? a.startedAt)
+  const motion = !isMotionOn
+    ? undefined
+    : a === undefined
+      ? motionOf(start, epoch)
+      : motionOf(start, epoch, slotTransition(a, asks, at, epoch), pose === 'done' && a.endedAt !== undefined ? secondsSince(a.endedAt, epoch) : undefined)
   let body = figure(slot.role, pose, cx, BASE, scaleOfModel(a?.model), motion)
   if (isGlowing && a?.status === 'failed') {
     // a shake and a red mark: something went wrong
     if (burst !== undefined) body = `<g>${body}${shakeFrom(burst)}</g>`
-    body += `<text x="${right - 14}" y="${BOX.y + 24}" text-anchor="middle" font-size="18" font-weight="bold" fill="#ff5c5c">!</text>`
+    body += cornerMark('!', '#ff5c5c')
   }
   if (asks) {
-    body += `<text x="${right - 14}" y="${BOX.y + 24}" text-anchor="middle" font-size="18" font-weight="bold" fill="${ASK}">?</text>`
+    body += cornerMark('?', ASK)
   } else if (burst !== undefined && a?.status === 'done') {
     body += confetti(cx, BOX.y + 50, burst)
   }
+  if (pose === 'done') body += doneCorner(isMotionOn && a?.endedAt !== undefined ? secondsSince(a.endedAt, epoch) : undefined)
+  // the box and the name hold the look they had until the task lands, then switch to running
+  const boxSmil = recolor('fill', look.fill, before?.fill) + recolor('stroke', look.border, before?.border)
   const out: string[] = [
     `<g><title>${esc(tip)}</title>`,
-    `<rect x="${BOX.x}" y="${BOX.y}" width="${BOX.w}" height="${BOX.h}" rx="12" fill="${isRunning ? '#1a1d24' : '#16131e'}" stroke="${border}" stroke-width="2"/>`,
+    `<rect x="${BOX.x}" y="${BOX.y}" width="${BOX.w}" height="${BOX.h}" rx="12" fill="${look.fill}" stroke="${look.border}" stroke-width="2"${boxSmil === '' ? '/>' : `>${boxSmil}</rect>`}`,
     body,
-    `<text x="${cx}" y="${NAME_Y}" text-anchor="middle" font-size="${FS}" fill="${isRunning ? color : '#8a879c'}">${esc(roleName(slot.role))}</text>`,
+    nameLabel(roleName(slot.role), look.name, recolor('fill', look.name, before?.name)),
   ]
-  const model = familyOf(a?.model)
-  if (model !== undefined) out.push(`<text x="${BOX.x + 9}" y="${BOX.y + 15}" font-size="10" fill="#8a879c">${esc(model)}</text>`)
-  if (slot.running > 1) {
-    out.push(`<text x="${right - 9}" y="${BOX.y + 16}" text-anchor="end" font-size="12" font-weight="bold" fill="${color}">×${slot.running}</text>`)
+  // the model an agent ran on, else the one its role is set to
+  const model = familyOf(a?.model) ?? familyOf(roleModel)
+  if (model !== undefined) out.push(pixelLabel(model.slice(0, 12), BOX.x + 9, BOX.y + 7, TAG_P, '#8a879c'))
+  // under the name
+  if (slot.running > 1) out.push(pixelLabel(`×${slot.running}`, cx, COUNT_Y, COUNT_P, color, 'middle'))
+  const barAt = (status: AgentStatus | undefined): string => heartbeat(BOX.x + 14, BAR_Y, BOX.w - 28, color, status, a?.calls ?? 0)
+  const bar = barAt(look.bar)
+  out.push(isMotionOn && isRunning && a !== undefined ? phased(bar, secondsSince(a.startedAt, epoch)) : bar)
+  if (before !== undefined && before.bar !== look.bar) {
+    // the bar it had lies over the running one until the task lands, then fades off it
+    out.push(`<g>${barAt(before.bar)}${shot('opacity', [1, 0], SWITCH_S, HOLD_S + LANDING_S, pulseBegin)}</g>`)
   }
-  const bar = heartbeat(BOX.x + 14, BAR_Y, BOX.w - 28, color, barStatus, a?.calls ?? 0)
-  out.push(isMotionOn && isRunning && a !== undefined ? phased(bar, secondsSince(a.startedAt, epoch)) : bar, '</g>')
+  if (pulse !== undefined) {
+    // the message, from above the top edge down into the box's top, or back up out of it
+    out.push(message(`M${cx},-8 L${cx},${BOX.y + 18}`, pulse, pulseColorOf(a, pulse, color), pulseBegin))
+  }
+  out.push('</g>')
 
   const key = slot.role === 'other' ? `drawing-other-${a?.id ?? i}` : `drawing-${slot.role}`
 
   return {
     key,
-    source: svgDoc(key, LEAF_W, LEAF_H, FIGURE_DEFS, out.join('')),
+    source: svgDoc(key, LEAF_W, LEAF_H, FIGURE_DEFS, out.join(''), SLOT_W, SLOT_H),
     alt: tip,
-    width: LEAF_W,
-    height: LEAF_H,
+    width: SLOT_W,
+    height: SLOT_H,
   }
-}
-
-/**
- * The wires from Claude, above the strip's middle, down to each slot below it,
- * with their messages while motion is on. A message in flight when another
- * wire changes flies on from where it was (`epoch`): it never starts over.
- */
-const wiresLeaf = (slots: Slot[], at: number, isMotionOn: boolean, epoch: number): Leaf => {
-  const W = slots.length * LEAF_W
-  const paths = slots.map((slot, i) => {
-    const a = slot.agent
-    const color = LOOK[slot.role].color
-    const pulse = isMotionOn ? pulseOf(a, at) : undefined
-    const from = pulse === 'out' ? a?.startedAt : a?.endedAt
-    const isLive = a?.status === 'running'
-    const drawn = wire(W / 2, 0, LEAF_W * i + LEAF_W / 2, WIRES_H, color, isLive, pulse, pulseColorOf(a, pulse, color), from === undefined ? 0 : -secondsSince(from, epoch))
-
-    // the marching dashes run on from the agent's start
-    return isMotionOn && isLive && a !== undefined ? phased(drawn, secondsSince(a.startedAt, epoch)) : drawn
-  })
-
-  return { key: 'drawing-wires', source: svgDoc('drawing-wires', W, WIRES_H, '', paths.join('')), alt: t('alt.wires'), width: W, height: WIRES_H }
 }
 
 /**
@@ -1488,38 +1548,40 @@ const wiresLeaf = (slots: Slot[], at: number, isMotionOn: boolean, epoch: number
  * redraws that agent's image alone. With motion off every image is drawn
  * still: no SMIL at all, and no one-shot pieces that would stand frozen.
  */
-export const teamDrawing = (squad: Team, at: number, u: Usage, isMotionOn = true): TeamDrawing => {
+export const teamDrawing = (squad: Team, at: number, u: Usage, isMotionOn = true, roleModels: Partial<Record<Role, string>> = {}): TeamDrawing => {
   const slots = slotsOf(squad)
   const isLive = isMotionOn && isAlive(squad, at)
   const still = (leaf: Leaf): Leaf => (isMotionOn ? leaf : { ...leaf, source: frozen(leaf.source) })
   const ofSlot = (slot: Slot): AgentRow[] =>
     slot.role === 'other' ? (slot.agent === undefined ? [] : [slot.agent]) : squad.agents.filter(a => a.role === slot.role)
-  // at rest, the wake before it: the loops the figures ease out of ran from there
-  const isAtRest = isStill(squad, at)
-  const woke = isAtRest ? wokeBeforeOf(squad) : wokeAtOf(squad, at)
-  const rest: RestClock = { ...(isAtRest ? { still: stillAtOf(squad) } : {}), ...(woke === undefined ? {} : { woke }) }
-  // A slot changes as its own agents start and end, as their windows close, and as the team rests and wakes;
-  // a wire does not change as an afterglow ends, nor with the rest.
+  // A slot changes as its own agents start and end and as their windows close.
   const slotEpoch = (slot: Slot): number => {
     const agents = ofSlot(slot)
 
-    return epochOf([...agentEvents(agents), rest.woke], [...agentWindows(agents, true), ...restWindows(rest)], at)
+    return settledEpochOf(agentEvents(agents), agentWindows(agents, true), at)
+  }
+  // The agent a slot showed before its own started, as slotsOf picks it: one of the role still running, else the last.
+  const priorOf = (slot: Slot): AgentRow | undefined => {
+    const a = slot.agent
+    if (a === undefined || slot.role === 'other') return undefined
+    const before = ofSlot(slot).filter(x => x.id !== a.id && x.startedAt <= a.startedAt)
+
+    return before.find(x => x.status === 'running') ?? before[before.length - 1]
   }
 
-  // The header changes with its figures (a reading, a compaction clearing them), as liveness flips, as the agents of
-  // other types come and go (its width), when the pane opened and at midnight (a reset's day); not with any agent's change.
-  const others = squad.agents.filter(a => a.role === 'other')
-  const headerEpoch = epochOf(
-    [u.at, u.forgotAt, squad.main.openedAt, liveStretchOf(squad, at), ...agentEvents(others)],
-    [u.windows.some(w => w.resetsAt !== undefined) ? new Date(at).setHours(0, 0, 0, 0) : undefined],
+  // The header changes with its figures (a reading, a compaction clearing them), as liveness flips, when the pane
+  // opened, as the clock's minute turns and at midnight (a reset's day); not with any agent's change. Its width is fixed.
+  const headerEpoch = settledEpochOf(
+    [u.at, u.forgotAt, squad.main.openedAt, liveStretchOf(squad, at)],
+    [Math.floor(at / 60_000) * 60_000, u.windows.some(w => w.resetsAt !== undefined) ? new Date(at).setHours(0, 0, 0, 0) : undefined],
     at,
   )
+  const header = headerLeaf(u, at, isLive, isMotionOn, headerEpoch)
 
   return {
-    header: still(headerLeaf(u, at, Math.max(560, slots.length * LEAF_W), isLive, isMotionOn, headerEpoch)),
-    lead: still(leadLeaf(squad, at, isMotionOn, rest)),
-    slots: slots.map((slot, i) => still(slotLeaf(slot, i, at, isMotionOn, slotEpoch(slot), rest))),
-    wires: still(wiresLeaf(slots, at, isMotionOn, epochOf(agentEvents(squad.agents), agentWindows(squad.agents, false), at))),
+    header: still(header),
+    lead: still(leadLeaf(squad, at, isMotionOn)),
+    slots: slots.map((slot, i) => still(slotLeaf(slot, i, at, isMotionOn, slotEpoch(slot), priorOf(slot), roleModels[slot.role]))),
   }
 }
 
@@ -1527,7 +1589,7 @@ export const teamDrawing = (squad: Team, at: number, u: Usage, isMotionOn = true
 export const drawTeam = (squad: Team, at: number, u: Usage, isMotionOn = true): string => {
   const d = teamDrawing(squad, at, u, isMotionOn)
 
-  return [d.header, d.lead, ...d.slots, d.wires].map(leaf => leaf.source).join('')
+  return [d.header, d.lead, ...d.slots].map(leaf => leaf.source).join('')
 }
 
 /** A failed slot's border once its afterglow is over: still red, dimmed, so the failure stays noticed. */
