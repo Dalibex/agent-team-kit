@@ -140,8 +140,8 @@ test('a skill in two picked packs is offered once, by the first', () => {
   const other = { ...PACK, id: 'p2', name: 'Revisión', skills: ['code-review', 'security-review', ...PACK.skills.slice(2)] }
   const picked = pickedSkills([], packsFrom([PACK, other]), ['p1', 'p2'], [])
   expect(picked.offer).toEqual([
-    { name: 'UrbanPulse', skills: ['urbanpulse-dev:urbanpulse-dev', 'code-review'] },
-    { name: 'Revisión', skills: ['security-review'] },
+    { id: 'p1', name: 'UrbanPulse', skills: ['urbanpulse-dev:urbanpulse-dev', 'code-review'] },
+    { id: 'p2', name: 'Revisión', skills: ['security-review'] },
   ])
 })
 

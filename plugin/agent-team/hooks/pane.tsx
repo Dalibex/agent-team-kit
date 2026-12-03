@@ -9,7 +9,7 @@ import { barCells, cacheShare, contextPercent, inTokens, NO_STATS, STATS_SHAPE, 
 import { declineEnable, dismissSetup, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
 import { drawTeam, gaugesOf, overReadTitle, slotsOf, usageAlt } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, nameOf, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
-import { agentTokens, fileUrlOf, isOverTokens, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { NO_ZONES, agentTokens, fileUrlOf, isOverTokens, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
@@ -25,6 +25,7 @@ const slots = atom({ plugin: 'agent-team', key: 'slots' } as const, NO_SLOTS)
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
+const zones = atom({ plugin: 'agent-team', key: 'zones' } as const, NO_ZONES)
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
 const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, true)
 const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOICES)
@@ -80,6 +81,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const packIds = await read($, armedPacks)
   const packsPicked = packIds.length
   const packList = await read($, packs)
+  const packZones = await read($, zones)
   const view = await read($, skillView)
   const isDelegating = await read($, delegation)
   const chosenModels = await read($, models)
@@ -831,17 +833,38 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         }
       }
       const isPicked = packIds.includes(pack.id)
+      const zone = packZones[pack.id] ?? []
+      const about = pack.about ?? ''
+      const button = (
+        <Button
+          key={`pack-btn-${i}`}
+          {...hotkey}
+          {...(isPicked ? { variant: 'primary' as const } : {})}
+          label={`${isPicked ? '● ' : ''}${missing > 0 ? '⚠ ' : ''}${name} (${held.length})`}
+          onPress={() => void togglePack($, pack.id)}
+        />
+      )
 
       return {
-        cell: (
-          <Button
-            key={`pack-btn-${i}`}
-            {...hotkey}
-            {...(isPicked ? { variant: 'primary' as const } : {})}
-            label={`${isPicked ? '● ' : ''}${missing > 0 ? '⚠ ' : ''}${name} (${held.length})`}
-            onPress={() => void togglePack($, pack.id)}
-          />
-        ),
+        // What the pack is for, and its zone in this project, when it has them: one dim line each under it.
+        cell:
+          zone.length === 0 && about === '' ? (
+            button
+          ) : (
+            <Box key={`pack-cell-${i}`} flexDirection="column">
+              {button}
+              {about === '' ? null : (
+                <Text key={`pack-about-${i}`} dimColor wrap="truncate-end">
+                  {t('pack.about', { text: about })}
+                </Text>
+              )}
+              {zone.length === 0 ? null : (
+                <Text key={`pack-zone-${i}`} dimColor wrap="truncate-end">
+                  {t('pack.zone', { globs: zone.join(', ') })}
+                </Text>
+              )}
+            </Box>
+          ),
         ...tip,
       }
     })

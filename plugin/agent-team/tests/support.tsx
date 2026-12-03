@@ -123,6 +123,8 @@ export type World = {
   links: Record<string, string>
   /** Makes a `$.fs.write` to this path fail, once the test says. */
   failWrite: ((path: string) => boolean) | undefined
+  /** Makes a `$.store.set` of this key fail, once the test says. */
+  failStoreSet: ((key: string) => boolean) | undefined
   /** Makes a `$.fs.read` of this path fail, once the test says. */
   failRead: ((path: string) => boolean) | undefined
   /** What each `$.command.register` declared. */
@@ -206,6 +208,7 @@ export const boot = (
     rawBytes: {},
     links: {},
     failWrite: undefined,
+    failStoreSet: undefined,
     failRead: undefined,
     removed: [],
     registered: [],
@@ -234,6 +237,7 @@ export const boot = (
     return { value }
   })
   on('store.set', (_, e) => {
+    if (world.failStoreSet?.(e.key) === true) throw new Error('store is full')
     world.stored[e.key] = e.value
 
     return { value: undefined }

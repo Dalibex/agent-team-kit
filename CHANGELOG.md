@@ -6,6 +6,38 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The note a prompt carries for picked skill packs now tells Claude to load
+  the skills that fit before its first tool call.
+- Claude's first edit of a turn is told when packs are picked and none of
+  their skills is loaded in the conversation.
+- Claude is told, once a turn, when it has read more than five files without
+  sending the explorer (the pane already showed it).
+- The explorer's description and rules say it has no shell, so it is not
+  sent git, gh or command work.
+- Skill packs can have a zone per project: globs relative to the project
+  root (`web/src/**`) that the pack's skills cover. Claude sets or clears one
+  with the `skill_packs` tool's new `zone` action, `list` shows them, and
+  project setup now proposes a zone for each pack it suggests. The Skills tab
+  shows a pack's zone for this project as a dim line under it.
+- A team agent's `<team-context>` puts first, to load before anything else
+  if they fit its task, the skills of the picked packs whose zone holds a path
+  its brief names (absolute paths inside the project count too), each with its
+  description; the other packs are listed by name with their skills, without
+  descriptions. With no zones, or no match, the block is as before.
+- A skill pack can say what it is for: one line of up to 80 characters that
+  Claude sets or clears with the `skill_packs` tool's new `about` action (and
+  project setup proposes), `list` shows, and the Skills tab shows as a dim line
+  under the pack. Beside each pack's name in the prompt note, the reminder and a
+  team agent's `<team-context>`, Claude reads that line; the reminder and the
+  packs listed by name only get one made from their skills when none is set.
+
+### Changed
+
+- The fix-round note says the fifth round is the last, and from the sixth on
+  tells Claude to stop and ask the user, saying what keeps failing.
+
 ### Fixed
 
 - The fix-round note names the agent by its full id (and its name), the
@@ -19,6 +51,8 @@ All notable changes to agent-team-kit. The format follows
 - The session log is written as soon as a team agent ends, not only when the
   session ends, added to the session's one file, so sessions still open or
   launched from another have entries.
+- A `skill_packs` change that could not be saved is answered as an error
+  instead of a success, and the pane keeps showing what is saved.
 
 ## [0.10.0] - 2026-12-02
 

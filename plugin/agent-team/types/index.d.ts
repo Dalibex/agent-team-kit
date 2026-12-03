@@ -145,6 +145,10 @@ export type MainLoop = {
   edited?: string[]
   /** Whether Claude sent the explorer this turn. */
   hasAskedExplorer: boolean
+  /** Whether the main session was told this turn that it edits with none of the picked packs' skills loaded. */
+  skillsTold?: boolean
+  /** Whether the main session was told this turn that it reads too much without the explorer. */
+  readsTold?: boolean
   /** What the last finished turn used. */
   lastTokens?: Tokens
   /** Why the API cut the last turn short, in words; cleared when the next turn starts. */
@@ -291,6 +295,8 @@ declare module 'claude-code' {
       packs: (Pack | null)[]
       /** The ids of the packs picked: every prompt offers their skills until they are unpicked. */
       armedPacks: string[]
+      /** This project's pack zones, by pack id: kept in `$.store` per project (`packZones`), set with the pack tool. */
+      zones: PackZones
       /** The session's project, as the picks are kept by: its folder, normalised; '' before the start. */
       project: string
       /** The session's folder as the engine gave it, for the team's briefs; '' before the start. */
@@ -367,7 +373,15 @@ export type Pack = {
   name: string
   /** Its skills, slash command names in the order they were put in; no empty slots, at most PACK_SIZE. */
   skills: string[]
+  /** What the pack is for, one line of up to PACK_ABOUT_MAX characters; absent until set. */
+  about?: string
 }
+
+/** One project's pack zones: by pack id, the globs (relative to the project root) its skills cover. */
+export type PackZones = Record<string, string[]>
+
+/** Every project's pack zones, by project key (`projectKeyOf`): the `packZones` store key. */
+export type ZoneBook = Record<string, PackZones>
 
 /** The picks of one project, kept across sessions. */
 export type ArmedEntry = {

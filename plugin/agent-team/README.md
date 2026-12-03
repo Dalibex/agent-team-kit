@@ -368,6 +368,29 @@ not, since the card asks you. The changes go through the store the pane writes, 
 shows them at once. The tool waits behind ToolSearch, as an MCP server's
 does, so it costs nothing until Claude looks for it.
 
+Pack zones: a pack can have a zone in each project, a list of up to eight
+globs relative to the project root (`web/src/**`) naming the folders its
+skills cover. Claude sets one with the pack tool's `zone` action (`pack` and
+`globs`; `globs` is required and an empty list clears the zone), and `list`
+shows it. Globs are matched from the project root, ignoring case. `*` and `?`
+stay within one path segment, `**` crosses segments, and a glob also matches
+everything below what it matches, so `src/*` covers every file under `src` at
+any depth, `*.ts` matches only files at the root (use `**/*.ts` for any depth)
+and `web/src` covers the whole folder. When a team agent's brief names a path
+inside a picked pack's zone (absolute paths inside the project count; a path
+with a `..` segment does not), its `<team-context>` asks it to load first those
+of that pack's skills that fit its task.
+
+Pack purpose: a pack can also keep one line saying what it is for, up to 80
+characters, set or cleared (empty text) with the pack tool's `about` action
+(`pack` and `text`; a longer or multi-line text is refused) and shown by `list`.
+It goes beside the pack's name in the prompt note, the reminder and the team
+agent's `<team-context>`; where skills are not listed with their descriptions
+(the reminder, and the other packs in `<team-context>`), a pack with none gets
+one made from its skills' descriptions (their names when they have none). The
+Skills tab shows the stored line, dim, under the pack. Project setup proposes
+one for each pack it suggests.
+
 Language: every text the person sees comes from `hooks/i18n.ts`, which holds
 an English and a Spanish table with the same keys. The `language` option picks
 one (`en`, `es`); `auto`, the default, reads LC_ALL, LC_MESSAGES, LANG and

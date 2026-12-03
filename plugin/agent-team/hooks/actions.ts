@@ -2,7 +2,7 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, SessionMeasureInput, UiPressArgument } from 'claude-code'
-import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail } from '../types'
+import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, PackZones, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail, ZoneBook } from '../types'
 import { ciFinished, opsOf, readGit } from './github'
 import { classify, progressOf } from './jobs'
 import { contextLimitOf, contextOfUsage, extendTrail, newWarnings, pruneWarned, resetText, trailFrom, usageOf, windowName } from './usage'
@@ -11,7 +11,7 @@ import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT 
 import type { UpdateRecord } from './update'
 import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
-import { NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import { NO_USAGE } from './usage'
@@ -30,6 +30,7 @@ const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOIC
 const picker = atom({ plugin: 'agent-team', key: 'picker' } as const, NO_PICKER)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
+const zones = atom({ plugin: 'agent-team', key: 'zones' } as const, NO_ZONES)
 const project = atom({ plugin: 'agent-team', key: 'project' } as const, '')
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
 const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, true)
@@ -462,6 +463,58 @@ export async function loadProject($: EngineInterface, folder: string): Promise<v
   const heldPacks = (await read($, packs)).flatMap(p => (p === null ? [] : [p.id]))
   await update($, armed, () => (kept?.skills ?? []).filter(n => heldSkills.includes(n)))
   await update($, armedPacks, () => (kept?.packs ?? []).filter(id => heldPacks.includes(id)))
+  const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
+  await update($, zones, () => book?.[key] ?? NO_ZONES)
+}
+
+/**
+ * The pack zones of the project at `folder`, as the store holds them now; a
+ * store that cannot be read leaves the session's copy, for its own project.
+ */
+export async function zonesFor($: EngineInterface, folder: string): Promise<PackZones> {
+  const key = projectKeyOf(folder)
+  const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
+  if (book !== undefined) return book[key] ?? NO_ZONES
+
+  return key === (await read($, project)) ? await read($, zones) : NO_ZONES
+}
+
+// The zone changes of this window, one at a time, each over what the store holds then.
+// A module variable: a reload starts it over, harmlessly.
+let zoneQueue: Promise<void> = Promise.resolve()
+
+/** Sets or clears a pack's zone in the session's project: over the store's book, the session's copy takes the result. */
+function changeZones($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const done = zoneQueue.then(() => applyZones($, input))
+  zoneQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done
+}
+
+async function applyZones($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const key = await read($, project)
+  if (key === '') return { text: "The session's project is not known yet; try again in a moment.", isError: true }
+  const stored = await $.store.get(ZONES_KEY).then(
+    value => ({ isRead: true, book: zoneBookFrom(value) }),
+    () => ({ isRead: false, book: {} as ZoneBook }),
+  )
+  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const outcome = zoneToolOn(list, stored.isRead ? (stored.book[key] ?? NO_ZONES) : await read($, zones), input)
+  if (outcome.isError === true) return { text: outcome.text, isError: true }
+  if (stored.isRead) {
+    const rest = Object.fromEntries(Object.entries(stored.book).filter(([one]) => one !== key))
+    const isSaved = await $.store.set(ZONES_KEY, Object.keys(outcome.zones).length === 0 ? rest : { ...rest, [key]: outcome.zones }).then(
+      () => true,
+      () => false,
+    )
+    if (!isSaved) return { text: 'The zone could not be saved; nothing changed.', isError: true }
+  }
+  await update($, zones, () => outcome.zones)
+
+  return { text: outcome.text, isError: false }
 }
 
 /** Follows the session to its new project root after `/cd` or a worktree move; a root it cannot read changes nothing. */
@@ -567,23 +620,29 @@ let packQueue: Promise<void> = Promise.resolve()
  * Applies one change to the packs over what the store holds now, not over
  * this session's copy, so a pack another window made or changed meanwhile is
  * kept; the session's copy takes the result. A store that cannot be read keeps
- * the change in this session alone.
+ * the change in this session alone; one that cannot be written changes nothing
+ * and the answer is false.
  */
-function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<void> {
+function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
   const done = packQueue.then(() => applyPacks($, change))
-  packQueue = done.catch(() => undefined)
+  packQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
 
   return done
 }
 
-async function applyPacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<void> {
+async function applyPacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
   const stored = await readPacks($).then(
     list => ({ isRead: true, list }),
     () => ({ isRead: false, list: undefined }),
   )
   const next = change(stored.list ?? (await read($, packs)))
+  if (stored.isRead && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
   await update($, packs, () => next)
-  if (stored.isRead) await quietly($.store.set(PACKS_KEY, next))
+
+  return true
 }
 
 /** Makes an empty pack in the slot pressed, or the first free one if another window took it, and opens it. */
@@ -638,7 +697,7 @@ export async function deletePack($: EngineInterface, id: string): Promise<void> 
     return
   }
   await update($, expanded, list => list.filter(one => one !== ask))
-  await changePacks($, list => list.map(one => (one?.id === id ? null : one)))
+  if (!(await changePacks($, list => list.map(one => (one?.id === id ? null : one))))) return
   await forgetPack($, id)
   await showSkills($, PACKS_VIEW)
 }
@@ -663,9 +722,10 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   const installed = isListed ? await read($, choices) : []
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  if (input.action === 'zone') return changeZones($, input)
   if (input.action === 'list') {
     const stored = await readPacks($).catch(() => undefined)
-    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id)
+    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)))
     // The plugins that are off here go with the list, so a fit can be asked for with enable.
     if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
     const off = (await read($, plugins)).off
@@ -675,13 +735,16 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   }
   // Set inside the change, which runs over what the store holds then.
   const made: { outcome?: PackToolOutcome } = {}
-  await changePacks($, list => {
+  const isSaved = await changePacks($, list => {
     made.outcome = packToolOn(list, input, installed, id)
 
     return made.outcome.list
   })
   const outcome = made.outcome
   if (outcome === undefined) return { text: 'The packs could not be read.', isError: true }
+  // A refused call names its own reason, even when the unchanged list could not be written back.
+  if (outcome.isError) return { text: outcome.text, isError: true }
+  if (!isSaved) return { text: 'The packs could not be saved; nothing changed.', isError: true }
   if (outcome.deleted !== undefined) {
     await forgetPack($, outcome.deleted)
     const shown = await read($, skillView)

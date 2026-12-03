@@ -1,6 +1,6 @@
 // The pane's state (atoms and store keys), its limits and timings, and the pure logic over the team.
 
-import type { AgentRow, ConfigPath, EnableAsk, EnableScope, OffPlugin, PluginsSeen, SetupState, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, ShellTask, SkillChoice, SkillView, SlotPicker, Team, TeamEffort, TeamModel, TeamModels, TeamRole, Tokens, UpdateNotice } from '../types'
+import type { AgentRow, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PluginsSeen, SetupState, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, ShellTask, SkillChoice, SkillView, SlotPicker, Team, TeamEffort, TeamModel, TeamModels, TeamRole, Tokens, UpdateNotice } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
 import { opsOf } from './github'
 import { t, tn } from './i18n'
@@ -712,8 +712,27 @@ export const skillContext = (names: readonly string[]): string =>
   `with the Skill tool, the name exactly as written, unless it is already loaded in this conversation, ` +
   `and follow ${names.length === 1 ? 'it' : 'them'}.`
 
-/** A picked pack as the model reads it: its name, the skills it offers and, where the session says, what each does. */
-export type OfferedPack = { name: string; skills: string[]; about?: Record<string, string> }
+/**
+ * A picked pack as the model reads it: its name, the skills it offers and,
+ * where the session says, what each does; its id, where it came from a pack,
+ * finds its zone.
+ */
+export type OfferedPack = { id?: string; name: string; skills: string[]; about?: Record<string, string>; purpose?: string }
+
+/** Longest purpose a pack keeps: one line beside its name wherever the model reads packs. */
+export const PACK_ABOUT_MAX = 80
+
+/**
+ * A pack's name as the model reads it, with its stored purpose beside it; with
+ * `derived`, the one made from its skills when none is stored, for where the
+ * skills are not listed with their descriptions: 'named' may fall back to the
+ * skills' names, 'described' (where the names follow anyway) may not.
+ */
+const packTitle = (p: OfferedPack, derived?: 'described' | 'named'): string => {
+  const purpose = p.purpose ?? (derived === undefined ? '' : derivedPurpose(p, derived === 'named'))
+
+  return `${p.name === '' ? 'unnamed pack' : `"${p.name}"`}${purpose === '' ? '' : ` (${purpose})`}`
+}
 
 /** Longest description a pack's skill carries to the model. */
 export const ABOUT_MAX = 120
@@ -732,6 +751,22 @@ export const shortAbout = (text: string, max = ABOUT_MAX): string => {
 }
 
 /**
+ * What a pack is for when nobody said: the descriptions of its skills joined
+ * and clipped to PACK_ABOUT_MAX, each without its closing punctuation; their
+ * names when none has a description, if `isNamesOk`.
+ */
+export const derivedPurpose = (p: Pick<OfferedPack, 'skills' | 'about'>, isNamesOk = true): string => {
+  const said = p.skills.flatMap(n => {
+    const text = shortAbout(p.about?.[n] ?? '', PACK_ABOUT_MAX).replace(/[.;:,\s]+$/, '')
+
+    return text === '' ? [] : [text]
+  })
+  if (said.length === 0 && !isNamesOk) return ''
+
+  return shortAbout(said.length > 0 ? said.join('; ') : p.skills.join(', '), PACK_ABOUT_MAX)
+}
+
+/**
  * What the model reads beside the person's prompt for the picked packs: their
  * skills on offer, each with what it does, since the session's own skill list
  * may leave the descriptions out. The model loads those that fit the request,
@@ -740,7 +775,7 @@ export const shortAbout = (text: string, max = ABOUT_MAX): string => {
  */
 export const packContext = (offered: readonly OfferedPack[]): string => {
   const lines = offered.flatMap(p => [
-    `- ${p.name === '' ? 'unnamed pack' : `"${p.name}"`}:`,
+    `- ${packTitle(p)}:`,
     ...p.skills.map(n => {
       const about = p.about?.[n]
 
@@ -753,7 +788,8 @@ export const packContext = (offered: readonly OfferedPack[]): string => {
     `${lines.join('\n')}\n` +
     "When the request falls in a pack's area, load with the Skill tool, the name exactly as written, every skill " +
     'of that pack whose description fits the request, and when in doubt, load it; skip only the ones clearly ' +
-    'unrelated to the request and those already loaded in this conversation. When you brief a subagent, name ' +
+    'unrelated to the request and those already loaded in this conversation. Do it before your first tool call ' +
+    'this turn. When you brief a subagent, name ' +
     'the ones that fit its task.'
   )
 }
@@ -763,8 +799,17 @@ export const packContext = (offered: readonly OfferedPack[]): string => {
  * full text in this conversation: their names, and where the rest is.
  */
 export const packReminder = (offered: readonly OfferedPack[]): string =>
-  `Skill packs still picked: ${offered.map(p => (p.name === '' ? 'unnamed pack' : `"${p.name}"`)).join(', ')} ` +
-  '(their skills and the loading rule are listed earlier in this conversation).'
+  `Skill packs still picked: ${offered.map(p => packTitle(p, 'named')).join(', ')}` +
+  '. Before your first tool call this turn, load with the Skill tool the skills of these packs that fit this request ' +
+  'and are not loaded yet (their list is earlier in this conversation).'
+
+/** What an edit's result carries when packs are picked and none of their skills is loaded in this conversation. */
+export const editSkillsNote = (file: string): string =>
+  `agent-team: editing ${file} with none of the picked packs' skills loaded; load those that fit before more edits.`
+
+/** What a read's result carries once Claude has read more files than the rule allows without the explorer. */
+export const overReadNote = (n: number): string =>
+  `agent-team: ${n} files read this turn without the explorer; the team rules say to send the explorer when an answer needs more than ${READ_LIMIT} files.`
 
 /** A short fingerprint of a text (FNV-1a, 32 bits): enough to tell whether the full pack text changed. */
 export const textHash = (text: string): string => {
@@ -807,7 +852,9 @@ export const pickedSkills = (
       const said = shortAbout(installed.find(c => c.name === name)?.description ?? '')
       if (said !== '') about[name] = said
     }
-    if (skills.length > 0) offer.push({ name: pack.name, skills, ...(Object.keys(about).length > 0 ? { about } : {}) })
+    if (skills.length > 0) {
+      offer.push({ id: pack.id, name: pack.name, skills, ...(Object.keys(about).length > 0 ? { about } : {}), ...(pack.about === undefined ? {} : { purpose: pack.about }) })
+    }
   }
 
   return { load, offer }
@@ -839,10 +886,13 @@ export const packsFrom = (value: unknown): (Pack | null)[] =>
     if (typeof fields.id !== 'string' || fields.id === '') return null
     const listed = Array.isArray(fields.skills) ? (fields.skills as unknown[]) : []
 
+    const about = typeof fields.about === 'string' ? cleanPackAbout(fields.about) : ''
+
     return {
       id: fields.id,
       name: typeof fields.name === 'string' ? cleanPackName(fields.name) : '',
       skills: [...new Set(listed.flatMap(name => (typeof name === 'string' && name.trim() !== '' ? [name.trim()] : [])))].slice(0, PACK_SIZE),
+      ...(about === '' ? {} : { about }),
     }
   })
 
@@ -866,16 +916,18 @@ export const SKILL_NAME = /^[\w.:-]{1,100}$/
 
 /** The tool the model manages the packs with, as it calls it: `mcp__agent-team__skill_packs`. */
 export const PACK_TOOL = 'skill_packs'
-export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'delete', 'enable'] as const
+export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'delete', 'enable', 'zone', 'about'] as const
 
 /** The pack tool's description and schema: short, the model reads them. */
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
-    "Lists and edits the user's skill packs, the same ones as the agent-team pane's Skills tab. " +
-    'Actions: list; create {name, skills?}; rename {pack, name}; add, remove or set {pack, skills}; delete {pack}; ' +
-    'enable {plugin, scope?}: asks the person, in the pane, to turn on an installed skill plugin that is off here. ' +
-    `A pack is named by its id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
+    "Skill packs. " +
+    'Actions: list; create {name, skills?}; rename {pack, name}; add, remove, set {pack, skills}; delete {pack}; ' +
+    'enable {plugin, scope?}: asks to turn on a plugin; ' +
+    "zone {pack, globs}: its folders, as root globs (* and ? within a segment, ** across); [] clears. " +
+    `about {pack, text}: what it is for, one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
+    `Pack: its id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -885,6 +937,8 @@ export const PACK_TOOL_SPEC = {
       skills: { type: 'array', items: { type: 'string' }, description: 'Skill names, exactly as the Skill tool takes them.' },
       plugin: { type: 'string', description: 'For enable: the plugin as name@marketplace, as list shows the ones that are off.' },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
+      text: { type: 'string', description: `For about: one line, up to ${PACK_ABOUT_MAX} characters; an empty text clears it.` },
+      globs: { type: 'array', items: { type: 'string' }, description: 'For zone: globs relative to the project root; an empty list clears it.' },
     },
     required: ['action'],
   },
@@ -893,9 +947,11 @@ export const PACK_TOOL_SPEC = {
 /** What a pack tool call did: the packs after it, its answer, and the pack it deleted, if any. */
 export type PackToolOutcome = { list: (Pack | null)[]; text: string; isError?: true; deleted?: string }
 
-/** A pack as the tool lists it: id, name, count and skills. */
-const packLine = (p: Pack): string =>
-  `- id ${p.id}, ${p.name === '' ? 'unnamed' : `"${p.name}"`} (${p.skills.length}): ${p.skills.length === 0 ? 'no skills' : p.skills.map(n => `"${n}"`).join(', ')}`
+/** A pack as the tool lists it: id, name, count and skills, and its zone in this project when it has one. */
+const packLine = (p: Pack, zone: readonly string[] = []): string =>
+  `- id ${p.id}, ${p.name === '' ? 'unnamed' : `"${p.name}"`} (${p.skills.length}): ${p.skills.length === 0 ? 'no skills' : p.skills.map(n => `"${n}"`).join(', ')}` +
+  (p.about === undefined ? '' : `; about: ${p.about}`) +
+  (zone.length === 0 ? '' : `; zone here: ${zone.join(', ')}`)
 
 /**
  * One pack tool call applied to the packs: pure, so it runs over what the
@@ -908,12 +964,13 @@ export const packToolOn = (
   input: Record<string, unknown>,
   installed: readonly SkillChoice[],
   newId: string,
+  zones: PackZones = NO_ZONES,
 ): PackToolOutcome => {
   const fail = (text: string): PackToolOutcome => ({ list: [...list], text, isError: true })
   const action = input.action
   const held = list.filter((p): p is Pack => p !== null)
   if (action === 'list') {
-    return { list: [...list], text: held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}):`, ...held.map(packLine)].join('\n') }
+    return { list: [...list], text: held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}):`, ...held.map(p => packLine(p, zones[p.id]))].join('\n') }
   }
   const given = Array.isArray(input.skills) ? [...new Set(input.skills.map(n => (typeof n === 'string' ? n.trim() : String(n))))] : []
   const badNames = given.filter(n => !SKILL_NAME.test(n))
@@ -988,6 +1045,16 @@ export const packToolOn = (
 
     return done(replaced(changed), changed, 'Renamed', [])
   }
+  if (action === 'about') {
+    if (typeof input.text !== 'string') return fail("Give the text; an empty text '' clears it.")
+    if (/[\r\n]/.test(input.text.trim())) return fail('The text must be one line.')
+    const text = input.text.replace(/\s+/g, ' ').trim()
+    if (text.length > PACK_ABOUT_MAX) return fail(`The text is longer than ${PACK_ABOUT_MAX} characters.`)
+    const { about: _gone, ...bare } = pack
+    const changed: Pack = text === '' ? bare : { ...bare, about: text }
+
+    return done(replaced(changed), changed, text === '' ? 'About cleared' : 'About set', [])
+  }
   if (!Array.isArray(input.skills)) return fail('Give the skills as a list of names.')
   if (action === 'remove') {
     const missing = names.filter(n => !pack.skills.includes(n))
@@ -1005,6 +1072,9 @@ export const packToolOn = (
 
   return done(replaced(changed), changed, action === 'set' ? 'Set' : 'Added', leftOut(extra))
 }
+
+/** A pack's purpose as it is kept: one line, trimmed, cut to fit. */
+export const cleanPackAbout = (typed: string): string => typed.replace(/\s+/g, ' ').trim().slice(0, PACK_ABOUT_MAX)
 
 /** A typed pack name as it is kept: one line, trimmed, cut to fit. */
 export const cleanPackName = (typed: string): string => typed.replace(/\s+/g, ' ').trim().slice(0, PACK_NAME_MAX)
@@ -1048,6 +1118,148 @@ export const withArmed = (book: Record<string, ArmedEntry>, project: string, ent
   const kept = entry.skills.length === 0 && entry.packs.length === 0 ? rest : [...rest, [project, entry] as const]
 
   return Object.fromEntries(kept.sort((a, b) => b[1].at - a[1].at).slice(0, ARMED_PROJECTS))
+}
+
+// ------------------------------------------------------------ pack zones
+
+/**
+ * Kept in `$.store`: each project's pack zones, by `projectKeyOf`, then by
+ * pack id: the globs, relative to the project root, a pack's skills cover.
+ * Per project because the packs are shared: "Frontend" is `web/**` in one
+ * repository and `frontend/**` in another.
+ */
+export const ZONES_KEY = 'packZones'
+/** A project with no zones; the zones atom's start. */
+export const NO_ZONES: PackZones = {}
+/** Most globs one pack's zone keeps. */
+export const ZONE_GLOBS_MAX = 8
+/** Longest glob kept. */
+export const ZONE_GLOB_MAX = 120
+
+/** A glob as it is kept: trimmed, forward slashes, no leading `./` nor trailing slash. */
+export const cleanGlob = (typed: string): string =>
+  typed.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
+
+/** Why a cleaned glob cannot be a zone, or undefined when it can. */
+export const zoneGlobError = (glob: string): string | undefined => {
+  if (glob === '') return 'empty'
+  if (glob.length > ZONE_GLOB_MAX) return `longer than ${ZONE_GLOB_MAX} characters`
+  if (/^\//.test(glob) || /^[a-z]:/i.test(glob)) return 'absolute; give it relative to the project root'
+  if (!/^[\p{L}\p{N}_.@+*?/-]+$/u.test(glob)) return 'only letters, digits, "_", ".", "-", "@", "+", "/", "*" and "?" are taken'
+  const parts = glob.split('/')
+  if (parts.some(part => part === '' || part === '.' || part === '..')) return 'an empty, "." or ".." segment'
+  if (parts.some(part => part.includes('**') && part !== '**')) return '"**" must be a whole segment'
+
+  return undefined
+}
+
+/** The zone book read back from the store, whatever it held: only well-formed globs survive. */
+export const zoneBookFrom = (value: unknown): ZoneBook => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+  const book: ZoneBook = {}
+  for (const [project, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const zones: PackZones = {}
+    for (const [id, list] of Object.entries(entry as Record<string, unknown>)) {
+      if (id === '' || !Array.isArray(list)) continue
+      const globs = [...new Set(list.flatMap(g => (typeof g === 'string' ? [cleanGlob(g)] : [])))]
+        .filter(g => zoneGlobError(g) === undefined)
+        .slice(0, ZONE_GLOBS_MAX)
+      if (globs.length > 0) zones[id] = globs
+    }
+    if (Object.keys(zones).length > 0) book[project] = zones
+  }
+
+  return book
+}
+
+/** The regular expression of a glob: `*` and `?` stay in one segment, `**` spans any; a path inside a match matches too. */
+const globPattern = (glob: string): RegExp => {
+  const parts = glob.split('/')
+  let source = ''
+  let isJoined = false
+  parts.forEach((part, i) => {
+    const isLast = i === parts.length - 1
+    if (part === '**') {
+      source += isLast ? (i === 0 ? '.*' : '(?:/.*)?') : i === 0 ? '(?:.*/)?' : '/(?:.*/)?'
+      isJoined = true
+
+      return
+    }
+    const one = part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')
+    source += `${i === 0 || isJoined ? '' : '/'}${one}`
+    isJoined = false
+  })
+
+  return new RegExp(`^${source}(?:/.*)?$`, 'i')
+}
+
+/** Whether any of `paths` (relative to the project root) falls in a zone's globs. */
+export const isInZone = (globs: readonly string[], paths: readonly string[]): boolean =>
+  globs.some(glob => {
+    const pattern = globPattern(glob)
+
+    return paths.some(path => pattern.test(path))
+  })
+
+/**
+ * The paths a brief names, relative to the project folder: tokens with a
+ * slash or a file extension, quotes, markdown and a `:line` suffix stripped.
+ * An absolute path outside the folder, and a URL, are left out.
+ */
+export const briefPaths = (brief: string, folder: string): string[] => {
+  const root = projectKeyOf(folder).toLowerCase()
+  const found = new Set<string>()
+  for (const raw of brief.split(/[\s"'`<>()[\]{}|,;*]+/)) {
+    if (raw.includes('://')) continue
+    const token = raw
+      .replace(/#L\d.*$/, '')
+      .replace(/[.:!?]+$/, '')
+      .replace(/:~?\d[\d~\-–]*$/, '')
+      .replace(/\\/g, '/')
+    if (!token.includes('/') && !/\.[A-Za-z][\w]{0,7}$/.test(token)) continue
+    let path = token
+    if (/^\//.test(token) || /^[a-z]:\//i.test(token)) {
+      const key = projectKeyOf(token)
+      if (root === '/' || !key.toLowerCase().startsWith(`${root}/`)) continue
+      path = key.slice(root.length + 1)
+    }
+    path = path.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
+    if (path !== '' && !path.split('/').includes('..')) found.add(path)
+  }
+
+  return [...found]
+}
+
+/** One zone action of the pack tool applied to this project's zones: pure, like packToolOn. */
+export const zoneToolOn = (
+  list: readonly (Pack | null)[],
+  zones: PackZones,
+  input: Record<string, unknown>,
+): { zones: PackZones; text: string; isError?: true } => {
+  const fail = (text: string) => ({ zones: { ...zones }, text, isError: true as const })
+  const held = list.filter((p): p is Pack => p !== null)
+  const ref = typeof input.pack === 'string' ? input.pack.trim() : ''
+  if (ref === '') return fail('Name the pack by its id or exact name.')
+  const byName = held.filter(p => p.name === ref)
+  const pack = held.find(p => p.id === ref) ?? (byName.length === 1 ? byName[0] : undefined)
+  if (pack === undefined) return fail(byName.length > 1 ? `Several packs are named "${ref}": use its id.` : `No pack "${ref}".`)
+  if (input.globs !== undefined && !Array.isArray(input.globs)) return fail('Give the globs as a list; an empty list clears the zone.')
+  if (input.globs === undefined) return fail('Give globs; an empty list [] clears the zone.')
+  const typed = input.globs as unknown[]
+  const globs = [...new Set(typed.map(g => (typeof g === 'string' ? cleanGlob(g) : '')))]
+  const bad = globs.flatMap(g => {
+    const why = zoneGlobError(g)
+
+    return why === undefined ? [] : [`${JSON.stringify(g.slice(0, 40))}: ${why}`]
+  })
+  if (bad.length > 0) return fail(`Not usable as zone globs, nothing changed: ${bad.join('; ')}.`)
+  if (globs.length > ZONE_GLOBS_MAX) return fail(`A zone keeps up to ${ZONE_GLOBS_MAX} globs.`)
+  const name = pack.name === '' ? 'unnamed pack' : `"${pack.name}"`
+  const rest = Object.fromEntries(Object.entries(zones).filter(([id]) => id !== pack.id))
+  if (globs.length === 0) return { zones: rest, text: `Zone of ${name} cleared in this project.` }
+
+  return { zones: { ...rest, [pack.id]: globs }, text: `Zone of ${name} in this project: ${globs.join(', ')}.` }
 }
 
 /** A Bash or PowerShell call as the pane reads it. */
@@ -1183,11 +1395,18 @@ const TEAM_CONTEXT_END = '</team-context>'
  * skills the person has picked, all on offer, each with a short description
  * where the session's list has one. The agent's own instructions say to load
  * only those its task needs; nothing here repeats them.
+ *
+ * When the brief names a path inside a picked pack's zone for this project,
+ * that pack's skills come first, to be loaded before anything else; the other
+ * packs are named with their skills, no descriptions, and the loose picks keep
+ * theirs. Nothing in a zone, the block is as it was.
  */
 export const teamContext = (
   where: { folder: string; branch?: string },
   picked: { load: string[]; offer: OfferedPack[] },
   installed: readonly SkillChoice[] = [],
+  zones: PackZones = NO_ZONES,
+  brief = '',
 ): string => {
   const skills = [...picked.load, ...picked.offer.flatMap(p => p.skills)]
   const skillLine = (name: string): string => {
@@ -1195,11 +1414,32 @@ export const teamContext = (
 
     return `- "${name}"${about === '' ? '' : `: ${about}`}`
   }
+  // A skill with no description is not skipped for lack of one: its pack's name stands in, and the line says to load it if unsure.
+  const zonedLine = (name: string, pack: string): string =>
+    shortAbout(installed.find(c => c.name === name)?.description ?? '', BRIEF_ABOUT_MAX) === ''
+      ? `- "${name}": ${pack === '' ? 'unnamed pack' : `"${pack}"`} (no description; load it if unsure)`
+      : skillLine(name)
+  const paths = Object.keys(zones).length === 0 ? [] : briefPaths(brief, where.folder)
+  const isZoned = (p: OfferedPack): boolean => p.id !== undefined && isInZone(zones[p.id] ?? [], paths)
+  const zoned = picked.offer.filter(isZoned)
+  const others = picked.offer.filter(p => !isZoned(p))
   const lines = [
     `Project folder: ${where.folder === '' ? 'unknown' : where.folder}${where.branch === undefined ? '' : `, git branch ${where.branch}`}.`,
     ...(skills.length === 0
       ? ['The user has no skills picked in the pane.']
-      : ['Skills the user has picked in the pane (load with the Skill tool only those this task needs):', ...skills.map(skillLine)]),
+      : zoned.length === 0
+        ? ['Skills the user has picked in the pane (load with the Skill tool only those this task needs):', ...skills.map(skillLine)]
+        : [
+            'Load first, with the Skill tool, those of these that fit your task; when in doubt, load it. Do it before your first other tool call:',
+            ...zoned.flatMap(p => [`${packTitle(p)}:`, ...p.skills.map(n => zonedLine(n, p.name))]),
+            ...(picked.load.length + others.length === 0
+              ? []
+              : [
+                  'Also picked in the pane (load with the Skill tool only those this task needs):',
+                  ...picked.load.map(skillLine),
+                  ...others.map(p => `${packTitle(p, 'described')}: ${p.skills.join(', ')}`),
+                ]),
+          ]),
   ]
 
   return `\n\n${TEAM_CONTEXT_TAG}\n${lines.join('\n')}\n${TEAM_CONTEXT_END}`
@@ -1454,11 +1694,18 @@ export const teamRowAddressed = (agents: readonly AgentRow[], to: unknown): Agen
  * starts and when to stop. None for an agent waiting on its questions: the
  * answers are not a fix round.
  */
-export const roundNote = (a: AgentRow): string | undefined =>
-  isAnswering(a)
-    ? undefined
-    : `agent-team: ${agentTag(a)} starts fix round ${(a.rounds ?? 0) + 1} of ${ROUNDS_LIMIT}; ` +
-      `stop and ask the user at ${ROUNDS_LIMIT} or when the same failure repeats twice.`
+export const roundNote = (a: AgentRow): string | undefined => {
+  if (isAnswering(a)) return undefined
+  const round = (a.rounds ?? 0) + 1
+  if (round > ROUNDS_LIMIT) {
+    return `agent-team: ${agentTag(a)} is past the ${ROUNDS_LIMIT}-round limit (round ${round}): stop and ask the user before continuing, saying what keeps failing.`
+  }
+  const head = `agent-team: ${agentTag(a)} starts fix round ${round} of ${ROUNDS_LIMIT}; `
+
+  return round === ROUNDS_LIMIT
+    ? `${head}this is the last fix round (${ROUNDS_LIMIT} of ${ROUNDS_LIMIT}): if it does not fix it, stop and ask the user.`
+    : `${head}stop and ask the user at ${ROUNDS_LIMIT} or when the same failure repeats twice.`
+}
 
 /** The roles whose report must quote the commands they ran: they change code and run checks. */
 const OUTPUT_ROLES: ReadonlySet<Role> = new Set(['implementer', 'tester'])
@@ -1849,7 +2096,9 @@ export const setupPrompt = (language: 'en' | 'es'): string =>
         '1. Manda al explorer a mapear el proyecto: stack, motores, herramientas y comandos de test.',
         '2. Compáralo con mis packs de skills y las skills instaladas, también las del pack Inactivas (usa skill_packs list).',
         '3. Propónme, y espera mi OK: qué pack(s) elegir para este proyecto, qué plugins apagados activar con scope local, ' +
-          'y qué skills o plugins que faltan merece la pena instalar (búscalos con SearchSkills y SearchPlugins), cada uno con una línea de por qué.',
+          'qué skills o plugins que faltan merece la pena instalar (búscalos con SearchSkills y SearchPlugins), ' +
+          'y la zona de cada pack que propongas en este proyecto: las carpetas que cubren sus skills, como globs desde la raíz (web/src/**), ' +
+          'que fijarás con skill_packs zone, y para qué sirve (skill_packs about, una línea de hasta 80 caracteres); cada cosa con una línea de por qué.',
         '4. Si el proyecto no tiene una tabla de skills en CLAUDE.local.md, propón una.',
         '5. Sé idempotente: conserva lo que ya existe y solo añade o actualiza lo que falte o esté desfasado.',
       ].join('\n')
@@ -1858,7 +2107,9 @@ export const setupPrompt = (language: 'en' | 'es'): string =>
         '1. Send the explorer to map the project: stack, engines, tools and test commands.',
         '2. Compare it with my skill packs and the installed skills, the Inactive ones included (use skill_packs list).',
         '3. Propose, and wait for my OK on: which pack(s) to pick for this project, which disabled plugins to enable at local scope, ' +
-          'and which missing skills or plugins are worth installing (search with SearchSkills and SearchPlugins), each with one line of why.',
+          'which missing skills or plugins are worth installing (search with SearchSkills and SearchPlugins), ' +
+          "and each suggested pack's zone in this project: the folders its skills cover, as globs from the root (web/src/**), " +
+          'to set with skill_packs zone, and what it is for (skill_packs about, one line up to 80 characters); each with one line of why.',
         '4. If the project has no skills table in CLAUDE.local.md, propose one.',
         '5. Be idempotent: keep what already exists and only add or update what is missing or stale.',
       ].join('\n')

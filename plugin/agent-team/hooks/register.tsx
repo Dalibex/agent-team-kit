@@ -2,12 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRow, MainLoop } from '../types'
 import { ciPollMs } from './github'
-import { checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { noteCompaction, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
 
@@ -345,7 +345,8 @@ export const register: Register = (on, options) => {
       await quietly(ensureChoices($, namesPicked(await read($, armed), await read($, packs), await read($, armedPacks))))
       const picked = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices))
       const where = whereOf(e.cwd, await read($, cwd), await read($, git))
-      brief = { ...e, prompt: `${e.prompt}${teamContext(where, picked, await read($, choices))}` }
+      const zones = await zonesFor($, where.folder).catch(() => ({}))
+      brief = { ...e, prompt: `${e.prompt}${teamContext(where, picked, await read($, choices), zones, e.prompt)}` }
     }
     const started = await next(brief)
     if (started.deny !== undefined || started.agentId === undefined) return started
@@ -480,6 +481,25 @@ export const register: Register = (on, options) => {
         return ran
       }
       if (e.tool === 'Bash' || e.tool === 'PowerShell') return runTracked($, e, () => next(e), at)
+      // Claude's own reads and edits carry a line, once a turn, when it reads too much or edits without the picked packs' skills.
+      if (file !== undefined && isOverReading((await read($, team)).main) && (await read($, team)).main.readsTold !== true) {
+        const ran = await next(e)
+        if (ran.deny !== undefined || ran.isError === true) return ran
+        await quietly(update($, team, t => ({ ...t, main: { ...t.main, readsTold: true } })))
+
+        return { ...ran, context: [...(ran.context ?? []), overReadNote((await read($, team)).main.reads.length)] }
+      }
+      if (edit !== undefined && (await read($, team)).main.skillsTold !== true) {
+        const offer = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices)).offer
+        const loaded = (await read($, team)).loaded ?? []
+        if (offer.length > 0 && !offer.some(p => p.skills.some(n => loaded.includes(n)))) {
+          const ran = await next(e)
+          if (ran.deny !== undefined || ran.isError === true) return ran
+          await quietly(update($, team, t => ({ ...t, main: { ...t.main, skillsTold: true } })))
+
+          return { ...ran, context: [...(ran.context ?? []), editSkillsNote(edit)] }
+        }
+      }
     }
     // A team agent runs on the model and effort the person chose for its role, from the next spawn on;
     // what the call itself names (Claude escalating one task) wins, and a role on its defaults is left alone.

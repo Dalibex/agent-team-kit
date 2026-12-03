@@ -602,3 +602,23 @@ test('the file comes from the log mark alone, and only for its own session', asy
   expect(new Set(logFiles(world)).size).toBe(2)
   expect(world.files[first]).not.toContain('third job')
 })
+
+test('the fifth round is the last, and a sixth stops and asks', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer')
+  for (let i = 1; i <= 4; i++) {
+    await finish($, 'a1')
+    expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining(`starts fix round ${i} of 5; stop and ask the user at 5`)])
+    await wake($, 'a1', 'agent-team:implementer')
+  }
+  await finish($, 'a1')
+  expect(await contextOfSend($, 'a1')).toEqual([
+    expect.stringContaining('starts fix round 5 of 5; this is the last fix round (5 of 5): if it does not fix it, stop and ask the user.'),
+  ])
+  await wake($, 'a1', 'agent-team:implementer')
+  await finish($, 'a1')
+  expect(await contextOfSend($, 'a1')).toEqual([
+    'agent-team: implementer a1 is past the 5-round limit (round 6): stop and ask the user before continuing, saying what keeps failing.',
+  ])
+})
