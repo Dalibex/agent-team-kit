@@ -11,6 +11,10 @@ import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths,
 import { NO_GIT } from './github'
 import { NO_STATS, STATS_SHAPE } from './stats'
 import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
+import { noteHandoverSaved } from './actions'
+import { NO_PENDING } from './state'
+import { autoCompact, dropRedProposal, noteMeasured, noteTypedPrompt, propose, takeHandover, writeHandover } from './actions'
+import { compactInstructions, HANDOVER_SAVED, HANDOVER_TOOL_SPEC, handoverInputOf, NO_PROPOSAL } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -37,6 +41,8 @@ const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, 
 const offSent = atom({ plugin: 'agent-team', key: 'offSent' } as const, '')
 const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
+const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
+const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 
 /** A tool's result with the kit's notes added: the one place those notes are counted as coordination. */
 async function withNotes<R extends { context?: readonly string[] }>($: EngineInterface, ran: R, lines: readonly string[]): Promise<R> {
@@ -117,6 +123,8 @@ export const register: Register = (on, options) => {
     await quietly($.tool.register(PACK_TOOL_SPEC))
     // The team board: short notes between Claude and its running agents, served below like the packs.
     await quietly($.tool.register(BOARD_TOOL_SPEC))
+    // The handover for the next conversation in this project; behind ToolSearch like the packs, served below.
+    await quietly($.tool.register(HANDOVER_TOOL_SPEC))
     // Open unless the person hid it with /agent-team, a choice kept across sessions.
     const wasHidden = await $.store.get(OPEN_KEY).then(
       v => v === false,
@@ -222,6 +230,11 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       await quietly(update($, team, t => clearedBoard(t, at)))
     }
+    // ...and the new session it offered has begun; a resume leaves for another conversation, the offer with it.
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      await quietly(update($, proposal, () => null))
+      await quietly(update($, handoverPending, () => 'none'))
+    }
     if (e.reason === 'clear' || e.reason === 'resume') {
       await quietly(update($, team, t => ({ ...t, loaded: undefined })))
       await quietly(update($, packsSent, () => ''))
@@ -237,6 +250,8 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     await settleLanguage($, options.language)
     if (e.command !== undefined || e.isMeta === true || !PERSON_ORIGINS.has(e.origin.kind)) return next(e)
+    // A prompt the person typed lets the kit compact once more at a turn's end.
+    await quietly(noteTypedPrompt($))
     // After `/cd` the picks are the new project's.
     await quietly(followProject($))
     // A team report without command output is said once, on the person's next prompt.
@@ -298,7 +313,10 @@ export const register: Register = (on, options) => {
   // window moves a whole point. Pushed, so the pane never polls for them.
   on('session.measure', async ($, e, next) => {
     await settleLanguage($, options.language)
+    const before = (await read($, usage)).context?.percent
     await quietly(takeUsage($, e))
+    // The first figure after a kit compaction, and red reached from below (a new session offered).
+    await quietly(noteMeasured($, before))
 
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -624,6 +642,37 @@ export const register: Register = (on, options) => {
     return done.isError ? { deny: done.text } : { result: done.text }
   }).catch(() => ({ deny: 'The team board could not be used.' }))
 
+  // The handover tool, served here like the packs: Claude's summary and the pane's facts, for the next conversation here.
+  on('tool.call', { tool: 'mcp__agent-team__handover' }, async ($, e) => {
+    await settleLanguage($, options.language)
+    const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
+    // The session's handover is the lead's: a subagent reports to Claude instead.
+    if (agentId !== undefined) return { deny: 'Only the main session can write the handover; a subagent reports to Claude instead.' }
+    // Served ahead of the permission check: a rule that denies the tool is obeyed; one that would ask lets it through, as the board does.
+    const verdict = await $.tool.check({ tool: String(tool), input }).catch(() => ({ decision: 'ask' as const, reason: undefined }))
+    if (verdict.decision === 'deny') return { deny: verdict.reason ?? 'A permission rule refuses writing the handover.' }
+    const checked = handoverInputOf(input)
+    if ('error' in checked) return { deny: checked.error }
+    const saved = await writeHandover($, checked.text, checked.reason)
+    // The offer dates from the write itself, so the press knows this summary is the one to keep.
+    await quietly(propose($, checked.reason, saved.at))
+    // Asked for by the press: the new session starts at the next idle, not inside this call.
+    await quietly(noteHandoverSaved($))
+
+    return { result: HANDOVER_SAVED }
+  }).catch(() => ({ deny: 'The handover could not be saved.' }))
+
+  // At a turn's end with nothing running: amber compacts (option autoCompact), red offers a new session.
+  on('session.state', ($, e, next) => {
+    // Started off the event's path: the guards stop a second run, and nothing waits on the compaction here.
+    // At idle: a handover Claude saved for the press starts the new session; amber compacts (option autoCompact); red offers a new session.
+    if (e.status === 'idle') {
+      void quietly(settleLanguage($, options.language).then(() => autoCompact($, options.autoCompact !== false)))
+    }
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   // After a compaction the model may have lost the skills it loaded and where the team's fix rounds stand.
   // What a skill's file declares, as the engine expands it: whether a bare rerun of it does anything new.
   on('skill.prompt', async ($, e, next) => {
@@ -647,9 +696,11 @@ export const register: Register = (on, options) => {
     const isInteractive = (await $.session.surfaces().catch(() => [])).length > 0
     const lead = isInteractive ? await leadContext($).catch(() => '') : ''
     const notes = e.source === 'compact' ? compactNotes(await read($, team)) : []
+    // The handover the last conversation here left, once, to a person's new conversation (not a compaction's).
+    const handover = isInteractive && e.source !== 'compact' ? await takeHandover($).catch(() => undefined) : undefined
     // The skills loaded before the compaction are listed once here; a load after it is a real one.
     if (e.source === 'compact') await quietly(update($, team, t => ({ ...t, loaded: undefined })))
-    const added = [...(lead === '' ? [] : [lead]), ...(notes.length === 0 ? [] : [notes.join('\n')])]
+    const added = [...(lead === '' ? [] : [lead]), ...(notes.length === 0 ? [] : [notes.join('\n')]), ...(handover === undefined ? [] : [handover])]
     if (added.length === 0) return done
 
     return { ...done, additionalContext: [...(done.additionalContext ?? []), ...added] }
@@ -658,11 +709,17 @@ export const register: Register = (on, options) => {
   // What each tool's results added to the context, counted by the usage tab: an estimate off the text's length.
   // Conversations compacted, as the usage tab counts them: a real compaction of the main one, not a precompute or a skip.
   on('session.compact', async ($, e, next) => {
-    const done = await next(e)
+    // Every compaction of the main conversation keeps the plan and the team: after what the person typed, if anything.
+    const isMain = e.agentId === undefined && e.trigger !== 'precompute'
+    const ours = isMain ? compactInstructions(await read($, team)) : ''
+    const typed = e.instructions?.trim() ?? ''
+    const done = await next(ours === '' ? e : { ...e, instructions: typed === '' ? ours : `${typed}\n\n${ours}` })
     if (e.agentId === undefined && e.trigger !== 'precompute' && done.skip === undefined) {
       await quietly(noteCompaction($))
       // The context's figures wait for the next answer, and the packs' whole text goes with the next prompt.
       await quietly(forgetContext($))
+      // A context compacted is no longer red: an offer made for that reason goes (a topic offer stays).
+      await quietly(dropRedProposal($))
       await quietly(update($, packsSent, () => ''))
       await quietly(update($, offSent, () => ''))
       // The figures of the usage tab, when it is shown, are those of the conversation now.

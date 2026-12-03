@@ -376,6 +376,12 @@ declare module 'claude-code' {
       skillKinds: Record<string, 'fork' | 'inline'>
       /** The Project tab's files, read when the tab opens. */
       configPaths: ConfigPath[]
+      /** The kit's auto-compaction guard: one per person's prompt, and none while the last one left the context amber. */
+      autoCompact: AutoCompactGuard
+      /** The new session with handover the pane offers; null when none is offered or the person said Not now. */
+      proposal: Proposal | null
+      /** The press asked Claude for its handover (`asked`), Claude saved it (`saved`: /clear at the next idle), or neither (`none`). */
+      handoverPending: HandoverPending
     }
   }
 }
@@ -458,6 +464,27 @@ export type EnableAsk = { plugin: string; scope: EnableScope; state: 'asked' | '
 
 /** One file or folder of the Project tab, and whether it is there. */
 export type ConfigPath = { group: 'global' | 'project' | 'store'; path: string; exists: boolean }
+
+/**
+ * The kit's auto-compaction guard: `isDone` once it compacted since the
+ * person's last prompt; `isChecking` until the next measurement after a kit
+ * compaction that stood; `isStuck` when that measurement was still amber or red,
+ * until a later prompt of the person's; `isRedDeclined` once the person
+ * answered Not now to a red offer, until their next prompt.
+ */
+export type AutoCompactGuard = { isDone: boolean; isChecking: boolean; isStuck: boolean; isRedDeclined?: boolean }
+
+/** Where the press's request for Claude's handover stands. */
+export type HandoverPending = 'none' | 'asked' | 'saved'
+
+/** Why the pane offers a new session with a handover: the context reached red, or Claude saw a change of topic. */
+export type HandoverReason = 'red' | 'topic'
+
+/** The pane's offer of a new session with a handover, from `at`. */
+export type Proposal = { reason: HandoverReason; at: number }
+
+/** One project's last handover file: where it is, when it was written and whether a new conversation got it. */
+export type HandoverRecord = { path: string; at: number; delivered: boolean }
 
 /** Where a project's setup stands: not read yet, never set up, changed since, set up, or the change dismissed. */
 export type SetupState = { kind: 'unknown' } | { kind: 'new' | 'changed' | 'done' | 'dismissed'; fingerprint: string; at?: number }

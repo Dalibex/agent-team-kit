@@ -43,8 +43,9 @@ What you see:
   95 %, where the bar blinks; the context bar turns amber at 85 % and red at
   95 %, where it blinks too. While the context is amber or red, every prompt
   you type carries one line for Claude: at amber, finish the current topic
-  before starting another; at red, propose ending the session with a
-  handover summary. The line is worked out from the engine's figures read
+  before starting another; at red, write a handover with
+  `mcp__agent-team__handover` (see Sessions, below), after which the pane
+  offers a new session. The line is worked out from the engine's figures read
   when you send the prompt; after a compaction it waits for the next
   measurement. While something works, a glint runs along the
   bars and the last lit segment beats. Hovering a gauge shows its detail.
@@ -59,7 +60,9 @@ What you see:
   or building (on the terminal, which has no drawing, the usage figures and
   the projection too). Past 80 % of the context a "Compact context"
   button there compacts the conversation, as /compact does (not while a
-  turn runs).
+  turn runs). When a new session is offered (see Sessions, below), the same
+  line shows why ("Context nearly full." or "New topic."), "New session with
+  handover" and "Not now", wrapping onto a second line in a narrow pane.
 - When CI the pane was watching finishes, a toast and a sound say so
   ("CI ✓ on #42: 3 checks passing"). A build, install, background shell
   or agent that ran over 30 seconds raises a system notification when it
@@ -342,6 +345,56 @@ conversation (kept across turns, forgotten at `/clear`), to reload only if
 the task needs them, and one line per team agent on a fix round that is still
 in play: not stopped, and not followed by a newer agent of the same role.
 That list is then forgotten, so a later load is a real one.
+
+Sessions: every compaction of the main conversation (yours, the engine's,
+the pane's; not a precompute, not a subagent's) carries instructions from the
+kit, after any you typed after `/compact`: keep the plan, the decisions and
+what you must still decide, and the team: each team agent with its role, full
+id, status (asking when its `QUESTIONS:` wait), fix round, task and the files
+it edited, then the last three board notes, quoted text made inert, all
+within 1500 characters. A compaction the engine had precomputed may reuse a
+summary made without these instructions. When a turn ends with nothing
+running (the engine's `session.state` turns `idle`) in an interactive session
+(not a `-p` run) and the context is amber (85 % up to 95 %), the pane compacts
+it itself, with a toast: at most once between two prompts you type, and when
+the first measurement after its compaction is still amber, not again until a
+later prompt of yours. The `autoCompact` option set to `false` turns this off;
+the instructions stay. At red (95 % and up) nothing is compacted: the work is
+meant to go on in a new session that carries Claude's handover, so the turn's
+end raises the offer below, unless you answered "Not now" to a red one since
+your last prompt. Handover: the pane registers
+`mcp__agent-team__handover`, behind ToolSearch, which Claude calls when the
+context is red or you change topic, with a `text` (decisions, current state,
+what is pending; up to 4000 characters, longer is refused) and a `reason`
+(`red` or `topic`). Only the main session may call it. Like the board, it
+obeys a permission rule that denies it, and one that would ask lets it
+through. The pane adds the date, folder, branch, uncommitted files and the
+team's lines, and writes `agent-team/handover/<project>-<hash>.md` in the
+Claude config folder, the project named as its memory folder is (every
+character but letters and digits as `-`) plus a short hash of its path, so two
+folders with the same name there get two files; each write replaces that
+project's last one. The store keeps, per
+project (`handoverByProject`, the 40 most recent), its path, time and whether
+it was delivered. The next interactive conversation in that project (a start
+or a `/clear`; not a compaction, a resume or a `-p` run) gets the file as it
+is then, so your edits count, clipped to 6000 characters, framed as
+information from the previous session, within 7 days of it being written,
+once. Writing it, or the context at red (reached, or at a turn's end), offers
+a new session under the drawing, with a toast; "Not now" hides the offer until
+the next reason, and an offer made for red goes once a compaction of the main
+conversation stands (the pane's, the engine's or `/compact`) or the context is
+measured calm again (one for a new topic stays). The press does nothing while
+a turn runs (a toast says so). When Claude has written a handover since the
+offer, it runs `/clear` at once, when the session lists it; otherwise a toast
+asks you to type `/clear`. When it has not, the press sends Claude a prompt
+(the plugin's, not yours) asking it to write the handover now, and the line
+reads "Claude is writing the handover…"; once Claude saves it, `/clear` runs at
+the next turn end, not inside the tool call, and not while a turn you started
+runs (the next turn end tries again). A turn end with no handover saved, or a
+prompt you type, drops the request (a toast says so at the turn end; the offer
+stays), and a `/clear` or a resume drops the offer too. If that prompt cannot
+be sent, the press writes a handover with the facts alone and goes on to
+`/clear`.
 
 The lead's own context: every new interactive conversation (a start, a
 `/clear`, a compaction; not a resume, and nothing in a `-p` run) gets,

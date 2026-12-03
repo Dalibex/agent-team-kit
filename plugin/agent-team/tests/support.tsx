@@ -147,6 +147,10 @@ export type World = {
   compactions: number
   /** Whether a compaction runs (its summary is the one message); by default the test engine skips it. */
   isCompacting: boolean
+  /** The instructions each compaction reached the engine with, in order. */
+  compactedWith: (string | undefined)[]
+  /** Makes `$.session.compact` reject, as it does while a turn runs. */
+  failCompact: boolean
   /** What `$.command.list` answers. */
   commands: CommandInfo[]
   /** Each prompt that reached the bottom of `prompt.submit`: its text and the context hooks added. */
@@ -220,6 +224,8 @@ export const boot = (
     notified: [],
     compactions: 0,
     isCompacting: false,
+    compactedWith: [],
+    failCompact: false,
     commands: [],
     submitted: [],
     stored: { ...options.store },
@@ -345,8 +351,10 @@ export const boot = (
 
     return { value: { isSent: true, channel: 'client' } }
   })
-  on('session.compact', () => {
+  on('session.compact', (_, e) => {
     world.compactions += 1
+    world.compactedWith.push(e.instructions)
+    if (world.failCompact) throw new Error('a turn is running')
 
     return world.isCompacting ? { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } : { skip: 'probado desde el test' }
   })

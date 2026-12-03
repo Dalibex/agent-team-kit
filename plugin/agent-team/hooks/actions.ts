@@ -14,6 +14,10 @@ import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
+import type { HandoverReason, HandoverRecord } from '../types'
+import { handoverRequest, NO_PENDING } from './state'
+import { handoverBookFrom, handoverContext, handoverFile, handoverFileNameOf, HANDOVER_DIR, HANDOVER_FRESH_MS, HANDOVER_KEY, NO_GUARD, NO_PROPOSAL, withHandover } from './state'
+import { contextLevelOf, percentText } from './usage'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
 
@@ -48,6 +52,9 @@ const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, fals
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
 const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
+const autoCompactGuard = atom({ plugin: 'agent-team', key: 'autoCompact' } as const, NO_GUARD)
+const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
+const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 
 /** Pins one line under the prompt with what is alive; clears it when idle. */
 export async function refreshStatus($: EngineInterface): Promise<void> {
@@ -868,6 +875,263 @@ export async function compactNow($: EngineInterface): Promise<void> {
     $.ui.toast(t('toast.compact.busy'))
   } finally {
     isCompacting = false
+  }
+}
+
+// ------------------------------------------------------------ sessions: auto-compaction and handover
+
+/**
+ * At a turn's end with nothing running, in an interactive session: a handover
+ * Claude saved for the press starts the new session; else, at amber, the main
+ * conversation is compacted (when `mayCompact`, the autoCompact option): once
+ * between two prompts the person typed, and not again while the last kit
+ * compaction left it amber (until a later prompt). At red nothing is
+ * compacted: a red offer of a new session is made, unless the person answered
+ * Not now to one since their last prompt. A compaction the engine refuses (a
+ * turn started meanwhile) does not count: that turn's end may try again.
+ */
+export async function autoCompact($: EngineInterface, mayCompact = true): Promise<void> {
+  const pending = await read($, handoverPending)
+  if (pending === 'saved') {
+    await update($, handoverPending, () => 'none')
+    await clearForHandover($)
+
+    return
+  }
+  // The turn the press asked for ended without a handover: nothing is waited on any more; the offer stays.
+  if (pending === 'asked') {
+    await update($, handoverPending, () => 'none')
+    $.ui.toast(t('toast.handover.none'), { timeoutMs: 8000 })
+  }
+  if (isCompacting) return
+  // Taken before any wait: a press of the pane's Compact meanwhile does nothing, and this run alone clears it.
+  isCompacting = true
+  try {
+    // A run with no one at the prompt (-p, the SDK) is left as it is.
+    if ((await $.session.surfaces().catch(() => [])).length === 0) return
+    const percent = await contextPercentNow($).catch(() => undefined)
+    if (percent === undefined) return
+    const level = contextLevelOf(percent)
+    const guard = await read($, autoCompactGuard)
+    // Red: the work goes on in a new session that carries Claude's handover, not in a compacted one.
+    if (level === 'hot') {
+      if (guard.isRedDeclined !== true) await propose($, 'red')
+
+      return
+    }
+    if (level !== 'warm' || !mayCompact || guard.isDone || guard.isStuck) return
+    await update($, autoCompactGuard, g => ({ ...g, isDone: true }))
+    $.ui.toast(t('toast.autoCompact.working', { percent: percentText(percent) }))
+    const done = await $.session.compact()
+    const isSkipped = 'skip' in done && done.skip !== undefined
+    // A compaction that stood is judged by the next measurement.
+    if (!isSkipped) await update($, autoCompactGuard, g => ({ ...g, isChecking: true }))
+    $.ui.toast(isSkipped ? t('toast.compact.skipped', { reason: done.skip ?? '' }) : t('toast.compact.done'))
+  } catch {
+    // A turn started meanwhile and nothing was compacted: that turn's end may try again.
+    await quietly(update($, autoCompactGuard, g => ({ ...g, isDone: false })))
+  } finally {
+    isCompacting = false
+  }
+}
+
+/** A prompt the person typed: the kit may compact once more, and a compaction that left the context amber is forgiven. */
+export async function noteTypedPrompt($: EngineInterface): Promise<void> {
+  // A request for Claude's handover is not kept past the person's own next words.
+  await update($, handoverPending, pending => (pending === 'asked' ? 'none' : pending))
+  await update($, autoCompactGuard, g =>
+    g.isDone || g.isStuck || g.isRedDeclined === true ? { ...g, isDone: false, isStuck: false, isRedDeclined: false } : g,
+  )
+}
+
+/**
+ * After a measurement: the first one after a kit compaction says whether it
+ * left the context amber or red; and reaching red from below offers a new
+ * session. `before` is the percent the last measurement had.
+ */
+export async function noteMeasured($: EngineInterface, before: number | undefined): Promise<void> {
+  const percent = (await read($, usage)).context?.percent
+  if (percent === undefined) return
+  const level = contextLevelOf(percent)
+  if ((await read($, autoCompactGuard)).isChecking) {
+    await update($, autoCompactGuard, g => ({ ...g, isChecking: false, isStuck: level !== 'calm' }))
+  }
+  if (level === 'hot' && (before === undefined || contextLevelOf(before) !== 'hot')) await propose($, 'red')
+  // Back to calm: an offer made for red goes (a topic offer stays).
+  if (level === 'calm') await dropRedProposal($)
+}
+
+/** The offer made because the context was red, gone once it no longer is; a topic offer stays. */
+export async function dropRedProposal($: EngineInterface): Promise<void> {
+  await update($, proposal, offer => (offer?.reason === 'red' ? null : offer))
+}
+
+/**
+ * Offers a new session with a handover, with a toast; an offer already shown
+ * stays as it is. `at` is when it dates from: the handover's own write time
+ * when one was just written, else now.
+ */
+export async function propose($: EngineInterface, reason: HandoverReason, at?: number): Promise<void> {
+  if ((await read($, proposal)) !== null) return
+  const since = at ?? (await $.clock.now())
+  await update($, proposal, () => ({ reason, at: since }))
+  $.ui.toast(t(reason === 'red' ? 'toast.handover.red' : 'toast.handover.topic'), { timeoutMs: 8000 })
+}
+
+/** "Not now": the offer goes until the next reason, a request for Claude's handover with it; a red one is not raised again before the person's next prompt. */
+export async function dismissProposal($: EngineInterface): Promise<void> {
+  const offer = await read($, proposal)
+  await update($, proposal, () => null)
+  await update($, handoverPending, () => 'none')
+  if (offer?.reason === 'red') await update($, autoCompactGuard, g => ({ ...g, isRedDeclined: true }))
+}
+
+/** A handover saved by the main session: when the press asked Claude for it, the new session starts at the next idle. */
+export async function noteHandoverSaved($: EngineInterface): Promise<void> {
+  await update($, handoverPending, pending => (pending === 'asked' ? 'saved' : pending))
+}
+
+/** The session's project folder: as the pane keeps it, else as the engine says. */
+async function projectRoot($: EngineInterface): Promise<string> {
+  return (await read($, cwd)) || ((await $.session.root().catch(() => '')) ?? '')
+}
+
+// The handover writes, one at a time. A module variable: a reload starts it over, harmlessly.
+let handoverChain: Promise<unknown> = Promise.resolve()
+
+/** Runs one handover change after the ones before it: the file and the store's book are never written by two at once. */
+function inHandoverQueue<T>(work: () => Promise<T>): Promise<T> {
+  const run = handoverChain.then(work)
+  handoverChain = run.catch(() => undefined)
+
+  return run
+}
+
+/**
+ * Sets one project's handover record over the book the store holds now, the
+ * other projects as they are; a book that cannot be read is not written over.
+ */
+async function storeHandover($: EngineInterface, key: string, record: HandoverRecord): Promise<void> {
+  const book = await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => undefined)
+  if (book === undefined) throw new Error('the handover list could not be read')
+  await $.store.set(HANDOVER_KEY, withHandover(book, key, record))
+}
+
+/**
+ * Writes this project's handover file under the config folder (its folders
+ * made when missing): Claude's summary, or none, and the facts the pane knows;
+ * then keeps it in the store as not delivered. Answers the record kept;
+ * rejects when it could not be written.
+ */
+export function writeHandover($: EngineInterface, text: string | undefined, reason: HandoverReason): Promise<HandoverRecord> {
+  return inHandoverQueue(() => saveHandover($, text, reason))
+}
+
+async function saveHandover($: EngineInterface, text: string | undefined, reason: HandoverReason): Promise<HandoverRecord> {
+  const dir = await configDir($)
+  if (dir === undefined) throw new Error('the Claude config folder is not known')
+  const root = await projectRoot($)
+  const g = await read($, git)
+  const at = await $.clock.now()
+  const path = `${dir}/${HANDOVER_DIR}/${handoverFileNameOf(root)}.md`
+  const isRead = g.state === 'ok'
+  await $.fs.write(
+    path,
+    handoverFile({
+      text,
+      reason,
+      at,
+      folder: root,
+      branch: isRead && g.detached !== true ? g.branch : undefined,
+      dirty: isRead ? g.dirty : undefined,
+      squad: await read($, team),
+    }),
+  )
+  const record: HandoverRecord = { path, at, delivered: false }
+  await storeHandover($, projectKeyOf(root), record)
+
+  return record
+}
+
+/**
+ * The handover a new conversation in this project gets: one not yet
+ * delivered, written within HANDOVER_FRESH_MS, read from its file (the person
+ * may have edited it), then marked delivered. None otherwise.
+ */
+export function takeHandover($: EngineInterface): Promise<string | undefined> {
+  return inHandoverQueue(() => deliverHandover($))
+}
+
+async function deliverHandover($: EngineInterface): Promise<string | undefined> {
+  const key = projectKeyOf(await projectRoot($))
+  const book = await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => undefined)
+  const record = book?.[key]
+  if (book === undefined || record === undefined || record.delivered) return undefined
+  if ((await $.clock.now()) - record.at > HANDOVER_FRESH_MS) return undefined
+  const text = await $.fs.read(record.path).catch(() => undefined)
+  if (text === undefined || text.trim() === '') return undefined
+  await storeHandover($, key, { ...record, delivered: true })
+
+  return handoverContext(text)
+}
+
+/**
+ * "New session with handover": not while a turn runs; a handover is written
+ * with the facts alone when none was since the offer; then /clear, when the
+ * session lists it, or a toast asking the person to type it.
+ */
+export async function pressNewSession($: EngineInterface): Promise<void> {
+  const offer = await read($, proposal)
+  if (offer === null) return
+  if ((await read($, team)).main.status === 'working') {
+    $.ui.toast(t('toast.handover.busy'))
+
+    return
+  }
+  if ((await read($, handoverPending)) !== 'none') return
+  const key = projectKeyOf(await projectRoot($))
+  const record = (await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => ({}) as Record<string, HandoverRecord>))[key]
+  if (record === undefined || record.delivered || record.at < offer.at) {
+    // Claude writes its own summary first; the new session starts once it is saved, at the next idle.
+    // Marked before the prompt goes, so a save in its turn finds it; taken back when the prompt cannot be sent.
+    await update($, handoverPending, () => 'asked')
+    const isAsked = await $.prompt.submit({ text: handoverRequest(offer.reason) }).then(
+      () => true,
+      () => false,
+    )
+    if (isAsked) return
+    await update($, handoverPending, () => 'none')
+    // The prompt could not be sent: the facts the pane knows go alone.
+    try {
+      await writeHandover($, undefined, offer.reason)
+    } catch (error) {
+      $.ui.toast(t('toast.handover.failed', { reason: error instanceof Error ? error.message : String(error) }))
+
+      return
+    }
+  }
+  await clearForHandover($)
+}
+
+/** Starts the new session that receives the handover: /clear when the session lists it, else a toast asking for it. */
+async function clearForHandover($: EngineInterface): Promise<void> {
+  const listed = await $.command.list().catch(() => [])
+  if (!listed.some(c => c.name === 'clear')) {
+    $.ui.toast(t('toast.handover.typeClear'), { timeoutMs: 10_000 })
+
+    return
+  }
+  // A turn the person started meanwhile is not cleared under them: the next idle tries again.
+  if ((await read($, team)).main.status === 'working') {
+    await update($, handoverPending, () => 'saved')
+
+    return
+  }
+  try {
+    await $.command.run({ command: 'clear' })
+    await update($, proposal, () => null)
+  } catch {
+    $.ui.toast(t('toast.handover.typeClear'), { timeoutMs: 10_000 })
   }
 }
 

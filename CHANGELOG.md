@@ -58,9 +58,30 @@ All notable changes to agent-team-kit. The format follows
   loop doing it all on Opus, as a percent, tokens and dollars at a dated
   list-price table, with the method in one line. The session log entry adds
   both, also as JSON (`coordinationTokens`, `savings`).
+- Every compaction of the main conversation tells the summarizer to keep the
+  plan, the decisions, what the user must still decide and the team's state
+  (agents with role, full id, status, fix round, task and edited files; recent
+  board notes), after any instructions typed after `/compact`.
+- Auto-compaction: when a turn ends with nothing running and the context is
+  amber (85 % up to 95 %), the pane compacts it, at most once between two
+  typed prompts, and not again while its last compaction left the context
+  amber. The new `autoCompact` option turns it off. At red nothing is
+  compacted: the turn's end offers a new session instead.
+- Handover: a new `mcp__agent-team__handover` tool (behind ToolSearch) saves
+  Claude's summary, plus the date, folder, branch, uncommitted files and the
+  team, to `agent-team/handover/<project>-<hash>.md` in the Claude config folder. The
+  next interactive start or `/clear` in that project gets it once, within 7
+  days, as information from the previous session.
+- At red, or once a handover is written, the line under the drawing offers
+  "New session with handover" and "Not now". Without a handover from Claude
+  since the offer, the press asks Claude to write one with the tool and runs
+  `/clear` at the turn end after it is saved (a facts-only handover when the
+  prompt cannot be sent); with one, it runs `/clear` at once.
 
 ### Changed
 
+- At red the prompt's context line asks Claude to write the handover with
+  `mcp__agent-team__handover` instead of proposing a summary in the chat.
 - The fix-round note says the fifth round is the last, and from the sixth on
   tells Claude to stop and ask the user, saying what keeps failing.
 

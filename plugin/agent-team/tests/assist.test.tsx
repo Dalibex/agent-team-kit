@@ -267,7 +267,8 @@ test('the prompt carries a context line from amber (85 %) and another from red (
   await measureContext($, 96)
   await ask($, 'tres')
   expect(world.submitted.at(-1)?.context).toEqual([
-    'Context at 96% (red): propose ending the session with a handover summary (decisions, current state, what is pending).',
+    'Context at 96% (red): write a handover with mcp__agent-team__handover (load it with ToolSearch): decisions, current state, what is pending; ' +
+      'the pane then offers the user a new session that receives it.',
   ])
   // it rides on every prompt while the context stays there
   await ask($, 'cuatro')

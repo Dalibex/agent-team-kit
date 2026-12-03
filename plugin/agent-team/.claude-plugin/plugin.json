@@ -31,6 +31,12 @@
       "title": "Session log",
       "description": "Each time a team agent ends, add a summary of it to the session's file in agent-team/runs/ in the Claude config folder. Turn off to write nothing.",
       "default": true
+    },
+    "autoCompact": {
+      "type": "boolean",
+      "title": "Auto-compaction",
+      "description": "When a turn ends with the context amber (85 % up to 95 %) and nothing running, compact it, at most once between two of your prompts. At red the pane offers a new session instead. Turn off to never compact on your behalf.",
+      "default": true
     }
   }
 }

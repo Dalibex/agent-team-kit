@@ -13,6 +13,8 @@ import { NO_ZONES, savingsOf, savingsTexts, agentTokens, fileUrlOf, isOverTokens
 import type { CardId } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
+import { dismissProposal, pressNewSession } from './actions'
+import { NO_PENDING, NO_PROPOSAL } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -42,6 +44,8 @@ const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
+const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
+const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 
 /** A model as its button names it. */
 const MODEL_LABEL: Record<TeamModel, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' }
@@ -93,6 +97,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const isAwaitingReload = isWaitingForReload()
   const isSoundOn = await read($, soundOn)
   const isNotifyOn = await read($, notifyOn)
+  const offer = await read($, proposal)
+  const pending = await read($, handoverPending)
   // The usage tab's figures are read only while it is shown: a hidden one is not redrawn by every tool call.
   const counted = shown === 'usage' ? await read($, stats) : NO_STATS
   const cols = meterCols(e.props.bodyColumns)
@@ -225,6 +231,19 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         onPress={() => void compactNow($)}
       />
     ) : null,
+    // At red, or once Claude wrote a handover for a new topic: a new session that receives it.
+    offer === null ? null : (
+      <Box key="chip-handover" flexDirection="row" flexWrap="wrap" columnGap={1}>
+        <Text color={WARN}>{t(offer.reason === 'red' ? 'handover.reason.red' : 'handover.reason.topic')}</Text>
+        {/* Once the press asked Claude for its summary, the line says so until the new session starts. */}
+        {pending === 'none' ? (
+          <Button key="handover-new" label={t('handover.button')} onPress={() => void pressNewSession($)} />
+        ) : (
+          <Text dimColor>{t('handover.writing')}</Text>
+        )}
+        <Button key="handover-later" label={t('handover.later')} onPress={() => void dismissProposal($)} />
+      </Box>
+    ),
     g.state === 'ok' && (g.branch !== undefined || g.detached === true) ? (
       <Text key="chip-git" color={GIT_COLOR}>
         {`⎇ ${g.branch ?? t('git.detached')}${g.ahead > 0 ? ` ↑${g.ahead}` : ''}${g.behind > 0 ? ` ↓${g.behind}` : ''}`}
