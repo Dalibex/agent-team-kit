@@ -6,6 +6,8 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-03
+
 ### Fixed
 
 - The fix-round note names the agent by its full id (and its name), the
