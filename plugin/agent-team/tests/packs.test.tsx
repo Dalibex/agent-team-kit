@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { armedBookFrom, contextFor, packsFrom, pickedSkills, projectKeyOf, shortAbout, slotsFrom, withArmed, withPackSkill } from '../hooks/state'
+import { armedBookFrom, contextFor, hiddenSkillsFrom, hiddenSkillsNote, packsFrom, pickedSkills, projectKeyOf, shortAbout, slotsFrom, withArmed, withPackSkill } from '../hooks/state'
 import { boot as bootAt, PANE, shows } from './support'
 
 
@@ -140,13 +140,34 @@ test('a skill in two picked packs is offered once, by the first', () => {
   const other = { ...PACK, id: 'p2', name: 'Revisión', skills: ['code-review', 'security-review', ...PACK.skills.slice(2)] }
   const picked = pickedSkills([], packsFrom([PACK, other]), ['p1', 'p2'], [])
   expect(picked.offer).toEqual([
-    { name: 'UrbanPulse', skills: ['urbanpulse-dev:urbanpulse-dev', 'code-review'] },
-    { name: 'Revisión', skills: ['security-review'] },
+    { id: 'p1', name: 'UrbanPulse', skills: ['urbanpulse-dev:urbanpulse-dev', 'code-review'] },
+    { id: 'p2', name: 'Revisión', skills: ['security-review'] },
   ])
 })
 
 test('an unpicked pack offers nothing', () => {
   expect(pickedSkills([], [PACK], [], []).offer).toEqual([])
+})
+
+test('only off and user-invocable-only hide a skill, by bare name; plugin skills are not covered by skillOverrides', () => {
+  const hidden = hiddenSkillsFrom({ f: 'off', a: 'off', b: 'on', c: 'user-invocable-only', d: 'name-only', e: 7, 'x:y': 'off' })
+  expect(hidden).toEqual(['a', 'c', 'f'])
+  expect(hiddenSkillsFrom(undefined)).toEqual([])
+  expect(hiddenSkillsFrom(null)).toEqual([])
+  expect(hiddenSkillsFrom(['off'])).toEqual([])
+  expect(hiddenSkillsFrom({})).toEqual([])
+})
+
+test('a skill hidden by skillOverrides is neither loaded nor offered', () => {
+  const pack = { ...PACK, skills: ['urbanpulse-dev:urbanpulse-dev', 'code-review', 'security-review'] }
+  const picked = pickedSkills(['code-review'], packsFrom([pack]), ['p1'], [], ['security-review'])
+  expect(picked.load).toEqual(['code-review'])
+  expect(picked.offer).toEqual([{ id: 'p1', name: 'UrbanPulse', skills: ['urbanpulse-dev:urbanpulse-dev'] }])
+  const hiddenLoose = pickedSkills(['security-review', 'code-review'], [], [], [], ['security-review'])
+  expect(hiddenLoose.load).toEqual(['code-review'])
+  expect(hiddenSkillsNote(['a', 'b:c'])).toBe(
+    'Picked pack skills turned off in skillOverrides: a, b:c. They cannot be loaded; if the task needs one, tell the person it is off in their settings.',
+  )
 })
 
 test('project keys ignore the slash style and a Windows drive path ignores case', () => {

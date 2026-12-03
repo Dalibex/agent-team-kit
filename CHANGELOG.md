@@ -6,6 +6,188 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The note a prompt carries for picked skill packs now tells Claude to load
+  the skills that fit before its first tool call.
+- Claude's first edit of a turn is told when packs are picked and none of
+  their skills is loaded in the conversation.
+- Claude is told, once a turn, when it has read more than five files without
+  sending the explorer (the pane already showed it).
+- The explorer's description and rules say it has no shell, so it is not
+  sent git, gh or command work.
+- Skill packs can have a zone per project: globs relative to the project
+  root (`web/src/**`) that the pack's skills cover. Claude sets or clears one
+  with the `skill_packs` tool's new `zone` action, `list` shows them, and
+  project setup now proposes a zone for each pack it suggests. The Skills tab
+  shows a pack's zone for this project as a dim line under it.
+- A team agent's `<team-context>` puts first, to load before anything else
+  if they fit its task, the skills of the picked packs whose zone holds a path
+  its brief names (absolute paths inside the project count too), each with its
+  description; the other packs are listed by name with their skills, without
+  descriptions. With no zones, or no match, the block is as before.
+- A skill pack can say what it is for: one line of up to 80 characters that
+  Claude sets or clears with the `skill_packs` tool's new `about` action (and
+  project setup proposes), `list` shows, and the Skills tab shows as a dim line
+  under the pack. Beside each pack's name in the prompt note, the reminder and a
+  team agent's `<team-context>`, Claude reads that line; the reminder and the
+  packs listed by name only get one made from their skills when none is set.
+- Report handoff: a new team agent's `<team-context>` ends with the latest
+  finished report of each other team role this session, each clipped to 500
+  characters and the section to 2000, so Claude need not retell them. After
+  a `/clear` only agents started since are quoted.
+- File clashes: each subagent's edits are tracked. A subagent that edits a
+  file another running agent edited is told once, and a new implementer or
+  tester whose brief names files a running implementer or tester works on
+  gets a row warning naming it.
+- Team board: a new `mcp__agent-team__team_board` tool, for Claude and the
+  four team agents, posts notes of up to 200 characters (`post`, with
+  optional `paths`) and lists the latest ones (`read`). A note reaches each
+  running team agent whose brief or edits touch its paths (every one when it
+  names none) once, after one of its tool calls, and never goes back to its
+  author. A new team agent's `<team-context>` carries up to the last 5 notes
+  already posted that concern it, and the agents' notes reach Claude after
+  its next successful tool call. The tool is listed in front of ToolSearch,
+  so the agents can call it without loading it. Notes a `read` shows are not
+  sent again, and a `/clear` empties the board. Quoted notes and reports are
+  framed as a teammate's information, with `<` and `>` replaced, so they
+  cannot close or forge a block.
+- The Usage tab estimates the kit's own coordination tokens (team context,
+  notes, delivered board notes; length / 4) and the team's conservative net
+  savings against the main
+  loop doing it all on Opus, as a percent, tokens and dollars at a dated
+  list-price table, with the method in one line. The session log entry adds
+  both, also as JSON (`coordinationTokens`, `savings`).
+- Every compaction of the main conversation tells the summarizer to keep the
+  plan, the decisions, what the user must still decide and the team's state
+  (agents with role, full id, status, fix round, task and edited files; recent
+  board notes), after any instructions typed after `/compact`.
+- Auto-compaction: when a turn ends with nothing running and the context is
+  amber (85 % up to 95 %), the pane compacts it, at most once between two
+  typed prompts, and not again while its last compaction left the context
+  amber. The new `autoCompact` option turns it off. At red nothing is
+  compacted: the turn's end offers a new session instead.
+- Handover: a new `mcp__agent-team__handover` tool (behind ToolSearch) saves
+  Claude's summary, plus the date, folder, branch, uncommitted files and the
+  team, to `agent-team/handover/<project>-<hash>.md` in the Claude config folder. The
+  next interactive start or `/clear` in that project gets it once, within 7
+  days, as information from the previous session.
+- At red, or once a handover is written, the line under the drawing offers
+  "New session with handover" and "Not now". Without a handover from Claude
+  since the offer, the press asks Claude to write one with the tool and runs
+  `/clear` at the turn end after it is saved (a facts-only handover when the
+  prompt cannot be sent); with one, it runs `/clear` at once.
+- The Team and Project cards have sub-tabs, a row of buttons under the tab
+  row, remembered across sessions. Team: All (today's card plus the last 5
+  board notes), Claude and one per role, each role with a header line (model,
+  effort, runs, tokens, rounds) and only its rows; their buttons carry ●,
+  `?N` or the run count. Project: Summary, Files (one line per file, the path
+  and link unfolded), Plugins (skills and on or off per plugin, and the pack
+  skills an off one costs) and Session (context, compactions, auto-compaction,
+  the last handover, and the Compact and new-session controls).
+- An animations switch under the notifications bell (🎞, ⏸ while off), kept
+  in the store as `motionOn` and on by default (the hooks are not told the
+  viewer's reduce-motion setting). Off, every figure holds a still pose and
+  nothing in the drawing moves.
+- A clock beside Claude in the drawing: the local time in pixel letters and
+  the date, still (no SMIL), redrawn as the minute turns, also at rest; a
+  blank as wide on Claude's other side keeps Claude centred over the wires.
+
+### Changed
+
+- The kit needs Claude Code 2.1.334 or later: auto-compaction listens to the
+  engine's `session.state` event, which older releases do not have. CI tests
+  with 2.1.334.
+- The README's pictures are redrawn with the 0.10.2 figures, and new ones show
+  a task landing, an envelope and a paper plane, an agent asking and the team
+  at rest.
+- The drawing's figures are new: round vector figures with big eyes, each
+  holding its role's tool, one still pose per state (standing at work, seated
+  with a prop at rest, a raised hand and a "?" bubble when asking, seated with
+  a small check when done). A figure is 0.88 of its size on Haiku and 1.08 on
+  Opus. The pixel sprites are gone.
+- The figures move: a working loop and a calmer idle loop per role (Claude
+  and slots holding an agent only), one-shots as an agent stands, finishes,
+  asks, is answered or stopped and as Claude reacts to a report, and an
+  envelope out or a paper plane back along the wire instead of the pulse dot
+  (violet when it carries questions). Every loop and one-shot is timed from
+  the real moment of its state change, so a redraw never replays or jumps; an
+  edge timer redraws at the exact moment a window closes, armed as the session
+  starts or resumes and as the pane opens, not only at the ticker's next
+  second. The header's stars, title shimmer, bar glints and blinks keep their
+  phase across its redraws (a new reading, a compaction clearing the context,
+  liveness flipping), and Claude's API-error shake is timed from the error's
+  own moment (`apiErrorAt`; a state stored without it uses the turn's end).
+  As the team comes to rest each figure eases into its still pose and then
+  holds it with no SMIL; it wakes from there. With animations off nothing
+  moves, as before.
+- The drawing is split into images: a header with the title and the usage
+  gauges side by side, Claude, the wires, and one per slot (wrapping in a
+  narrow pane). A change to one agent redraws that agent's image alone, so the
+  others' animations no longer restart.
+- Role names are capitalized in the drawing and the pane (Explorer,
+  Implementer).
+- The token warning shows the last round's tokens beside the total, and for
+  an agent continued twice or more whose last round alone is under the mark
+  it says (on the row and in Claude's note) that a fresh agent with a narrow
+  brief is cheaper for a new step, instead of blaming the brief.
+- The per-agent token warning is now a cost warning: it fires when an agent's
+  estimated cost at list prices, priced by its own model and counting cache
+  reads, reaches $3 (about the old 150k fresh tokens on Opus). The row and
+  Claude's note show the cost with "≈" and "est.", the share from cache
+  reads, and the last round's cost once the agent was continued. When cache
+  reads are at least half of the cost, the advice is to split the work into
+  steps with fresh agents, since a long context is re-read on every call.
+- With the project root listed, a relative path with a slash in a brief
+  counts only when its first segment is at the root, with a file extension
+  or not; a bare file name counts as before.
+- The Skills tab shows a pack's zone line in edit mode too.
+- A SendMessage to an ended team agent that starts with "New step" counts no
+  fix round and carries no fix-round note.
+- At red the prompt's context line asks Claude to write the handover with
+  `mcp__agent-team__handover` instead of proposing a summary in the chat.
+- The fix-round note says the fifth round is the last, and from the sixth on
+  tells Claude to stop and ask the user, saying what keeps failing.
+- The team rules' Briefs section asks Claude, before briefing a change to
+  existing behaviour or a design-heavy step, to have the explorer list the
+  tests that pin the current behaviour and put them in the brief. A
+  CLAUDE.md block with the previous rules text is updated without a warning.
+- The handover tool's description tells Claude to write every file outside
+  the project with its full absolute path.
+
+### Fixed
+
+- A `skill_packs` change that could not be saved is answered as an error
+  instead of a success, and the pane keeps showing what is saved.
+- A report headed `QUESTIONS (…):` with a parenthetical before the colon, or
+  with `QUESTIONS` alone on its line, is read as asking, so answering it no
+  longer counts as a fix round.
+- Words joined by a slash in a brief (`and/or`, `EN/ES`) are no longer taken
+  for paths, so they raise no false file-clash warnings or zone matches: a
+  slash token without a file extension counts only when its first segment is
+  at the project root, listed once per spawn (when it cannot be listed, only
+  when it ends in `/`, starts with `./` or `../`, or has three segments).
+- An absolute path in a brief is matched to a project folder whose path has a
+  space.
+- An absolute path outside the project whose folder has a space
+  (`C:\My Projects\app2\src\x.ts`) no longer leaves a fragment
+  (`Projects/app2/src/x.ts`) counted as a project path.
+- Deleting a skill pack, from the pane or the `skill_packs` tool, removes its
+  zones from every project in the stored zone book; a zone book that cannot
+  be written does not stop the delete.
+- Resting again after a wake, the figures ease into their still poses from
+  where their loops stood, instead of snapping: the rest marker keeps the
+  wake before it (`after`).
+- Another file read past the limit no longer redraws Claude's image and jumps
+  its loops: the badge's tooltip names no count (the tips card still does).
+- The cost note waits for an agent's end: one still running is not named, so
+  the note gives the settled cause and is not marked as sent too early.
+- Two overlapping edge-timer arms no longer leave a stale, later edge: a
+  pending edge sooner than the one asked for is kept, and the team is read
+  after the time.
+- After a `/cd`, a team agent's context lists the root of the project it
+  follows, not the folder the session started in.
+
 ## [0.10.1] - 2026-12-03
 
 ### Fixed

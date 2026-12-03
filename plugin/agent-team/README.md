@@ -2,7 +2,8 @@
 
 A side pane for Claude Code Desktop. It shows the main Claude and its agents
 (explorer, implementer, tester, reviewer, plus any other agent while it runs)
-as pixel sprites under a pixel-letter title.
+as vector figures under a pixel-letter title. It needs Claude Code 2.1.334 or
+later.
 
 The title reads "AGENT TEAM" until you give the team a name. The `teamName`
 option in `.claude-plugin/plugin.json` sets it: "Ana" turns the title into
@@ -14,37 +15,54 @@ keeps it as written. A name with nothing the pixel font can draw (only A-Z,
 
 What you see:
 
-- Each agent sleeps in grey until Claude sends it a task. Then a pulse runs
-  down its wire, it wakes up and does its thing: the explorer sweeps a torch,
-  the implementer swings a hammer, the tester's test tube bubbles and the
-  reviewer reads a page. When it finishes, confetti and a check (or a shake
-  and a red mark if it failed). An agent whose report opens with
-  `QUESTIONS:` or `PREGUNTAS:` (bold or as a heading too) is asking: its
-  slot's border turns violet with a "?" over the sprite, and its pulse back
+- Claude and each agent are round vector figures, each holding its role's
+  tool, one still pose per state. At rest they sit with a prop and half-shut
+  eyes (Claude with its headset, the explorer by its lantern, the implementer
+  with a sandwich, the tester with a bubble wand, the reviewer with a book and
+  tea). With animations on, Claude and each slot holding an agent play a
+  loop (busy at work, drowsy at rest), and a quiet minute after the last
+  activity every figure eases into its still pose and holds it until the team
+  wakes. When Claude sends a task an envelope runs down the wire and the agent
+  stands, its tool raised: the explorer's lantern, the implementer's hammer,
+  the tester's test tube, the reviewer's clipboard. When it finishes it sits
+  again with a small green check for a few seconds, with confetti while
+  animations are on (or a shake and a red mark if it failed). A figure is a
+  little smaller on Haiku and a little bigger on Opus. The state never shows
+  by the figure alone: the rows keep their ● / ? marks and the slot its "?"
+  and ×2. Role names are capitalized (Explorer, Implementer). An agent whose
+  report opens with
+  `QUESTIONS:` or `PREGUNTAS:` (bold or as a heading too, with a
+  parenthetical before the colon, or the word alone on its line) is asking: its
+  slot's border turns violet with a "?" in its corner, the figure raises a
+  hand with a "?" bubble, and the paper plane it sends back
   up the wire is violet; both hold until Claude continues it with
-  SendMessage, whose pulse down the wire is violet as well, until Claude
+  SendMessage, whose envelope down the wire is violet as well, until Claude
   sends a new agent of that role instead, or until a `/clear`. An asking
   agent's row is kept in the history like a running one.
-- At the drawing's left, two switches, each its icon alone: 🔊 mutes the
-  pane's sounds (🔇 while muted) and 🔔 turns off its system notifications
-  (🔕 while off; toasts still show). The desktop app draws a button's label
-  and nothing else, so the label is the icon: a longer one would squeeze the
-  drawing. Both are kept in the store (`soundOn`, `notifyOn`). On the
-  terminal they sit on the title's line.
-- At the right of the team, in the same drawing and neon pixel style, a
-  usage column: the 5-hour and weekly windows (LED bars, with the time each
+- At the drawing's left, three switches, each its icon alone: 🔊 mutes the
+  pane's sounds (🔇 while muted), 🔔 turns off its system notifications
+  (🔕 while off; toasts still show) and 🎞 turns the drawing's animations off
+  (⏸ while off: every figure holds its still pose and nothing in the drawing
+  moves). The desktop app draws a button's label and nothing else, so the
+  label is the icon: a longer one would squeeze the drawing. All three are
+  kept in the store (`soundOn`, `notifyOn`, `motionOn`) and start on: the
+  hooks are not told the viewer's reduce-motion setting (only a `Client`
+  surface is), so turn the animations off by hand if you prefer less motion.
+  On the terminal they sit on the title's line.
+- Above the team, in the drawing's header under the title and in its neon
+  pixel style, the usage gauges side by side: the 5-hour and weekly windows (LED bars, with the time each
   resets) and the context as tokens over its limit (30K/400K, 62K/1M). The
   limit is where auto-compaction runs when it is on and comes before the
   model's window, else your compaction window when it is smaller than the
   model's, else the model's window; the gauge's tip says which, with the
   model's window. The
-  column sits beside the team rather than under it so the drawing is wide
-  and low and fills the pane's width. Limits turn amber at 80 % and red at
+  header is wide and low, so it fills the pane's width. Limits turn amber at 80 % and red at
   95 %, where the bar blinks; the context bar turns amber at 85 % and red at
   95 %, where it blinks too. While the context is amber or red, every prompt
   you type carries one line for Claude: at amber, finish the current topic
-  before starting another; at red, propose ending the session with a
-  handover summary. The line is worked out from the engine's figures read
+  before starting another; at red, write a handover with
+  `mcp__agent-team__handover` (see Sessions, below), after which the pane
+  offers a new session. The line is worked out from the engine's figures read
   when you send the prompt; after a compaction it waits for the next
   measurement. While something works, a glint runs along the
   bars and the last lit segment beats. Hovering a gauge shows its detail.
@@ -59,7 +77,9 @@ What you see:
   or building (on the terminal, which has no drawing, the usage figures and
   the projection too). Past 80 % of the context a "Compact context"
   button there compacts the conversation, as /compact does (not while a
-  turn runs).
+  turn runs). When a new session is offered (see Sessions, below), the same
+  line shows why ("Context nearly full." or "New topic."), "New session with
+  handover" and "Not now", wrapping onto a second line in a narrow pane.
 - When CI the pane was watching finishes, a toast and a sound say so
   ("CI ✓ on #42: 3 checks passing"). A build, install, background shell
   or agent that ran over 30 seconds raises a system notification when it
@@ -71,8 +91,15 @@ What you see:
   (`Equipo ●2`, `Skills ✦3`, `Procesos ⟳1`, `GitHub ✗`), and the tab shown
   is kept in the store, so the next session opens on it. The card is titled
   like the drawing (its name in neon pixel letters) and framed in its colour.
-  - **Equipo**: two sections, each folded or unfolded with its header's
-    arrow (both start unfolded). **Team** holds the Delegate switch and the
+  - **Equipo**: a row of sub-tabs under the tab row (Todo, Claude,
+    Explorer, Implementer, Tester, Reviewer), kept in the store like the tab;
+    each role's button carries ● while one of its agents runs, `?N` while
+    some ask, otherwise its runs this session. A role's sub-tab shows one
+    line with its model, effort, runs, tokens and rounds, then only its rows
+    (Claude's: its turns and tokens, then its own row). **Todo** ends with
+    "Notas recientes del tablero", the last 5 board notes, author and text
+    one line each, and above them has two sections, each folded or unfolded
+    with its header's arrow (both start unfolded). **Team** holds the Delegate switch and the
     Models block (see The team, below). **Team actions** has one line per
     member: Claude, then the recent agents, the
     whole history of 16. A working one reads "working…" with
@@ -115,7 +142,16 @@ What you see:
     earlier versions (the 0.7 `skillSlots` store key, read as it was), with
     the same ✎ Editar and keys 1 to 8. Resting the pointer on a slot or a
     pack shows its whole name and what it does; a skill the session no
-    longer has shows ⚠ and is not sent. Packs and slots are kept in the
+    longer has shows ⚠ and is not sent. A skill your `skillOverrides` setting
+    hides from the model (`"off"` or `"user-invocable-only"`, by its bare
+    name, `apple-design`; a plugin's skills are not covered by
+    `skillOverrides`, so a `plugin:skill` key hides nothing) is greyed (○),
+    in its slot and in the picker, its card saying it is off in your
+    settings; it is neither loaded, offered nor listed in a team agent's
+    `<team-context>`, and a picked pack holding one adds one line for Claude
+    naming it, sent with the packs' text. The setting is read as the engine
+    merges it over every source; a key naming a skill the session does not
+    have is ignored. Packs and slots are kept in the
     plugin's store, which is yours and not a project's, so they are the same
     everywhere. The packs live under the `skillPacks2` key, without padding;
     when it is absent, the first read copies the 0.9.3 `skillPacks` key there.
@@ -160,7 +196,8 @@ What you see:
     stopping after an hour, six while a check is really in progress), and
     with the button. It needs `gh` installed and signed in; without it the
     card still shows the local git state.
-  - **Uso**: where the session's tokens go, in tokens only. The session's
+  - **Uso**: where the session's tokens go, in tokens (money only in the
+    savings estimate below). The session's
     input, output, the share read from cache, turns and compactions; the
     context window now, as a bar by category and the top items under it
     (skills grouped by plugin, MCP tools by server, each memory file, each
@@ -169,15 +206,43 @@ What you see:
     three turns with the most tokens. It reads the engine's own estimates
     (`/context`'s summary, never the token-count API), calls no model, and
     refreshes when the tab opens and after Claude's turns while it is shown.
-  - **Proyecto**: the files that set Claude up, each marked there or missing,
-    with a link (a `file:` URL) and the plain path under it, which stays
-    copyable where the link does not open: your `CLAUDE.md`, `settings.json`
+    Last, two estimates. Kit coordination: the tokens the kit itself injects
+    (each brief's `<team-context>` with its board notes and handed-off
+    reports, the notes added to tool results and prompts, board notes where
+    they are delivered), counted as length / 4; the `team_board` tool's
+    schema, always loaded, is not counted. Team savings, as a percent, tokens and dollars,
+    each marked as an estimate: against the main loop doing everything on
+    Opus, each team agent's tokens are repriced as Opus, plus the context
+    isolation spared, (calls + 1) × (Claude's context at the agent's spawn −
+    the agent's average context per call), at Opus's cache-read price; the
+    coordination tokens, priced as main-loop input, are taken off, so the
+    figure is net. The percent is of what the session would have cost without
+    the team, and a dash when that cost is not above zero (`null` in the
+    session log). Prices are the 5.x models' API list prices in USD per
+    million tokens, dated 2026-12 (Fable 8 / 40 / 0.20, as 5.2; Opus 4 / 20 /
+    0.20, Sonnet 2 / 10 / 0.10, Haiku 0.10 / 0.50 /
+    0.01 assumed, for input / output / cache read, Haiku's long-context tier
+    left out; cache write is 1.25 × input; an unknown model is priced as Opus). The tab shows the method in
+    one dim line.
+  - **Proyecto**: four sub-tabs (Resumen, Archivos, Plugins, Sesión), kept
+    in the store like the tab. **Resumen**:
+    the setup on top, where it stands, with "Set up again", then how many
+    of the files are there and how many skill plugins are on and off.
+    **Plugins**: one skill plugin per line, its skills (an on plugin's
+    counted from the session's list) and on or off; an off one also names
+    the skills of your packs it costs. **Sesión**: the context's percentage
+    and tokens over its limit, the compactions this session, whether
+    auto-compaction is on (the `autoCompact` option), when this project's
+    last handover was written and whether a new session received it, and
+    the strip's Compact and "New session with handover" controls.
+    **Archivos**: the files that set Claude up, one line each with its mark
+    (there or missing) and name; its arrow unfolds a link (a `file:` URL) and
+    the plain path, which stays copyable where the link does not open: your `CLAUDE.md`, `settings.json`
     and this project's memory folder (`projects/<path with - for every other
     character>/memory`); the project's `CLAUDE.md`, `CLAUDE.local.md`,
     `AGENTS.md`, `.claude/settings.json` and `.claude/settings.local.json`;
     and the plugin's store file (`plugins/store/agent-team_*.json`, backups
-    left out). Under them, the skill plugins on and off here, and where the
-    project's setup stands, with "Set up again".
+    left out).
   - **Inactive pack**: "Inactive" beside "Loose skills" opens a read-only
     list of the skills of installed plugins that are off for this session,
     grouped by plugin, each plugin with Enable. It is not one of the
@@ -192,7 +257,14 @@ What you see:
     Enable runs `claude plugin enable <plugin> --scope local` in the
     project's folder (through `cmd.exe` when Windows cannot start `claude`
     by name), then `/reload-plugins`; a failure stays on screen with its
-    first error line.
+    first error line. Under the plugins, the skills `skillOverrides` hides
+    from the model (`"off"` or `"user-invocable-only"`; `"on"` and
+    `"name-only"` leave a skill available; bare names only, those the session
+    has), read as the engine merges the setting over every source, as their
+    own group with no Enable: the pane never
+    writes your settings, so its hint says to remove the skill from
+    `skillOverrides`. The Inactive button counts the plugins off and these
+    skills.
   - **Setup card**: at an interactive start, a project never set up, or
     changed since, shows "Set up this project?" or "This project changed:
     update setup?" with Set up (Update) and Not now. The change is read off a
@@ -213,7 +285,7 @@ What you see:
 
 The team: the four agents ship in `agents/` (`agent-team:explorer`,
 `agent-team:implementer`, `agent-team:tester`, `agent-team:reviewer`), each
-with its model, effort and the Skill tool. Their prompts read the brief's Goal
+with its model, effort, the Skill tool and the team board tool. Their prompts read the brief's Goal
 and Why first, load only the picked skills their task needs (not the
 skill-loading lists of the person's CLAUDE.md, which are for the lead), stop
 with a `QUESTIONS:` block when they lack something, and report in a short,
@@ -268,7 +340,10 @@ sessions write two files, and none is ever written over: a name already taken
 by another session gets a suffix (`-2`, `-3`...). Each entry has the date,
 folder and branch, one item per team agent that ended (role, model, task,
 status, time, rounds, input, output, cache written and cache read tokens,
-warning) and the spend since the previous entry; an agent still running waits
+warning), the spend since the previous entry, and the session's kit
+coordination tokens and team savings so far, written out and as one HTML
+comment of JSON (`coordinationTokens`, `savings` with `percent`, `tokens`,
+`usd` and `priceTableDate`); an agent still running waits
 for its own end, or the session's. An agent's time and tokens add up all its
 rounds. The pane writes it itself, no model is involved. The
 `sessionLog` option set to `false` writes nothing. A `runs.md` left by 0.8.6
@@ -288,7 +363,9 @@ tells Claude which fix round that starts, out of 5, and to stop and ask the
 user at 5 or when the same failure repeats twice. When two team agents were
 spawned with the same name, the name means the newest. A message to a running
 agent, to an agent waiting on its `QUESTIONS:`, to an agent outside the team,
-or sent by a subagent carries nothing.
+or sent by a subagent carries nothing. A message to an ended team agent that
+starts with "New step" (any case, after spaces or `**`) opens a new step, not
+a fix: its wake counts no round and the tool's result carries no note.
 
 Reports without command output: when an implementer or tester ends with a
 report that has no fenced code block and no test or build summary line
@@ -304,6 +381,57 @@ conversation (kept across turns, forgotten at `/clear`), to reload only if
 the task needs them, and one line per team agent on a fix round that is still
 in play: not stopped, and not followed by a newer agent of the same role.
 That list is then forgotten, so a later load is a real one.
+
+Sessions: every compaction of the main conversation (yours, the engine's,
+the pane's; not a precompute, not a subagent's) carries instructions from the
+kit, after any you typed after `/compact`: keep the plan, the decisions and
+what you must still decide, and the team: each team agent with its role, full
+id, status (asking when its `QUESTIONS:` wait), fix round, task and the files
+it edited, then the last three board notes, quoted text made inert, all
+within 1500 characters. A compaction the engine had precomputed may reuse a
+summary made without these instructions. When a turn ends with nothing
+running (the engine's `session.state` turns `idle`) in an interactive session
+(not a `-p` run) and the context is amber (85 % up to 95 %), the pane compacts
+it itself, with a toast: at most once between two prompts you type, and when
+the first measurement after its compaction is still amber, not again until a
+later prompt of yours. The `autoCompact` option set to `false` turns this off;
+the instructions stay. At red (95 % and up) nothing is compacted: the work is
+meant to go on in a new session that carries Claude's handover, so the turn's
+end raises the offer below, unless you answered "Not now" to a red one since
+your last prompt. Handover: the pane registers
+`mcp__agent-team__handover`, behind ToolSearch, which Claude calls when the
+context is red or you change topic, with a `text` (decisions, current state,
+what is pending; up to 4000 characters, longer is refused) and a `reason`
+(`red` or `topic`); its description tells Claude to write every file outside
+the project with its full absolute path. Only the main session may call it. Like the board, it
+obeys a permission rule that denies it, and one that would ask lets it
+through. The pane adds the date, folder, branch, uncommitted files and the
+team's lines, and writes `agent-team/handover/<project>-<hash>.md` in the
+Claude config folder, the project named as its memory folder is (every
+character but letters and digits as `-`) plus a short hash of its path, so two
+folders with the same name there get two files; each write replaces that
+project's last one. The store keeps, per
+project (`handoverByProject`, the 40 most recent), its path, time and whether
+it was delivered. The next interactive conversation in that project (a start
+or a `/clear`; not a compaction, a resume or a `-p` run) gets the file as it
+is then, so your edits count, clipped to 6000 characters, framed as
+information from the previous session, within 7 days of it being written,
+once. Writing it, or the context at red (reached, or at a turn's end), offers
+a new session under the drawing, with a toast; "Not now" hides the offer until
+the next reason, and an offer made for red goes once a compaction of the main
+conversation stands (the pane's, the engine's or `/compact`) or the context is
+measured calm again (one for a new topic stays). The press does nothing while
+a turn runs (a toast says so). When Claude has written a handover since the
+offer, it runs `/clear` at once, when the session lists it; otherwise a toast
+asks you to type `/clear`. When it has not, the press sends Claude a prompt
+(the plugin's, not yours) asking it to write the handover now, and the line
+reads "Claude is writing the handover…"; once Claude saves it, `/clear` runs at
+the next turn end, not inside the tool call, and not while a turn you started
+runs (the next turn end tries again). A turn end with no handover saved, or a
+prompt you type, drops the request (a toast says so at the turn end; the offer
+stays), and a `/clear` or a resume drops the offer too. If that prompt cannot
+be sent, the press writes a handover with the facts alone and goes on to
+`/clear`.
 
 The lead's own context: every new interactive conversation (a start, a
 `/clear`, a compaction; not a resume, and nothing in a `-p` run) gets,
@@ -327,10 +455,16 @@ loaded only once its load went through (not refused, not an error); a call
 with arguments always goes through. A compaction, a `/clear`
 or a resume lets it load again; subagents are not limited.
 
-Token mark: a team agent whose fresh tokens (input, output and cache writes,
-over all its rounds) pass 150k shows "Used <n>k tokens" on its row, and the
-next prompt you type tells Claude once to give it narrower briefs or split
-the task.
+Cost mark: a team agent whose estimated cost over all its rounds reaches $3
+(input, output, cache writes and cache reads at the list prices of its own
+model, Opus when unknown; about 150k fresh tokens on Opus) shows "Cost ≈ $x
+est." on its row, with the share of it from cache reads and, once it was
+continued, its last round's cost beside the total; the next prompt you type
+tells Claude once. The advice depends on the cause: continued twice or more
+with its last round alone under $3, a fresh agent with a narrow brief costs
+less for a new step; cache reads at least half of the cost, its long context
+was re-read on every call, so split the work into steps with fresh agents;
+otherwise, give narrower briefs.
 
 Reports: each agent file ends with a report format: lead with the result,
 about 200 words for the explorer (its `path:line` list aside), 250 for the
@@ -368,6 +502,83 @@ not, since the card asks you. The changes go through the store the pane writes, 
 shows them at once. The tool waits behind ToolSearch, as an MCP server's
 does, so it costs nothing until Claude looks for it.
 
+Pack zones: a pack can have a zone in each project, a list of up to eight
+globs relative to the project root (`web/src/**`) naming the folders its
+skills cover. Claude sets one with the pack tool's `zone` action (`pack` and
+`globs`; `globs` is required and an empty list clears the zone), and `list`
+shows it. Globs are matched from the project root, ignoring case. `*` and `?`
+stay within one path segment, `**` crosses segments, and a glob also matches
+everything below what it matches, so `src/*` covers every file under `src` at
+any depth, `*.ts` matches only files at the root (use `**/*.ts` for any depth)
+and `web/src` covers the whole folder. When a team agent's brief names a path
+inside a picked pack's zone (absolute paths inside the project count; a path
+with a `..` segment does not), its `<team-context>` asks it to load first those
+of that pack's skills that fit its task.
+
+A brief's paths, for zones and for the clash warnings below: a file name with
+an extension, or an absolute path inside the project (the project folder is
+found in the brief before it is split on spaces, in any case and either slash
+style, so a folder with a space in its path still matches). A relative token
+with a slash counts only when its first segment is at the project root, with
+a file extension or not (`src/hooks` where `src` exists; `and/or`, `EN/ES`
+and the `Projects/app2/src/x.ts` left of an outside `C:\My Projects\app2\…`
+do not), the root listed once per spawn; when it cannot be listed, such a
+token counts when it has a file extension, ends in `/`, starts with `./` or
+`../`, or has three segments or more.
+
+Pack purpose: a pack can also keep one line saying what it is for, up to 80
+characters, set or cleared (empty text) with the pack tool's `about` action
+(`pack` and `text`; a longer or multi-line text is refused) and shown by `list`.
+It goes beside the pack's name in the prompt note, the reminder and the team
+agent's `<team-context>`; where skills are not listed with their descriptions
+(the reminder, and the other packs in `<team-context>`), a pack with none gets
+one made from its skills' descriptions (their names when they have none). The
+Skills tab shows the stored line, dim, under the pack. Project setup proposes
+one for each pack it suggests.
+
+Report handoff: a new team agent's `<team-context>` (not a resume's or a
+fork's) ends with "Teammates' reports": the latest finished report of each
+other team role this session (done, not asking, not empty), newest first,
+each labelled with its role, id and task and clipped to 500 characters with a
+note that Claude has the full text. The section stays under 2000 characters
+and is left out when there is nothing to hand over. After a `/clear` it
+quotes only agents that started since.
+
+File clashes: every subagent's successful edits (Edit, MultiEdit, Write,
+NotebookEdit) are kept on its row, relative to the project folder, and a new
+spawn keeps the paths its brief names. A subagent that edits a file another
+running agent has edited reads one line naming that agent, once per file and
+agent. A new spawn whose brief names a path a running agent's brief named or
+its edits touched (a folder covers what is under it) gets a row warning naming
+that agent, when both may edit (implementer or tester); the earlier spawn
+warnings come first.
+
+Team board: the pane registers `mcp__agent-team__team_board`, which Claude and
+its subagents may call, and the four agents list it in their `tools:`. `post`
+takes a `text` of up to 200 characters (one line; a longer one is refused)
+and optional `paths`, relative to the project root; `read` lists the latest 15
+of the 30 notes kept. A note reaches each running team agent whose brief or
+edits touch its paths, or every one when it names none, as a line after one of
+its tool calls: once per agent and never to its author. A new team agent's
+`<team-context>` has one line about the board and, under "Recent team board
+notes for you", up to the last 5 notes already posted that concern it (no
+paths, or paths its brief names), newest last, each as its author and text;
+every note on the board at its spawn counts as received, sent or not. Notes
+the agents post reach Claude too, once each, after its next successful tool
+call; Claude's own notes are not sent back to it. Unlike the pack tool, the
+board waits in front of ToolSearch, so the agents can call it without loading
+it; its description is kept short, since every prompt carries it. A
+permission rule that denies the tool refuses a post. The notes a `read` shows
+count as received by whoever read them, and an agent whose first tool call
+came before its spawn was seen counts the board as it was then as received.
+A `/clear` empties the board (new notes count on from the last id) and
+forgets which notes Claude received.
+
+Notes and reports quoted to another model are framed as a teammate's
+information, not an instruction from the user, and their `<` and `>` become
+`‹` and `›`, so quoted text cannot close `<team-context>` or open a block of
+its own; a note is kept on one line, a report keeps its line breaks.
+
 Language: every text the person sees comes from `hooks/i18n.ts`, which holds
 an English and a Spanish table with the same keys. The `language` option picks
 one (`en`, `es`); `auto`, the default, reads LC_ALL, LC_MESSAGES, LANG and
@@ -402,20 +613,48 @@ check finds the release again, until the plugins are reloaded. A step that fails
 stops the update and says why; while it runs, the chip says so and a second
 press does nothing. The mod calls no model and costs no tokens.
 
-Resources: the drawing, usage band included, is a plain SVG image, not an
-interactive frame: a frame keeps the wheel to itself and the pane would not
-scroll with the pointer over it. Its SMIL animation still runs, and what
-its gauges' tooltips said shows in a card under the pointer; its stars, title shimmer and bar glints move only
-while something is working. The band shows wall-clock reset times, never a
-countdown, so the drawing's markup does not change every minute. The cards
+Resources: the drawing is a few plain SVG images, not interactive frames: a
+frame keeps the wheel to itself and the pane would not scroll with the
+pointer over it. A header (the title and the usage gauges), Claude with a
+clock beside it (local HH:MM and the date in pixel lettering, redrawn alone
+once a minute, also at rest), the wires, and one image per slot, which wrap onto a second row in a narrow pane
+(the wires then no longer meet them). Each image's markup depends only on
+its own part of the team, so a change to one agent redraws that agent's
+image alone and the others' SMIL animations run on instead of restarting.
+What the gauges' tooltips said shows in a card under the pointer; the stars,
+title shimmer and bar glints move only while something is working. The
+gauges show wall-clock reset times, never a countdown, so the header's
+markup does not change every minute. The cards
 are text elements; their four pixel titles are plain images built once and
 reused, so they add no frames. A one-second ticker redraws only while
 something is alive, and a redraw in the same state yields the same markup,
-so the animations are never restarted by the ticker. Every move (bobbing,
-sweeps, the pulses along the wires, the bar glides, the confetti) is eased
-in and out with SMIL splines and fades swell softly; a shake is a small
-wobble that dies down rather than whole-pixel jumps. The sprites stay crisp
-pixel art.
+so the animations are never restarted by the ticker. An image's markup
+changes only at a change of its own state or at a window's edge (a stand-up,
+a message's flight, an afterglow, the rest), and every loop and one-shot in
+it is phase-locked to the real moment its state changed (a negative
+`begin`), so a redraw continues in phase instead of replaying; a finished
+one-shot is held at its frozen end. Claude's tool picture is stamped with
+`main.toolSince`, its API-error shake with `main.apiErrorAt` (the turn's end
+in a state stored before that field), and the team's rest and wake with
+`rest` in the team state. The header's loops (stars, title shimmer, bar
+glints and blinks) are phase-locked to the clock as of the header's last
+change: a new reading (`at` of the usage figures), a compaction clearing the
+context (`forgotAt`), the pane opening, liveness flipping (the start of the
+team's current live or quiet stretch), an agent of another type coming or
+going (the header's width) or midnight (a reset's day); an agent's own change
+leaves the header alone. An edge timer (one pending `$.clock.after`, armed
+for `nextEdgeOf`) redraws at the exact moment a window closes, not at the
+ticker's next second; it is armed by the ticker, as the session starts,
+resumes or is cleared, and as the pane opens, each arming replacing the
+pending timer or keeping it. Each loop's first frame is the still pose: at rest, a short eased
+one-shot takes every loop from where it stood to that frame, after which
+the images carry no SMIL; waking, the loops start from that frame again.
+Every move (bobbing, sweeps, the envelopes and paper planes along the
+wires, the bar glides, the confetti) is eased in and out with SMIL splines
+and fades swell softly, and only transforms and opacity move; a shake is a
+small wobble that dies down rather than whole-pixel jumps. With the
+animations off, every image is drawn without SMIL and without the one-shot
+pieces (confetti, the messages) that would stand frozen.
 
 Code, in `hooks/`:
 
@@ -424,7 +663,8 @@ Code, in `hooks/`:
 | `register.tsx` | The hooks, wired to the engine's events; nothing else |
 | `../agents/*.md` | The four team agents |
 | `pane.tsx` | The pane's render: the drawing, the line under it and the cards |
-| `drawing.ts` | The team drawing and its usage column, as SVG |
+| `clock.ts` | The clock image beside Claude's |
+| `drawing.ts` | The team drawing as SVG images: the figures and their poses, the header with the usage gauges, the slots and the wires |
 | `actions.ts` | Everything that acts through `$`: state writes, git and gh, sounds, notices, skill slots and packs |
 | `state.ts` | Limits, timings, store keys, atoms' starts and shapes, and the pure logic over the team, the picks, the briefs and the waste warnings |
 | `look.ts` | Colours, the pixel font, small SVG pieces and text helpers |

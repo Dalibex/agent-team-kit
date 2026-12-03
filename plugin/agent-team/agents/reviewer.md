@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Senior reviewer (Opus, the costliest member): checks a finished diff for correctness bugs, security, design and missing tests, and explains why each finding matters. Use before proposing a commit of a non-trivial change; skip it for trivial or mechanical diffs. Does not edit. Brief it with the goal, why and what to check.
-tools: Read, Grep, Glob, Bash, PowerShell, Skill
+tools: Read, Grep, Glob, Bash, PowerShell, Skill, mcp__agent-team__team_board
 model: opus
 effort: high
 ---

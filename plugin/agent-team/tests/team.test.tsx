@@ -20,8 +20,8 @@ for (const [reason, mark, note] of [
     await unfold($, 'a1')
 
     for (const surface of SURFACES) {
-      expect(await shows($, surface, new RegExp(`${mark} explorer`))).toBe(true)
-      expect(await shows($, surface, /● explorer/)).toBe(false)
+      expect(await shows($, surface, new RegExp(`${mark} Explorer`))).toBe(true)
+      expect(await shows($, surface, /● Explorer/)).toBe(false)
       expect(await shows($, surface, /^Map the repo$/)).toBe(true)
       expect(await shows($, surface, new RegExp(`^${note ?? 'hecho'} · 0 herramientas$`))).toBe(true)
     }
@@ -46,8 +46,8 @@ for (const [listed, mark] of [
     await world.clock.advance(16_000)
 
     for (const surface of SURFACES) {
-      expect(await shows($, surface, new RegExp(`${mark} implementer`))).toBe(true)
-      expect(await shows($, surface, /● implementer/)).toBe(false)
+      expect(await shows($, surface, new RegExp(`${mark} Implementer`))).toBe(true)
+      expect(await shows($, surface, /● Implementer/)).toBe(false)
     }
   })
 }
@@ -61,7 +61,7 @@ test('a running row the list still names as running stays running', async ($, on
   await world.clock.advance(11 * 60 * 1000)
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /● implementer/)).toBe(true)
+    expect(await shows($, surface, /● Implementer/)).toBe(true)
   }
 })
 
@@ -73,8 +73,8 @@ test('a running row the list does not name, quiet for over 10 minutes, closes as
   await world.clock.advance(11 * 60 * 1000)
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /■ implementer/)).toBe(true)
-    expect(await shows($, surface, /● implementer/)).toBe(false)
+    expect(await shows($, surface, /■ Implementer/)).toBe(true)
+    expect(await shows($, surface, /● Implementer/)).toBe(false)
   }
 })
 
@@ -87,7 +87,7 @@ test('a row the list does not name but that used a tool lately is kept', async (
   await world.clock.advance(3 * 60 * 1000)
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /● implementer/)).toBe(true)
+    expect(await shows($, surface, /● Implementer/)).toBe(true)
   }
 })
 
@@ -101,9 +101,9 @@ test('a finished row stays when another agent of the same role starts', async ($
   await spawn($, 'a2', 'Explore', { description: 'Map the frontend' })
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^✓ explorer$/)).toBe(true)
+    expect(await shows($, surface, /^✓ Explorer$/)).toBe(true)
     expect(await shows($, surface, /^Map the backend$/)).toBe(true)
-    expect(await shows($, surface, /^● explorer$/)).toBe(true)
+    expect(await shows($, surface, /^● Explorer$/)).toBe(true)
     expect(await shows($, surface, /trabajando/)).toBe(true)
   }
 })
@@ -134,7 +134,7 @@ test('a running row is never dropped when the history is full', async ($, on) =>
   }
 
   // Past the 8 shown rows, but alive: its slot still draws it as working.
-  expect(await shows($, 'terminal', /\[•_•\] reviewer/)).toBe(true)
+  expect(await shows($, 'terminal', /\[•_•\] Reviewer/)).toBe(true)
   expect(await shows($, 'terminal', /^Review everything$/)).toBe(false)
 })
 
@@ -216,7 +216,7 @@ test('a running agent row reads as working, with its time and model family', asy
   await world.clock.advance(5000)
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^● explorer$/)).toBe(true)
+    expect(await shows($, surface, /^● Explorer$/)).toBe(true)
     expect(await shows($, surface, /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] trabajando\.{1,3}$/)).toBe(true)
     expect(await shows($, surface, /^5s · haiku$/)).toBe(true)
   }
@@ -281,11 +281,11 @@ test('two running agents of one role show ×2 next to the role on the terminal',
   await start($)
   await spawn($, 'a1', 'Explore')
 
-  expect(await shows($, 'terminal', /explorer ×/)).toBe(false)
+  expect(await shows($, 'terminal', /Explorer ×/)).toBe(false)
 
   await spawn($, 'a2', 'Explore')
 
-  expect(await shows($, 'terminal', /explorer ×2/)).toBe(true)
+  expect(await shows($, 'terminal', /Explorer ×2/)).toBe(true)
 })
 
 test('a tester agent runs in its own slot', async ($, on) => {
@@ -293,10 +293,10 @@ test('a tester agent runs in its own slot', async ($, on) => {
   await start($)
   await spawn($, 'a1', 'tester', { description: 'Run the suite' })
 
-  expect(await shows($, 'terminal', /\[•_•\] tester/)).toBe(true)
-  expect(await shows($, 'terminal', /\[•_•\] agente/)).toBe(false)
+  expect(await shows($, 'terminal', /\[•_•\] Tester/)).toBe(true)
+  expect(await shows($, 'terminal', /\[•_•\] Agente/)).toBe(false)
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^● tester$/)).toBe(true)
+    expect(await shows($, surface, /^● Tester$/)).toBe(true)
   }
 })
 
@@ -305,7 +305,7 @@ test('a subagent type containing tester is a tester', async ($, on) => {
   await start($)
   await spawn($, 'a1', 'unit-tester')
 
-  expect(await shows($, 'terminal', /\[•_•\] tester/)).toBe(true)
+  expect(await shows($, 'terminal', /\[•_•\] Tester/)).toBe(true)
 })
 
 // ------------------------------------------------------- session tokens
@@ -320,7 +320,7 @@ test("Claude's unfolded row totals fresh tokens per role, cache reads left out",
 
   for (const surface of SURFACES) {
     expect(
-      await shows($, surface, /^tokens nuevos de la sesión: Claude 1\.2k \(1 turno\) · explorer 3\.0k \(1×\)$/),
+      await shows($, surface, /^tokens nuevos de la sesión: Claude 1\.2k \(1 turno\) · Explorer 3\.0k \(1×\)$/),
     ).toBe(true)
   }
 })

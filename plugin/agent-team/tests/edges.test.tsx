@@ -4,7 +4,7 @@ import { test } from './support'
 import type { AgentRow, Pack } from '../types'
 import {
   bareReportNote,
-  tokensNote,
+  costNote,
   compactNotes,
   contextNote,
   EMPTY,
@@ -364,16 +364,16 @@ test('the notes carry no name part for an agent with no name or an empty one', (
   expect(bareReportNote(row({ id: 'a1', name: '' }))).toBe('agent-team: implementer a1 reported without command output; ask for it before accepting.')
 })
 
-test('the token note leaves no stray quotes for an empty description', () => {
-  const note = tokensNote(row({ id: 'a1', role: 'explorer', description: '', tokens: { input: 100_000, output: 57_000, cacheRead: 0, cacheWrite: 0 } }))
-  expect(note).toBe('explorer (a1) used 157k tokens (cache reads not counted): give narrower briefs or split the task.')
+test('the cost note leaves no stray quotes for an empty description', () => {
+  const note = costNote(row({ id: 'a1', role: 'explorer', description: '', tokens: { input: 100_000, output: 150_000, cacheRead: 0, cacheWrite: 0 } }))
+  expect(note).toBe('explorer (a1) cost ≈ $3.40 est. at list prices, 0% of it cache reads: give narrower briefs or split the task.')
   expect(note).not.toContain('"')
 })
 
-test('the token note names the task and says cache reads are not counted', () => {
-  const heavy = row({ id: 'a9e1df46c0ffee', role: 'explorer', description: 'Check Noticed lines', tokens: { input: 100_000, output: 57_000, cacheRead: 5_000_000, cacheWrite: 0 } })
-  expect(tokensNote(heavy)).toBe('explorer "Check Noticed lines" (a9e1df46c0ffee) used 157k tokens (cache reads not counted): give narrower briefs or split the task.')
-  expect(tokensNote({ ...heavy, description: '', name: 'scout' })).toContain('explorer (scout) used 157k tokens')
+test('the cost note names the task and counts cache reads in the cost', () => {
+  const heavy = row({ id: 'a9e1df46c0ffee', role: 'explorer', description: 'Check Noticed lines', tokens: { input: 100_000, output: 150_000, cacheRead: 5_000_000, cacheWrite: 0 } })
+  expect(costNote(heavy)).toBe('explorer "Check Noticed lines" (a9e1df46c0ffee) cost ≈ $4.40 est. at list prices, 23% of it cache reads: give narrower briefs or split the task.')
+  expect(costNote({ ...heavy, description: '', name: 'scout' })).toContain('explorer (scout) cost ≈ $4.40')
 })
 
 test('roundNote counts the next round, from 1 for an agent never woken', () => {

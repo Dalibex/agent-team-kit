@@ -2,14 +2,14 @@
 
 # 🤖 agent-team-kit
 
-**A four-agent team and a pixel-art side pane for [Claude Code](https://claude.com/claude-code).**<br>
+**A four-agent team and an animated side pane for [Claude Code](https://claude.com/claude-code).**<br>
 Watch your agents work, tune each one's model and effort, and keep token use lean.
 
 [![CI](https://github.com/Dalibex/agent-team-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/Dalibex/agent-team-kit/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Dalibex/agent-team-kit)](https://github.com/Dalibex/agent-team-kit/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-<img src="docs/images/cover.svg" alt="The agent-team drawing: Claude at work, the explorer just sent off, the implementer hammering, the tester just done, and the usage column at the right" width="820">
+<img src="docs/images/cover.svg" alt="The agent-team drawing: Claude at work, the explorer just sent off, the implementer hammering, the tester just done, the clock beside Claude and the usage gauges above" width="820">
 
 [🚀 Install](#-install) · [👥 The team](#-the-team) · [💻 The pane](#-the-pane) · [🎒 Skill packs](#-skill-packs) · [📜 Team rules](#-team-rules) · [🔧 Settings](#-settings) · [🔄 Update](#-update-and-uninstall) · [🧰 Development](#-development)
 
@@ -20,17 +20,20 @@ Watch your agents work, tune each one's model and effort, and keep token use lea
 | | |
 | --- | --- |
 | 👥 **A real team** | Explorer, implementer, tester and reviewer, each with its own model, job and limits. |
-| 👀 **See them work** | Pixel sprites wake up, work and finish with confetti; a violet **?** when one stops to ask. |
-| 🪙 **Lean on tokens** | The explorer reads on Haiku, briefs carry their context, and the pane flags spawns that waste tokens. |
+| 👀 **See them work** | Round little figures stand up, work, hand back a report and sit down, with a clock beside Claude; a raised hand and a **?** when one stops to ask. |
+| 🪙 **Lean on tokens** | The explorer reads on Haiku, briefs carry their context, and the pane flags spawns that waste tokens or cost too much. |
+| 🤝 **A team that talks** | A shared board for notes, reports passed on to new agents, warnings when two agents edit the same file, and an estimate of what the team saves. |
 | 🎛️ **Yours to tune** | Pick each role's model (Haiku, Sonnet, Opus) and effort (low to max) from the pane. |
 | 📊 **Usage at a glance** | 5-hour and weekly limits, when you will hit them at this pace, and the context window. |
-| 🎒 **Skill packs** | Group skills into packs and pick them per project; Claude loads only what each request needs. |
+| 🎒 **Skill packs** | Group skills into packs, with a zone and a line on what each is for, and pick them per project; Claude loads only what each request needs. |
+| 🧹 **Context care** | Auto-compaction at amber, and at red a handover file and an offer of a new session that picks up where you left off. |
 | 🐙 **GitHub and builds** | Branch, PR checks, reviews waiting, and every install, build and test with its progress. |
 | 🌍 **English or Spanish** | The whole pane in both languages. The pane itself calls no model and costs no tokens. |
 
 ## 🚀 Install
 
-In Claude Code (the CLI, or the Code tab of the desktop app):
+It needs Claude Code 2.1.334 or later. In Claude Code (the CLI, or the Code
+tab of the desktop app):
 
 ```
 /plugin marketplace add Dalibex/agent-team-kit
@@ -88,19 +91,41 @@ Four agents ship inside the plugin; Claude sees them as `agent-team:<name>`.
 
 ## 💻 The pane
 
-The drawing shows Claude and its agents as pixel sprites: an agent sleeps
-until it gets a task, works while it runs and finishes with confetti and a
-sound of its own. Beside it, your usage limits: the 5-hour window with the
+The drawing shows Claude and its agents as round figures with big eyes, each
+holding its role's tool: an agent sits at rest until it gets a task, works
+while it runs, raises a hand with a "?" when it asks, and finishes with a
+small check and a sound of its own. Each has its own loops and one-shot
+moves, and an envelope or a paper plane runs along the wire between Claude
+and an agent. A clock beside Claude shows the time and the date. In the
+header, beside the title, your usage limits: the 5-hour window with the
 time it fills at the current pace, the weekly window and the session's
 context; the limits turn amber at 80 % and red at 95 %, the context at
 85 % and 95 % of where auto-compaction runs (or of your compaction window),
 with details on hover and a button to compact the context.
 While the context is amber or red, each prompt you type tells Claude to
-finish the topic or to propose a handover. At its left, two switches mute the sounds (🔊/🔇)
-and turn off system notifications (🔔/🔕); both are remembered.
+finish the topic or to write a handover. At its left, three switches mute the
+sounds (🔊/🔇), turn off system notifications (🔔/🔕) and stop the
+animations (🎞/⏸), leaving every figure in a still pose; all are remembered.
+
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/stand.svg" alt="A task lands: Claude and the agents stand up to work and an envelope runs down each wire" width="400"><br><sub>A task lands: they stand up and an envelope runs down the wire.</sub></td>
+    <td align="center"><img src="docs/images/message.svg" alt="An envelope goes down to a new agent while a paper plane comes back up with a report" width="400"><br><sub>An envelope goes out, a paper plane brings the report back.</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/hand.svg" alt="The reviewer waits with a raised hand and a question mark" width="400"><br><sub>An agent that asks keeps a raised hand and a <b>?</b>.</sub></td>
+    <td align="center"><img src="docs/images/rest.svg" alt="The whole team at rest in still poses" width="400"><br><sub>After a quiet minute the team rests in still poses.</sub></td>
+  </tr>
+</table>
+
+The pane compacts the context by itself when it is amber and nothing is
+running, at most once between two prompts (the `autoCompact` option turns it
+off). At red it offers **New session with handover**: Claude saves a summary
+with the project, branch, uncommitted files and the team, and the next
+session in that project gets it once, within 7 days.
 
 <p align="center">
-  <img src="docs/images/done.svg" alt="Work handed back: confetti and a check over the implementer and the tester" width="820">
+  <img src="docs/images/done.svg" alt="Work handed back: confetti and a check over the implementer and the tester, Claude sitting down" width="820">
   <img src="docs/images/limits.svg" alt="Near the limit: the 5-hour bar is red and blinks, and a line says when it fills at the current pace" width="820">
 </p>
 
@@ -109,18 +134,26 @@ happening in it, and the open tab is remembered.
 
 | Tab | What it shows |
 | --- | --- |
-| 👥 **Team** | Two sections that fold. **Team**: the Delegate button and the Models block. **Team actions**: one row for Claude and one per agent with its task, time, model and the skills it loaded; unfolded, its brief, tokens and report. An agent that asked reads "asking (N)" and lists its questions. |
+| 👥 **Team** | Two sections that fold. **Team**: the Delegate button and the Models block. **Team actions**: one row for Claude and one per agent with its task, time, model and the skills it loaded; unfolded, its brief, tokens and report. An agent that asked reads "asking (N)" and lists its questions. Sub-tabs filter it: All (with the latest board notes), Claude, or one role with its model, effort, runs, tokens and rounds. |
 | 🎒 **Skills** | Your packs and loose skills ([below](#-skill-packs)). |
 | ⚙️ **Jobs** | Installs, builds, tests and downloads with their time and, in the background, their real progress; a system notification when something long finishes. |
 | 🐙 **GitHub** | The branch, uncommitted changes, the PR with its checks and a link to the failing one, PRs waiting for your review, links to the repository; a notice when the CI it was watching finishes. |
-| 📊 **Usage** | Where the session's tokens go: input, output, cache, the context by category, each role's share, the heaviest tools and turns. |
+| 📊 **Usage** | Where the session's tokens go: input, output, cache, the context by category, each role's share, the heaviest tools and turns, and an estimate of the team's net savings against doing it all on Opus. |
 
 > [!NOTE]
 > **Rows flag waste:** a brief without Goal or Why, a repeated brief that
 > could have continued an agent, an Opus review of a change of ten lines or
-> fewer, Claude reading more than five files without the explorer, and an
+> fewer, Claude reading more than five files without the explorer, an
 > implementer or tester report with no command output (Claude is told to ask
-> for it).
+> for it), and an agent whose estimated cost, cache reads included, reaches
+> $3 (with advice to split the work into steps with fresh agents).
+
+**Working together.** Claude and the four agents share a team board
+(`team_board`): short notes, optionally tied to file paths, reach the agents
+they concern. A new agent's context carries the latest reports of the other
+roles and the notes that concern it. A subagent that edits a file another
+running agent edited is told, and a new implementer or tester whose brief
+names files a running one works on gets a warning row.
 
 When Claude continues a team agent with SendMessage it is told which fix
 round that starts, out of 5, and after a compaction it is told which skills
@@ -148,6 +181,11 @@ create, rename, add, remove or set skills, and delete. Your permission rules
 apply to it, and subagents cannot use it. Briefs to team agents
 list the picked skills with a short description.
 
+A pack can also have a **zone** for each project (globs such as
+`web/src/**`) and a one-line **about** saying what it is for; both appear
+under the pack. A team agent's context puts first the skills of the packs
+whose zone holds a path its brief names.
+
 Picks are remembered per project folder; packs and slots are the same
 everywhere, and they stay on your machine. A skill that is no longer
 installed is flagged and not sent. The Team tab shows which skills each
@@ -159,8 +197,10 @@ agent actually loaded, so you can tell whether a pack is too broad.
   that are off in this project, read-only, with Enable (local scope). Claude
   hears which plugins are off and can ask, through `skill_packs enable`, for
   one that fits: a card in the pane waits for your Enable or No.
-- 🗂️ **Project tab.** Your and the project's Claude files, each marked there
-  or missing, the skill plugins on and off here, and "Set up again".
+- 🗂️ **Project tab.** Sub-tabs: Summary, Files (your and the project's
+  Claude files, each marked there or missing), Plugins (skill plugins on and
+  off here) and Session (context, compactions, auto-compaction, the last
+  handover), plus "Set up again".
 - 🧭 **Set up this project.** A new or changed project offers a one-button
   setup: Claude maps it with the explorer and proposes packs, plugins to
   enable and skills to install, and changes nothing until you say yes.
@@ -179,7 +219,9 @@ its own. The rules tell Claude:
 - 🧭 when to use each agent: the explorer past five files, the implementer
   for agreed changes beyond a couple of edits, the tester after non-trivial
   changes, the reviewer before a non-trivial commit;
-- 📝 the brief template: Goal, Why, Files, Done when, Limits;
+- 📝 the brief template: Goal, Why, Files, Done when, Limits; and, before
+  changing existing behaviour, to have the explorer list the tests that pin
+  it and put them in the brief;
 - 🔁 to answer `QUESTIONS:` by continuing the same agent, and to check what
   each agent returns before accepting it.
 
@@ -207,6 +249,7 @@ the desktop app:
 | `teamName` | Any name: "Ana" titles the pane "ANA TEAM" | empty: "AGENT TEAM" |
 | `language` | `auto`, `en`, `es` | `auto`: Spanish when your system is in Spanish, English otherwise |
 | `updateCheck` | `true`, `false` | `true`: once a day, ask GitHub for the latest release |
+| `autoCompact` | `true`, `false` | `true`: compact the context by itself at amber |
 | `sessionLog` | `true`, `false` | `true`: each time a team agent ends, add a summary of it to the session's file in `agent-team/runs/` in the Claude config folder |
 
 ## 🔄 Update and uninstall
@@ -250,7 +293,7 @@ then:
 plugin/agent-team/                the plugin
   hooks/                          register.tsx (events), pane.tsx (UI), state.ts (pure logic),
                                   actions.ts (side effects), i18n.ts (English and Spanish),
-                                  drawing.ts, look.ts, usage.ts, jobs.ts, github.ts
+                                  drawing.ts, clock.ts, look.ts, usage.ts, jobs.ts, github.ts
   agents/                         the four agents
   tests/                          the test suite
 docs/images/                      the README's pictures, drawn by scripts/readme-images/

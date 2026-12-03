@@ -32,9 +32,9 @@ const measure = (
   })
 }
 
-// ----------------------------------------------------------- usage column
+// ----------------------------------------------------------- usage gauges
 
-test('a measurement draws the usage column beside the team, with no cost', async ($, on) => {
+test('a measurement draws the usage gauges in the header over the team, with no cost', async ($, on) => {
   const world = boot(on)
   await start($)
   await measure($, world, 42)
@@ -46,7 +46,7 @@ test('a measurement draws the usage column beside the team, with no cost', async
   expect(svg).toContain('Contexto: 62k tokens de 200k (31%).')
   expect(svg).toContain('contexto de la sesión')
   expect(svg).not.toMatch(/[Cc]oste/)
-  // wide and low, so it fills the pane's width
+  // the header is wide and low, so it fills the pane's width
   const [, w, h] = /viewBox="0 0 (\d+) (\d+)"/.exec(svg) ?? []
   expect(Number(w) / Number(h)).toBeGreaterThan(2.8)
   // on the desktop the figures live in the drawing, not in the strip
@@ -590,12 +590,13 @@ test('each card is titled in the drawing’s neon pixel letters, and in words on
     await onTab($, id)
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     const images = await ui.findAll({ type: 'Svg' })
-    // the team drawing, then the shown card's plate
-    expect(images).toHaveLength(2)
-    titles.push(images[1]?.props.alt)
+    // the drawing's images (header, the spacer, Claude, the clock, the wires, four slots), then the shown card's plate
+    expect(images).toHaveLength(10)
+    expect(images.slice(0, 9).every(svg => String(svg.props.source).includes(' id="drawing-'))).toBe(true)
+    titles.push(images[9]?.props.alt)
     // every image is plain, the drawing too: an interactive frame would keep the wheel and stop the pane scrolling
     expect(images.filter(svg => svg.props.isInteractive === true)).toHaveLength(0)
-    expect(String(images[1]?.props.source)).toContain('<rect')
+    expect(String(images[9]?.props.source)).toContain('<rect')
     await ui.unmount()
   }
   expect(titles).toEqual(['Equipo', 'Skills', 'Instalaciones y procesos', 'GitHub'])
@@ -611,9 +612,9 @@ test('the desktop Team card is titled by its pixel plate, while its "Equipo" sec
   await onTab($, 'team')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const images = await ui.findAll({ type: 'Svg' })
-  // the drawing, then the team card's plate
-  expect(images).toHaveLength(2)
-  expect(images[1]?.props.alt).toBe('Equipo')
+  // the drawing's nine images (the spacer and the clock beside Claude), then the team card's plate
+  expect(images).toHaveLength(10)
+  expect(images[9]?.props.alt).toBe('Equipo')
   // the card's own title in words (✦ and the name) is the terminal's: the desktop draws the plate instead
   expect(await ui.find({ type: 'Text', text: /^✦ $/ })).toBeUndefined()
   // the section header that folds the team's settings is a button with its title in words

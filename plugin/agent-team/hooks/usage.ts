@@ -1,9 +1,9 @@
 import { atom, update } from 'claude-code'
 import type { EngineInterface, SessionContextBreakdown, SessionContextUsage, SessionRateLimit } from 'claude-code'
 
-import type { ContextLimit, LimitWindow, Tokens, Trail, Usage } from '../types'
+import type { AgentRow, ContextLimit, LimitWindow, TeamRun, Tokens, Trail, Usage } from '../types'
 import { t } from './i18n'
-import { contextOf, NO_STATS, promptWords, resultTokens, STATS_SHAPE, withToolResult, withTurnEnd } from './stats'
+import { contextOf, NO_STATS, promptWords, resultTokens, STATS_SHAPE, textsTokens, withTeamRun, withToolResult, withTurnEnd } from './stats'
 
 // The state this module writes: what the usage tab counts (see stats.ts for the pure part).
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
@@ -287,9 +287,27 @@ export async function noteTurnStart($: EngineInterface, text: string, agentId: s
 /** A turn ended: its tokens join the session's, and Claude's own may join the most expensive. */
 export async function noteTurnEnd(
   $: EngineInterface,
-  turn: { isMain: boolean; durationMs: number; tokens: Tokens | undefined },
+  turn: { isMain: boolean; durationMs: number; tokens: Tokens | undefined; model?: string },
 ): Promise<void> {
   await update($, stats, s => withTurnEnd(s, turn))
+}
+
+/** Texts the kit injected (a brief's team context, notes, a board post): their estimated tokens join the coordination count. */
+export async function noteCoordination($: EngineInterface, texts: readonly string[]): Promise<void> {
+  const tokens = textsTokens(texts)
+  if (tokens === 0) return
+  await update($, stats, s => ({ ...s, coordination: (s.coordination ?? 0) + tokens }))
+}
+
+/** A team agent ended a round: its figures so far replace the ones the savings estimate had. */
+export async function noteTeamRun($: EngineInterface, row: AgentRow, tokens: Tokens): Promise<void> {
+  const run: TeamRun = {
+    ...(row.model === undefined ? {} : { model: row.model }),
+    tokens,
+    calls: row.calls,
+    ...(row.mainContext === undefined ? {} : { mainContext: row.mainContext }),
+  }
+  await update($, stats, s => ({ ...s, team: withTeamRun(s.team, row.id, run) }))
 }
 
 /** A tool's result came back: what it added to the context, estimated, goes to the tool's tally. */

@@ -6,13 +6,20 @@ import { jobTitle } from './jobs'
 import { t, tn } from './i18n'
 import { kilo, levelOf, percentText, projectionOf, refreshContext, resetClock, roundTokens, windowShort } from './usage'
 import { barCells, cacheShare, contextPercent, inTokens, NO_STATS, STATS_SHAPE, toolItems, topRest } from './stats'
-import { declineEnable, dismissSetup, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
-import { drawTeam, gaugesOf, overReadTitle, slotsOf, usageAlt } from './drawing'
-import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, nameOf, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
-import { agentTokens, fileUrlOf, isOverTokens, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { declineEnable, dismissSetup, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
+import { clockLeaf } from './clock'
+import { gaugesOf, LEAF_W, overReadTitle, slotsOf, teamDrawing } from './drawing'
+import type { Leaf } from './drawing'
+import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
+import { NO_ZONES, savingsOf, savingsTexts, agentCost, fileUrlOf, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
+import { dismissProposal, pressNewSession } from './actions'
+import { NO_PENDING, NO_PROPOSAL } from './state'
+import { lastHandover, showSubTab } from './actions'
+import { FIRST_SUB_TABS, agentCacheShare, costCauseOf, lastRoundCost, usdText, PROJECT_SUBS, TEAM_SUBS } from './state'
+import type { AgentRow, BoardNote, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -25,6 +32,7 @@ const slots = atom({ plugin: 'agent-team', key: 'slots' } as const, NO_SLOTS)
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
+const zones = atom({ plugin: 'agent-team', key: 'zones' } as const, NO_ZONES)
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
 const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, true)
 const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOICES)
@@ -34,6 +42,7 @@ const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { 
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
+const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
@@ -41,6 +50,12 @@ const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
+const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
+const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
+const subTabs = atom({ plugin: 'agent-team', key: 'subTabs' } as const, FIRST_SUB_TABS)
+
+/** A blank as wide as the clock, left of Claude: Claude stays centred over the wires. Nothing to read, so no alt text. */
+const SPACER = { width: LEAF_W, height: 1, source: `<svg xmlns="http://www.w3.org/2000/svg" id="drawing-spacer" viewBox="0 0 ${LEAF_W} 1" width="${LEAF_W}" height="1"></svg>` }
 
 /** A model as its button names it. */
 const MODEL_LABEL: Record<TeamModel, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' }
@@ -49,22 +64,29 @@ const ROLE_COLS = 12
 /** The widths of the model and effort buttons, so the columns line up: the longest value ("Sonnet", "medium") and the button's chrome. */
 const MODEL_COLS = 10
 const EFFORT_COLS = 10
+/** The board notes the Team card's All sub-tab shows, the newest last. */
+const BOARD_SHOWN = 5
 /** The `expanded` ids of the Team tab's two sections; there an id means folded, so both start unfolded. */
 const FOLD_CONFIG = 'fold-config'
 const FOLD_ACTIONS = 'fold-actions'
+/** The `expanded` id of a Project file's line: unfolded, it shows the file's link and plain path. */
+const fileFold = (path: string): string => `file-${path}`
 
 /**
  * The pane: the drawing (the team and its usage column), the line under it
  * and the cards. Redrawn when any value it reads changes, and once a second
  * while something works.
  */
-export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
+export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isAutoCompact = true) {
   const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
   // The surfaces that draw images (all but the terminal) get the cards' pixel titles.
   const SvgImage = e.surface === 'terminal' ? undefined : ($.ui.resolve(e) as Elements['desktop']).Svg
   const squad = await read($, team)
   const tick = await read($, now)
   const seenPlugins = await read($, plugins)
+  const hiddenSkills = seenPlugins.hidden ?? []
+  // The Inactive button counts the plugins off here and the skills skillOverrides hides.
+  const inactiveCount = seenPlugins.off.length + hiddenSkills.length
   const asks = await read($, enableAsks)
   const setupState = await read($, setup)
   const isSetupOffered = await read($, setupCard)
@@ -74,12 +96,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const u = await read($, usage)
   const g = await read($, git)
   const shown = await read($, tab)
+  const subs = await read($, subTabs)
   const open = await read($, expanded)
   const slotNames = await read($, slots)
   const picked = await read($, armed)
   const packIds = await read($, armedPacks)
   const packsPicked = packIds.length
   const packList = await read($, packs)
+  const packZones = await read($, zones)
   const view = await read($, skillView)
   const isDelegating = await read($, delegation)
   const chosenModels = await read($, models)
@@ -88,8 +112,13 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const isAwaitingReload = isWaitingForReload()
   const isSoundOn = await read($, soundOn)
   const isNotifyOn = await read($, notifyOn)
-  // The usage tab's figures are read only while it is shown: a hidden one is not redrawn by every tool call.
-  const counted = shown === 'usage' ? await read($, stats) : NO_STATS
+  const isMotionOn = await read($, motionOn)
+  const offer = await read($, proposal)
+  const pending = await read($, handoverPending)
+  // The usage tab's figures are read only while it or the Project card's Session sub-tab is shown: a hidden one is not redrawn by every tool call.
+  const isSessionShown = shown === 'project' && subs.project === 'session'
+  const counted = shown === 'usage' || isSessionShown ? await read($, stats) : NO_STATS
+  const handover = isSessionShown ? await lastHandover($).catch(() => undefined) : undefined
   const cols = meterCols(e.props.bodyColumns)
 
   // Ids of rows that still exist: unfolding one also drops the ids of rows
@@ -103,6 +132,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     ...squad.shells.map(sh => sh.id),
     ...squad.jobs.map(j => j.id),
     ...squad.agents.flatMap(a => [a.id, `report-${a.id}`]),
+    ...paths.map(one => fileFold(one.path)),
   ])
   const toggle = (id: string) =>
     void update($, expanded, list =>
@@ -178,6 +208,28 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       : g.pr.ended === undefined
         ? ciMark(g.pr.checks)
         : undefined
+  /** The Compact button; `prefix` keeps its key apart where it is drawn twice (the strip and the Session sub-tab). */
+  const compactButton = (prefix: string) => (
+    <Button
+      key={`${prefix}compact`}
+      label={t('compact.button', { percent: percentText(u.context?.percent ?? 0) })}
+      onPress={() => void compactNow($)}
+    />
+  )
+  /** The new session with handover, while one is offered; none otherwise. */
+  const handoverOffer = (prefix: string) =>
+    offer === null ? null : (
+      <Box key={`${prefix}chip-handover`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+        <Text color={WARN}>{t(offer.reason === 'red' ? 'handover.reason.red' : 'handover.reason.topic')}</Text>
+        {/* Once the press asked Claude for its summary, the line says so until the new session starts. */}
+        {pending === 'none' ? (
+          <Button key={`${prefix}handover-new`} label={t('handover.button')} onPress={() => void pressNewSession($)} />
+        ) : (
+          <Text dimColor>{t('handover.writing')}</Text>
+        )}
+        <Button key={`${prefix}handover-later`} label={t('handover.later')} onPress={() => void dismissProposal($)} />
+      </Box>
+    )
   const chips = [
     // A newer release of the kit: where to read it and how to get it. Once one is installed and waits
     // for a reload, the chip says only that, whether or not a newer release is still known.
@@ -213,13 +265,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         ]
       : []),
     // Near the end of the window, one press compacts the conversation.
-    (u.context?.percent ?? 0) >= COMPACT_AT ? (
-      <Button
-        key="compact"
-        label={t('compact.button', { percent: percentText(u.context?.percent ?? 0) })}
-        onPress={() => void compactNow($)}
-      />
-    ) : null,
+    (u.context?.percent ?? 0) >= COMPACT_AT ? compactButton('') : null,
+    // At red, or once Claude wrote a handover for a new topic: a new session that receives it.
+    handoverOffer(''),
     g.state === 'ok' && (g.branch !== undefined || g.detached === true) ? (
       <Text key="chip-git" color={GIT_COLOR}>
         {`⎇ ${g.branch ?? t('git.detached')}${g.ahead > 0 ? ` ↑${g.ahead}` : ''}${g.behind > 0 ? ` ↓${g.behind}` : ''}`}
@@ -291,7 +339,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   )
 
   /**
-   * The sound and notification switches. The desktop app draws a button's
+   * The sound, notification and animation switches. The desktop app draws a button's
    * label and nothing else, so the label is the icon alone, its struck-out
    * twin while off: a longer label widens the column and squeezes the drawing.
    */
@@ -299,6 +347,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     <Box key="toggles" flexDirection={direction} flexShrink={0} rowGap="xs" columnGap={1} {...(direction === 'column' ? { paddingTop: 'sm' as const } : {})}>
       <Button key="toggle-sound" label={isSoundOn ? SOUND_ON : SOUND_OFF} onPress={() => void toggleSound($)} />
       <Button key="toggle-notify" label={isNotifyOn ? NOTIFY_ON : NOTIFY_OFF} onPress={() => void toggleNotify($)} />
+      <Button key="toggle-motion" label={isMotionOn ? MOTION_ON : MOTION_OFF} onPress={() => void toggleMotion($)} />
     </Box>
   )
 
@@ -323,14 +372,16 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     )
   }
 
-  const teamBody = () => {
+  /** Claude's own row: its state, and what it did this turn when unfolded. */
+  const mainRow = () => {
     const m = squad.main
     const sessionTokens = sessionTokensOf(squad)
     const isMainOpen = open.includes('main')
     const isMainWorking = m.status === 'working'
     const doing =
       m.lastDetail !== undefined && m.lastDetail !== '' ? `${m.lastTool ?? ''} · ${m.lastDetail}` : (m.lastTool ?? t('main.thinking'))
-    const rows: RenderChildren[] = [
+
+    return (
       <Box key="main" flexDirection="column">
         {line(
           'main-row',
@@ -374,118 +425,134 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
             ))}
           </Box>
         )}
-      </Box>,
-    ]
-    for (const a of recent) {
-      const isOpen = open.includes(a.id)
-      const isRunning = a.status === 'running'
-      const answer = a.answer ?? ''
-      const rounds = a.rounds ?? 0
-      // An agent that stopped to ask reads as asking, its questions first when unfolded, until it is woken again.
-      const asks = isAsking(a)
-      const questions = a.questions ?? []
-      const meta = [seconds((a.endedAt ?? at) - a.startedAt), familyOf(a.model), rounds >= 1 ? `↻${rounds}` : undefined]
-        .filter((part): part is string => part !== undefined && part !== '')
-        .join(' · ')
-      rows.push(
-        <Box key={`agent-row-${a.id}`} flexDirection="column">
-          {line(
-            `agent-${a.id}`,
-            <Text
-              color={a.status === 'stopped' ? undefined : LOOK[a.role].color}
-              dimColor={a.status === 'stopped'}
-              bold={isRunning}
-            >
-              {asks ? (
-                <Text color={ASK} bold>
-                  ?
-                </Text>
-              ) : (
-                STATUS_MARK[a.status]
-              )}
-              {` ${nameOf(a.role)}`}
-            </Text>,
-            isRunning ? (
-              <Text color={LOOK[a.role].color} wrap="truncate-end">
-                {workingText}
-              </Text>
-            ) : asks ? (
-              <Text color={ASK} wrap="truncate-end">
-                {t('ask.count', { n: questions.length })}
+      </Box>
+    )
+  }
+
+  /** One agent's row: who, its state or task, its time, model and rounds; its warnings; its brief, figures and report when unfolded. */
+  const agentRow = (a: AgentRow) => {
+    const isOpen = open.includes(a.id)
+    const isRunning = a.status === 'running'
+    const answer = a.answer ?? ''
+    const rounds = a.rounds ?? 0
+    // An agent that stopped to ask reads as asking, its questions first when unfolded, until it is woken again.
+    const asks = isAsking(a)
+    const questions = a.questions ?? []
+    const meta = [seconds((a.endedAt ?? at) - a.startedAt), familyOf(a.model), rounds >= 1 ? `↻${rounds}` : undefined]
+      .filter((part): part is string => part !== undefined && part !== '')
+      .join(' · ')
+
+    return (
+      <Box key={`agent-row-${a.id}`} flexDirection="column">
+        {line(
+          `agent-${a.id}`,
+          <Text
+            color={a.status === 'stopped' ? undefined : LOOK[a.role].color}
+            dimColor={a.status === 'stopped'}
+            bold={isRunning}
+          >
+            {asks ? (
+              <Text color={ASK} bold>
+                ?
               </Text>
             ) : (
-              <Text dimColor wrap="truncate-end">
-                {a.description}
+              STATUS_MARK[a.status]
+            )}
+            {` ${roleName(a.role)}`}
+          </Text>,
+          isRunning ? (
+            <Text color={LOOK[a.role].color} wrap="truncate-end">
+              {workingText}
+            </Text>
+          ) : asks ? (
+            <Text color={ASK} wrap="truncate-end">
+              {t('ask.count', { n: questions.length })}
+            </Text>
+          ) : (
+            <Text dimColor wrap="truncate-end">
+              {a.description}
+            </Text>
+          ),
+          meta,
+          isOpen,
+          () => toggle(a.id),
+        )}
+        {a.warn !== undefined && (
+          <Text color={WARN} wrap="truncate-end">{`⚠ ${a.warn}`}</Text>
+        )}
+        {a.bareReport !== undefined && (
+          <Text color={WARN} wrap="truncate-end">{`⚠ ${t('warn.bareReport')}`}</Text>
+        )}
+        {isOverCost(a) && (
+          // The last round's cost beside the total, once there was more than one round, and the advice by cause:
+          // many continuations call for a fresh agent next time, cache reads for steps, otherwise a narrower brief.
+          <Text color={WARN} wrap="wrap">
+            {`⚠ ${t((a.continued ?? 0) === 0 || a.tokens === undefined ? 'warn.cost' : 'warn.cost.last', {
+              usd: usdText(agentCost(a)),
+              last: usdText(lastRoundCost(a)),
+              cache: agentCacheShare(a),
+              advice: t(`warn.cost.${costCauseOf(a)}`, { rounds: a.continued ?? 0 }),
+            })}`}
+          </Text>
+        )}
+        {rounds >= ROUNDS_LIMIT && (
+          <Text color={WARN} wrap="truncate-end">{`⚠ ${t('warn.rounds', { n: rounds })}`}</Text>
+        )}
+        {(a.skills?.length ?? 0) > 0 && (
+          <Text color={SKILL_COLOR} dimColor wrap="truncate-end">{`✦ ${(a.skills ?? []).map(slotLabel).join(' · ')}`}</Text>
+        )}
+        {isOpen && (
+          <Box flexDirection="column" paddingLeft={2}>
+            {questions.map((question, i) => (
+              <Text key={`question-${a.id}-${i}`} color={ASK} wrap="wrap">
+                {`${i + 1}. ${question}`}
               </Text>
-            ),
-            meta,
-            isOpen,
-            () => toggle(a.id),
-          )}
-          {a.warn !== undefined && (
-            <Text color={WARN} wrap="truncate-end">{`⚠ ${a.warn}`}</Text>
-          )}
-          {a.bareReport !== undefined && (
-            <Text color={WARN} wrap="truncate-end">{`⚠ ${t('warn.bareReport')}`}</Text>
-          )}
-          {isOverTokens(a) && (
-            <Text color={WARN} wrap="truncate-end">{`⚠ ${t('warn.tokens', { n: Math.round(agentTokens(a) / 1000) })}`}</Text>
-          )}
-          {rounds >= ROUNDS_LIMIT && (
-            <Text color={WARN} wrap="truncate-end">{`⚠ ${t('warn.rounds', { n: rounds })}`}</Text>
-          )}
-          {(a.skills?.length ?? 0) > 0 && (
-            <Text color={SKILL_COLOR} dimColor wrap="truncate-end">{`✦ ${(a.skills ?? []).map(slotLabel).join(' · ')}`}</Text>
-          )}
-          {isOpen && (
-            <Box flexDirection="column" paddingLeft={2}>
-              {questions.map((question, i) => (
-                <Text key={`question-${a.id}-${i}`} color={ASK} wrap="wrap">
-                  {`${i + 1}. ${question}`}
-                </Text>
-              ))}
-              <Text wrap="wrap">{a.description}</Text>
-              <Text dimColor wrap="wrap">
-                {[
-                  asks ? t('ask.count', { n: questions.length }) : statusText(a.status),
-                  isRunning ? a.lastTool : undefined,
-                  tn(a.calls, 'agent.tools.one', 'agent.tools.other'),
-                  a.tokens === undefined || freshOf(a.tokens) === 0 ? undefined : t('tokens.count', { n: kilo(freshOf(a.tokens)) }),
-                ]
-                  .filter((part): part is string => part !== undefined && part !== '')
-                  .join(' · ')}
-              </Text>
-              <Text dimColor wrap="wrap">
-                {a.prompt}
-              </Text>
-              {a.tokens !== undefined && <Text dimColor wrap="wrap">{t('agent.tokens', { line: tokenLine(a.tokens) })}</Text>}
-              {a.endNote !== undefined && <Text dimColor wrap="wrap">{t('agent.end', { note: a.endNote })}</Text>}
-              {answer !== '' && (
-                <Box>
-                  <Button
-                    key={`report-${a.id}`}
-                    plain
-                    dimColor
-                    label={`${open.includes(`report-${a.id}`) ? '▾' : '▸'} ${t('agent.report')}`}
-                    onPress={() => toggle(`report-${a.id}`)}
-                  />
-                </Box>
-              )}
-              {answer !== '' && open.includes(`report-${a.id}`) && <Text wrap="wrap">{answer}</Text>}
-              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-                {/* Only the terminal draws the main view `$.ui.view` moves; the apps draw their own transcript and deny it. */}
-                {e.surface === 'terminal' && (
-                  <Button key={`view-${a.id}`} label={t('agent.view')} onPress={() => void viewAgent($, a.id)} />
-                )}
-                {answer !== '' && (
-                  <Button key={`copy-${a.id}`} label={t('agent.copy')} onPress={press => void copyText($, answer, press)} />
-                )}
+            ))}
+            <Text wrap="wrap">{a.description}</Text>
+            <Text dimColor wrap="wrap">
+              {[
+                asks ? t('ask.count', { n: questions.length }) : statusText(a.status),
+                isRunning ? a.lastTool : undefined,
+                tn(a.calls, 'agent.tools.one', 'agent.tools.other'),
+                a.tokens === undefined || freshOf(a.tokens) === 0 ? undefined : t('tokens.count', { n: kilo(freshOf(a.tokens)) }),
+              ]
+                .filter((part): part is string => part !== undefined && part !== '')
+                .join(' · ')}
+            </Text>
+            <Text dimColor wrap="wrap">
+              {a.prompt}
+            </Text>
+            {a.tokens !== undefined && <Text dimColor wrap="wrap">{t('agent.tokens', { line: tokenLine(a.tokens) })}</Text>}
+            {a.endNote !== undefined && <Text dimColor wrap="wrap">{t('agent.end', { note: a.endNote })}</Text>}
+            {answer !== '' && (
+              <Box>
+                <Button
+                  key={`report-${a.id}`}
+                  plain
+                  dimColor
+                  label={`${open.includes(`report-${a.id}`) ? '▾' : '▸'} ${t('agent.report')}`}
+                  onPress={() => toggle(`report-${a.id}`)}
+                />
               </Box>
+            )}
+            {answer !== '' && open.includes(`report-${a.id}`) && <Text wrap="wrap">{answer}</Text>}
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+              {/* Only the terminal draws the main view `$.ui.view` moves; the apps draw their own transcript and deny it. */}
+              {e.surface === 'terminal' && (
+                <Button key={`view-${a.id}`} label={t('agent.view')} onPress={() => void viewAgent($, a.id)} />
+              )}
+              {answer !== '' && (
+                <Button key={`copy-${a.id}`} label={t('agent.copy')} onPress={press => void copyText($, answer, press)} />
+              )}
             </Box>
-          )}
-        </Box>,
-      )
-    }
+          </Box>
+        )}
+      </Box>
+    )
+  }
+
+  /** The team's settings: delegation and each role's model and effort. */
+  const configRows = (): RenderChildren[] => {
     // The Agent tool's team paragraph is read when a session first draws the tool: a change waits for the next one.
     const config: RenderChildren[] = []
     config.push(
@@ -517,7 +584,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
           return (
             <Box key={`models-${role}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
               <Box width={ROLE_COLS} flexShrink={0}>
-                <Text color={LOOK[role].color}>{nameOf(role)}</Text>
+                <Text color={LOOK[role].color}>{roleName(role)}</Text>
               </Box>
               {/* The desktop app draws a button's label, so the label is the value itself: what the press changes. */}
               <Box width={MODEL_COLS} flexShrink={0}>
@@ -547,8 +614,118 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       </Box>,
     )
 
-    // The team's settings first, under the card's title; then what Claude and its agents do.
-    return [section(FOLD_CONFIG, t('section.config'), config), section(FOLD_ACTIONS, t('section.actions'), rows)]
+    return config
+  }
+
+  /** A row of small buttons choosing a card's sub-tab, the shown one pressed-looking; it wraps in a narrow pane. */
+  const subRow = <K extends keyof typeof subs>(card: K, ids: readonly (typeof subs)[K][], labelOf: (id: (typeof subs)[K]) => string) => (
+    <Box key={`subs-${card}`} flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">
+      {ids.map(id => (
+        <Button
+          key={`sub-${card}-${id}`}
+          {...(id === subs[card] ? { variant: 'primary' as const } : {})}
+          label={labelOf(id)}
+          onPress={() => void showSubTab($, card, id)}
+        />
+      ))}
+    </Box>
+  )
+
+  /** A Team sub-tab's name: its role capitalized, with ● while one runs, ?N while some ask, else its runs. */
+  const teamSubLabel = (id: TeamSub): string => {
+    if (id === 'all') return t('sub.team.all')
+    const name = roleName(id)
+    const mine = id === 'main' ? [] : squad.agents.filter(a => a.role === id)
+    const runs = squad.totals[id]?.runs ?? 0
+    const askingHere = mine.filter(isAsking).length
+    const badge =
+      (id === 'main' ? squad.main.status === 'working' : mine.some(a => a.status === 'running'))
+        ? '●'
+        : askingHere > 0
+          ? `?${askingHere}`
+          : runs > 0
+            ? String(runs)
+            : ''
+
+    return badge === '' ? name : `${name} ${badge}`
+  }
+
+  /** A Team sub-tab's one-line header: its model and effort, runs, tokens and rounds (Claude: its turns and tokens). */
+  const roleHeader = (id: Exclude<TeamSub, 'all'>) => {
+    const total = squad.totals[id] ?? { runs: 0, tokens: 0 }
+    const parts =
+      id === 'main'
+        ? [tn(total.runs, 'tokens.turns.one', 'tokens.turns.other'), t('tokens.count', { n: kilo(total.tokens) })]
+        : [
+            MODEL_LABEL[chosenModels[id].model],
+            chosenModels[id].effort,
+            tn(total.runs, 'team.role.runs.one', 'team.role.runs.other'),
+            t('tokens.count', { n: kilo(total.tokens) }),
+            tn(
+              squad.agents.filter(a => a.role === id).reduce((sum, a) => sum + (a.rounds ?? 0), 0),
+              'team.role.rounds.one',
+              'team.role.rounds.other',
+            ),
+          ]
+
+    return (
+      <Text key={`role-head-${id}`} wrap="wrap">
+        <Text color={LOOK[id].color} bold>
+          {roleName(id)}
+        </Text>
+        <Text dimColor>{` · ${parts.join(' · ')}`}</Text>
+      </Text>
+    )
+  }
+
+  /** The last notes on the team board, one line each: who posted it and what it says. */
+  const boardRows = (): RenderChildren => {
+    const notes: BoardNote[] = (squad.board ?? []).slice(-BOARD_SHOWN)
+
+    return (
+      <Box key="board-notes" flexDirection="column">
+        <Text bold>{t('team.board.title')}</Text>
+        {notes.length === 0 ? (
+          <Text dimColor>{t('team.board.empty')}</Text>
+        ) : (
+          notes.map(note => (
+            <Text key={`board-${note.id}`} wrap="truncate-end">
+              <Text dimColor>{`${note.author}: `}</Text>
+              {note.text}
+            </Text>
+          ))
+        )}
+      </Box>
+    )
+  }
+
+  /** The Team card: its sub-tabs, then everything (settings, timeline, board) or one role's header and rows. */
+  const teamBody = () => {
+    const row = subRow('team', TEAM_SUBS, teamSubLabel)
+    const sub = subs.team
+    if (sub === 'all') {
+      // The team's settings first, under the card's title; then what Claude and its agents do; then the board.
+      return [
+        row,
+        section(FOLD_CONFIG, t('section.config'), configRows()),
+        section(FOLD_ACTIONS, t('section.actions'), [mainRow(), ...recent.map(agentRow)]),
+        boardRows(),
+      ]
+    }
+    if (sub === 'main') return [row, roleHeader(sub), mainRow()]
+    const mine = [...squad.agents].reverse().filter(a => a.role === sub).slice(0, SHOWN_ROWS)
+
+    return [
+      row,
+      roleHeader(sub),
+      ...(mine.length === 0
+        ? [
+            <Text key="role-empty" dimColor wrap="wrap">
+              {t('team.role.empty', { role: roleName(sub) })}
+            </Text>,
+          ]
+        : mine.map(agentRow)),
+    ]
   }
 
   // ----------------------------------------------------- the skills
@@ -679,8 +856,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
             <Button
               key={`skills-choice-${i}`}
               {...(c.name === current ? { variant: 'primary' as const } : {})}
-              {...(heldElsewhere.has(c.name) ? { dimColor: true } : {})}
-              label={`${heldElsewhere.has(c.name) ? '✓ ' : ''}${slotLabel(c.name)}`}
+              {...(heldElsewhere.has(c.name) ? { dimColor: true } : isHiddenSkill(c.name, seenPlugins) ? { plain: true as const, dimColor: true } : {})}
+              label={`${heldElsewhere.has(c.name) ? '✓ ' : isHiddenSkill(c.name, seenPlugins) ? '○ ' : ''}${slotLabel(c.name)}`}
               onPress={() => (heldElsewhere.has(c.name) ? undefined : void choose($, c.name))}
             />
           ),
@@ -714,13 +891,20 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const skillTip = (name: string | null): Omit<Cell, 'cell'> => {
     if (name === null) return {}
     const off = offPluginOf(name, seenPlugins)
-    const detail = off !== undefined ? t('pack.off', { plugin: off.id }) : isMissing(name) ? t('skill.missing') : describe(name)
+    const detail = isHiddenSkill(name, seenPlugins)
+      ? t('pack.hidden')
+      : off !== undefined
+        ? t('pack.off', { plugin: off.id })
+        : isMissing(name)
+          ? t('skill.missing')
+          : describe(name)
 
     return detail === undefined ? { tip: name } : { tip: name, detail }
   }
-  /** A slot's label: its short name, flagged when the skill is gone. */
-  const skillLabel = (name: string): string =>
-    `${offPluginOf(name, seenPlugins) !== undefined ? '○ ' : isMissing(name) ? '⚠ ' : ''}${slotLabel(name)}`
+  /** A skill off here: its plugin is off, or skillOverrides hides it from the model. */
+  const isOff = (name: string): boolean => isHiddenSkill(name, seenPlugins) || offPluginOf(name, seenPlugins) !== undefined
+  /** A slot's label: its short name, flagged when the skill is off or gone. */
+  const skillLabel = (name: string): string => `${isOff(name) ? '○ ' : isMissing(name) ? '⚠ ' : ''}${slotLabel(name)}`
 
   /**
    * Eight loose slots in four rows of two, wide enough for a name. A press
@@ -817,31 +1001,65 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
             ? t('pack.emptyTip')
             : `${held.map(slotLabel).join(', ')}${missing > 0 ? ` · ${tn(missing, 'pack.missing.one', 'pack.missing.other')}` : ''}`,
       }
+      const zone = packZones[pack.id] ?? []
+      const zoneLine =
+        zone.length === 0 ? null : (
+          <Text key={`pack-zone-${i}`} dimColor wrap="truncate-end">
+            {t('pack.zone', { globs: zone.join(', ') })}
+          </Text>
+        )
       if (isEditingSkills) {
+        const edit = (
+          <Button
+            key={`pack-btn-${i}`}
+            {...hotkey}
+            label={`✎ ${name}`}
+            onPress={() => void showSkills($, { kind: 'pack', id: pack.id })}
+          />
+        )
+
         return {
-          cell: (
-            <Button
-              key={`pack-btn-${i}`}
-              {...hotkey}
-              label={`✎ ${name}`}
-              onPress={() => void showSkills($, { kind: 'pack', id: pack.id })}
-            />
-          ),
+          // Its zone in this project stays under it while editing.
+          cell:
+            zoneLine === null ? (
+              edit
+            ) : (
+              <Box key={`pack-cell-${i}`} flexDirection="column">
+                {edit}
+                {zoneLine}
+              </Box>
+            ),
           ...tip,
         }
       }
       const isPicked = packIds.includes(pack.id)
+      const about = pack.about ?? ''
+      const button = (
+        <Button
+          key={`pack-btn-${i}`}
+          {...hotkey}
+          {...(isPicked ? { variant: 'primary' as const } : {})}
+          label={`${isPicked ? '● ' : ''}${missing > 0 ? '⚠ ' : ''}${name} (${held.length})`}
+          onPress={() => void togglePack($, pack.id)}
+        />
+      )
 
       return {
-        cell: (
-          <Button
-            key={`pack-btn-${i}`}
-            {...hotkey}
-            {...(isPicked ? { variant: 'primary' as const } : {})}
-            label={`${isPicked ? '● ' : ''}${missing > 0 ? '⚠ ' : ''}${name} (${held.length})`}
-            onPress={() => void togglePack($, pack.id)}
-          />
-        ),
+        // What the pack is for, and its zone in this project, when it has them: one dim line each under it.
+        cell:
+          zone.length === 0 && about === '' ? (
+            button
+          ) : (
+            <Box key={`pack-cell-${i}`} flexDirection="column">
+              {button}
+              {about === '' ? null : (
+                <Text key={`pack-about-${i}`} dimColor wrap="truncate-end">
+                  {t('pack.about', { text: about })}
+                </Text>
+              )}
+              {zoneLine}
+            </Box>
+          ),
         ...tip,
       }
     })
@@ -873,8 +1091,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         />
         <Button
           key="skills-inactive"
-          {...(seenPlugins.off.length === 0 ? { plain: true as const, dimColor: true } : {})}
-          label={`${t('inactive.button')}${seenPlugins.off.length > 0 ? ` (${seenPlugins.off.length})` : ''}`}
+          {...(inactiveCount === 0 ? { plain: true as const, dimColor: true } : {})}
+          label={`${t('inactive.button')}${inactiveCount > 0 ? ` (${inactiveCount})` : ''}`}
           onPress={() => void showSkills($, { kind: 'inactive' })}
         />
       </Box>,
@@ -902,7 +1120,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         cell: (
           <Button
             key={`pack-slot-${i}`}
-            {...(name === null || offPluginOf(name, seenPlugins) !== undefined ? { plain: true as const, dimColor: true } : {})}
+            {...(name === null || isOff(name) ? { plain: true as const, dimColor: true } : {})}
             label={name === null ? '＋' : skillLabel(name)}
             onPress={() => void openPicker($, i, pack.id, name ?? undefined)}
           />
@@ -968,7 +1186,22 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
         </Box>
       ))
 
-  /** The Inactive pack: read-only, the skills of each plugin off here, grouped by plugin, each with Enable. */
+  /** The skills skillOverrides hides from the model, as one read-only group with how to turn one back on. */
+  const hiddenRows = (): RenderChildren[] =>
+    hiddenSkills.length === 0
+      ? []
+      : [
+          <Box key="inactive-hidden" flexDirection="column">
+            <Text bold wrap="wrap">{t('inactive.hiddenTitle')}</Text>
+            <Text dimColor wrap="wrap">{hiddenSkills.join(' · ')}</Text>
+            <Text dimColor wrap="wrap">{t('inactive.hiddenHint')}</Text>
+          </Box>,
+        ]
+
+  /**
+   * The Inactive pack: read-only, the skills of each plugin off here, grouped
+   * by plugin, each with Enable, then those skillOverrides hides, with no Enable.
+   */
   const inactiveBody = (): RenderChildren[] => [
     <Box key="inactive-head" flexDirection="column" rowGap="xs">
       <Box>
@@ -979,17 +1212,20 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     </Box>,
     ...(!seenPlugins.isRead
       ? [<Text key="inactive-wait" dimColor>{t('inactive.unread')}</Text>]
-      : seenPlugins.off.length === 0
+      : inactiveCount === 0
         ? [<Text key="inactive-none" dimColor>{t('inactive.none')}</Text>]
-        : seenPlugins.off.map(p => (
-            <Box key={`inactive-${p.id}`} flexDirection="column">
-              <Box flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
-                <Text bold wrap="wrap">{p.id}</Text>
-                <Button key={`inactive-enable-${p.id}`} label={t('enable.button')} onPress={() => void enablePlugin($, p.id, 'local')} />
+        : [
+            ...seenPlugins.off.map(p => (
+              <Box key={`inactive-${p.id}`} flexDirection="column">
+                <Box flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+                  <Text bold wrap="wrap">{p.id}</Text>
+                  <Button key={`inactive-enable-${p.id}`} label={t('enable.button')} onPress={() => void enablePlugin($, p.id, 'local')} />
+                </Box>
+                <Text dimColor wrap="wrap">{p.skills.map(slotLabel).join(' · ')}</Text>
               </Box>
-              <Text dimColor wrap="wrap">{p.skills.map(slotLabel).join(' · ')}</Text>
-            </Box>
-          ))),
+            )),
+            ...hiddenRows(),
+          ]),
   ]
 
   /** The skills tab: a picker while one is open, else the view it is on. */
@@ -1059,43 +1295,150 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
 
   // ------------------------------------------------------ the github
 
-  /** The Project tab: the setup files with a mark each, the skill plugins on and off here, and the setup. */
-  const projectBody = (): RenderChildren[] => {
+  /** The Project card's Summary: the setup on top, then where the files and plugins stand. */
+  const summaryRows = (): RenderChildren[] => [
+    <Text key="setup-title" bold>{t('project.setupTitle')}</Text>,
+    <Box key="setup-row" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+      <Text dimColor wrap="wrap">{t(`project.setup.${setupState.kind}`)}</Text>
+      <Button key="setup-again" label={t('project.setupAgain')} onPress={() => void runSetup($)} />
+    </Box>,
+    ...(setupFailure === '' ? [] : [<Text key="setup-failed" color={WARN} wrap="wrap">{setupFailure}</Text>]),
+    ...(paths.length === 0
+      ? []
+      : [
+          <Text key="summary-files" dimColor wrap="wrap">
+            {t('project.summary.files', { there: paths.filter(one => one.exists).length, all: paths.length })}
+          </Text>,
+        ]),
+    <Text key="summary-plugins" dimColor wrap="wrap">
+      {seenPlugins.isRead ? t('project.summary.plugins', { on: seenPlugins.on.length, off: seenPlugins.off.length }) : t('project.pluginsUnread')}
+    </Text>,
+  ]
+
+  /** The Project card's Files: one line each, its mark and name; unfolded, its link and plain path. */
+  const filesRows = (): RenderChildren[] => {
     const group = (id: 'global' | 'project' | 'store', title: string): RenderChildren[] => {
       const rows = paths.filter(one => one.group === id)
       if (rows.length === 0) return []
 
       return [
         <Text key={`paths-${id}`} bold>{title}</Text>,
-        ...rows.map(one => (
-          <Box key={`path-${one.path}`} flexDirection="column">
-            <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-              <Text color={one.exists ? BRAND[3] : WARN}>{one.exists ? `✓ ${t('project.there')}` : `✗ ${t('project.missing')}`}</Text>
-              <Link href={fileUrlOf(one.path)} label={one.path.split('/').pop() ?? one.path} />
+        ...rows.map(one => {
+          const fold = fileFold(one.path)
+          const isOpen = open.includes(fold)
+          const name = one.path.split('/').pop() ?? one.path
+
+          return (
+            <Box key={`path-${one.path}`} flexDirection="column">
+              <Box flexDirection="row" columnGap={1}>
+                <Box flexGrow={1} flexShrink={1}>
+                  <Text wrap="truncate-end">
+                    <Text color={one.exists ? BRAND[3] : WARN}>{one.exists ? `✓ ${t('project.there')}` : `✗ ${t('project.missing')}`}</Text>
+                    {` ${name}`}
+                  </Text>
+                </Box>
+                <Button key={`${fold}-x`} plain dimColor label={isOpen ? '▾' : '▸'} onPress={() => toggle(fold)} />
+              </Box>
+              {isOpen && (
+                <Box flexDirection="column" paddingLeft={2}>
+                  <Link href={fileUrlOf(one.path)} label={name} />
+                  <Text dimColor wrap="wrap">{one.path}</Text>
+                </Box>
+              )}
             </Box>
-            <Text dimColor wrap="wrap">{one.path}</Text>
-          </Box>
-        )),
+          )
+        }),
       ]
     }
-    const list = (ids: readonly string[]): string => (ids.length === 0 ? t('project.pluginsNone') : ids.join(', '))
 
     return [
       ...group('global', t('project.global')),
       ...group('project', t('project.here')),
       ...group('store', t('project.store')),
       <Text key="paths-hint" dimColor wrap="wrap">{t('project.copyHint')}</Text>,
-      <Text key="plugins-on-title" bold>{t('project.pluginsOn')}</Text>,
-      <Text key="plugins-on" dimColor wrap="wrap">{seenPlugins.isRead ? list(seenPlugins.on) : t('project.pluginsUnread')}</Text>,
-      <Text key="plugins-off-title" bold>{t('project.pluginsOff')}</Text>,
-      <Text key="plugins-off" dimColor wrap="wrap">{seenPlugins.isRead ? list(seenPlugins.off.map(p => p.id)) : t('project.pluginsUnread')}</Text>,
-      <Text key="setup-title" bold>{t('project.setupTitle')}</Text>,
-      <Box key="setup-row" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
-        <Text dimColor wrap="wrap">{t(`project.setup.${setupState.kind}`)}</Text>
-        <Button key="setup-again" label={t('project.setupAgain')} onPress={() => void runSetup($)} />
-      </Box>,
-      ...(setupFailure === '' ? [] : [<Text key="setup-failed" color={WARN} wrap="wrap">{setupFailure}</Text>]),
     ]
+  }
+
+  /** The Project card's Plugins: one per line, its skills and on or off; an off one also names the packs' skills it costs. */
+  const pluginRows = (): RenderChildren[] => {
+    if (!seenPlugins.isRead) return [<Text key="plugins-unread" dimColor wrap="wrap">{t('project.pluginsUnread')}</Text>]
+    if (seenPlugins.on.length + seenPlugins.off.length === 0) return [<Text key="plugins-none" dimColor wrap="wrap">{t('project.pluginsEmpty')}</Text>]
+    const packSkills = new Set(packList.flatMap(p => (p === null ? [] : p.skills)))
+    /** An on plugin's skills, counted from the session's list once it is known: theirs are named `<plugin>:<skill>`. */
+    const countOf = (id: string): number | undefined => {
+      if (choiceList.length === 0) return undefined
+      const prefix = `${id.split('@')[0] ?? id}:`
+
+      return choiceList.filter(c => c.name.startsWith(prefix)).length
+    }
+    const pluginLine = (id: string, count: number | undefined, isOn: boolean) => (
+      <Text key={`plugin-${id}`} wrap="wrap">
+        <Text color={isOn ? BRAND[3] : WARN}>{isOn ? '● ' : '○ '}</Text>
+        {id}
+        <Text dimColor>
+          {` · ${[count === undefined ? undefined : tn(count, 'project.plugin.skills.one', 'project.plugin.skills.other'), t(isOn ? 'project.plugin.on' : 'project.plugin.off')]
+            .filter((part): part is string => part !== undefined)
+            .join(' · ')}`}
+        </Text>
+      </Text>
+    )
+
+    return [
+      ...seenPlugins.on.map(id => pluginLine(id, countOf(id), true)),
+      ...seenPlugins.off.map(p => {
+        const lost = p.skills.filter(name => packSkills.has(name))
+
+        return (
+          <Box key={`plugin-off-${p.id}`} flexDirection="column">
+            {pluginLine(p.id, p.skills.length, false)}
+            {lost.length > 0 && (
+              <Box paddingLeft={2}>
+                <Text color={WARN} wrap="wrap">{t('project.plugin.packs', { skills: lost.map(slotLabel).join(', ') })}</Text>
+              </Box>
+            )}
+          </Box>
+        )
+      }),
+    ]
+  }
+
+  /** The Project card's Session: the context, compactions, auto-compaction, the last handover, and the strip's controls. */
+  const sessionRows = (): RenderChildren[] => {
+    const ctx = u.context
+    const controls = [compactButton('session-'), handoverOffer('session-')].filter(one => one !== null)
+
+    return [
+      <Text key="session-context" wrap="wrap">
+        {ctx === undefined
+          ? t('session.context.unknown')
+          : t('session.context', {
+              percent: ctx.percent === undefined ? '--' : percentText(ctx.percent),
+              used: ctx.tokens === undefined ? '--' : roundTokens(ctx.tokens),
+              limit: roundTokens(ctx.limit?.tokens ?? ctx.window),
+            })}
+      </Text>,
+      <Text key="session-compactions" dimColor wrap="wrap">{t('session.compactions', { n: counted.compactions })}</Text>,
+      <Text key="session-auto" dimColor wrap="wrap">{t(isAutoCompact ? 'session.autoCompact.on' : 'session.autoCompact.off')}</Text>,
+      <Text key="session-handover" dimColor wrap="wrap">
+        {handover === undefined
+          ? t('session.handover.none')
+          : t(handover.delivered ? 'session.handover.delivered' : 'session.handover.waiting', { when: resetClock(handover.at, at) ?? '' })}
+      </Text>,
+      <Box key="session-controls" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap="xs">
+        {controls}
+      </Box>,
+    ]
+  }
+
+  /** The Project card: its sub-tabs, then the shown one. */
+  const projectBody = (): RenderChildren[] => {
+    const row = subRow('project', PROJECT_SUBS, id => t(`sub.project.${id}`))
+    const sub = subs.project
+    if (sub === 'files') return [row, ...filesRows()]
+    if (sub === 'plugins') return [row, ...pluginRows()]
+    if (sub === 'session') return [row, ...sessionRows()]
+
+    return [row, ...summaryRows()]
   }
 
   const githubBody = () => {
@@ -1428,6 +1771,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       )
     }
 
+    // 4. What the kit cost and what the team saved, both estimates, with the method said in one line.
+    const coordination = counted.coordination ?? 0
+    const hasTeam = Object.keys(counted.team ?? {}).length > 0
+    if (coordination > 0 || hasTeam) {
+      const savings = savingsOf(counted)
+      rows.push(
+        <Box key="usage-savings" flexDirection="column">
+          {heading('usage-savings-h', t('usage.savings'))}
+          {hasTeam && <Text wrap="wrap">{t('usage.savings.line', savingsTexts(savings))}</Text>}
+          {coordination > 0 && stat('usage-coordination', t('usage.coordination'), `≈ ${kilo(coordination)}`)}
+          {hasTeam && <Text dimColor wrap="wrap">{t('usage.savings.method', { date: savings.priceTableDate })}</Text>}
+        </Box>,
+      )
+    }
+
     return rows
   }
 
@@ -1541,7 +1899,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
                 color={asks ? ASK : slot.agent?.status === 'running' ? LOOK[slot.role].color : undefined}
                 dimColor={!asks && slot.agent?.status !== 'running'}
               >
-                {slot.agent?.status === 'running' ? '[•_•]' : asks ? '[•_•]?' : '[-_-]'} {nameOf(slot.role)}
+                {slot.agent?.status === 'running' ? '[•_•]' : asks ? '[•_•]?' : '[-_-]'} {roleName(slot.role)}
                 {slot.running > 1 ? ` ×${slot.running}` : ''}
               </Text>
             )
@@ -1554,11 +1912,18 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
 
   // Desktop, editor and mobile all carry Svg; only the terminal lacks it.
   const { Svg } = $.ui.resolve(e) as Elements['desktop']
-  // Ask for more width than the body has: the surface's height cap decides
-  // the drawn size, and a smaller ask would bind first and shrink it.
-  const width = Math.max(320, Math.round(e.props.bodyColumns * 16))
+  // The drawing is its images: the header (title and usage), Claude, the wires and a slot each. Each is
+  // its own Svg, so an agent's change redraws that agent's image alone and the others' animations run on.
+  const drawing = teamDrawing(squad, at, u, isMotionOn)
+  // An agent's image keeps its size; the header and the wires take theirs up to the pane's width.
+  const leaf = (one: Leaf, isFixed: boolean) =>
+    isFixed ? (
+      <Svg key={one.key} source={one.source} alt={one.alt} width={one.width} height={one.height} />
+    ) : (
+      <Svg key={one.key} source={one.source} alt={one.alt} />
+    )
 
-  // The drawing is a plain image, not an interactive frame: a frame keeps the
+  // Each image is plain, not an interactive frame: a frame keeps the
   // wheel to itself, so the pane would not scroll with the pointer over it.
   // Its SMIL animation still runs; what the frame's tooltips said, a card
   // under the pointer says instead.
@@ -1571,33 +1936,42 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     <Box flexDirection="column" rowGap="sm" paddingX={1} paddingY="xs">
       <Box key="drawing" flexDirection="row" columnGap={1} alignItems="flex-start">
         {toggles('column')}
-        <Box key="drawing-art" flexDirection="column" flexGrow={1} flexShrink={1}>
-          <Svg
-            source={drawTeam(squad, at, u)}
-            alt={t('alt.drawing', { title: branding.title, usage: usageAlt(u) })}
-            width={width}
-          />
-          {tips.length > 0 && (
-            <Box
-              position="absolute"
-              bottom={0}
-              right={0}
-              width={tipWidth}
-              display="none"
-              hover={{ display: 'flex' }}
-              flexDirection="column"
-              borderStyle="round"
-              borderColor={CONTEXT_COLOR}
-              backgroundColor="#1b1726"
-              paddingX={1}
-            >
-              {tips.map((tip, i) => (
-                <Text key={`drawing-tip-${i}`} dimColor={i > 0} wrap="wrap">
-                  {tip}
-                </Text>
-              ))}
-            </Box>
-          )}
+        <Box key="drawing-art" flexDirection="column" flexGrow={1} flexShrink={1} alignItems="center">
+          <Box key="drawing-top" flexDirection="column">
+            {leaf(drawing.header, false)}
+            {tips.length > 0 && (
+              <Box
+                position="absolute"
+                bottom={0}
+                right={0}
+                width={tipWidth}
+                display="none"
+                hover={{ display: 'flex' }}
+                flexDirection="column"
+                borderStyle="round"
+                borderColor={CONTEXT_COLOR}
+                backgroundColor="#1b1726"
+                paddingX={1}
+              >
+                {tips.map((tip, i) => (
+                  <Text key={`drawing-tip-${i}`} dimColor={i > 0} wrap="wrap">
+                    {tip}
+                  </Text>
+                ))}
+              </Box>
+            )}
+          </Box>
+          {/* Claude between a blank as wide as the clock and the clock, so it stays centred over the wires; a narrow pane wraps the row. */}
+          <Box key="drawing-lead-row" flexDirection="row" flexWrap="wrap" justifyContent="center">
+            <Svg key="drawing-spacer" source={SPACER.source} alt="" width={SPACER.width} height={SPACER.height} />
+            {leaf(drawing.lead, true)}
+            {leaf(clockLeaf(at), true)}
+          </Box>
+          {leaf(drawing.wires, false)}
+          {/* A narrow pane wraps the slots onto a second row; the wires then no longer meet them. */}
+          <Box key="drawing-slots" flexDirection="row" flexWrap="wrap" justifyContent="center">
+            {drawing.slots.map(one => leaf(one, true))}
+          </Box>
         </Box>
       </Box>
       {cards}

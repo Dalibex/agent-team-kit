@@ -61,8 +61,37 @@ export type AgentRow = {
    * `told`; cleared when it is woken again.
    */
   bareReport?: 'pending' | 'told'
+  /** Set by a SendMessage that opens a new step ("New step…"): its next wake is not a fix round; cleared by that wake. */
+  newStep?: true
+  /** How many times it was woken again, whatever the reason: fix rounds, new steps and answers to its questions. */
+  continued?: number
   /** Set once the main session's prompt said this agent passed the token mark. */
   tokensTold?: true
+  /** The paths its brief named, relative to the project root and in lower case; set at a new spawn. */
+  paths?: string[]
+  /** The files it edited or wrote, relative to the project root and in lower case, the newest last; bounded. */
+  edited?: string[]
+  /** The clashes it was already told of, as `<other agent id>|<path>`: each pair is said once. */
+  clashTold?: string[]
+  /** The ids of the board notes it already received, or that were on the board when it was spawned. */
+  boardSeen?: number[]
+  /** The main session's context, in tokens, as last measured when it was spawned: what the savings estimate's isolation term reads. */
+  mainContext?: number
+}
+
+/** One note on the team board: what Claude or a team agent posted for the agents working on the same paths. */
+export type BoardNote = {
+  /** Counts up through the session: what an agent's `boardSeen` holds. */
+  id: number
+  at: number
+  /** Who posted it, as the model reads it: `claude`, or the agent's role and id. */
+  author: string
+  /** The posting agent's id; absent for Claude. A note never goes back to its author. */
+  authorId?: string
+  /** One line, up to the board's limit. */
+  text: string
+  /** Relative to the project root, in lower case; empty for every running agent. */
+  paths: string[]
 }
 
 /** What the session log already holds, so a later entry (after /clear or a resume, the process living on) repeats nothing. */
@@ -145,13 +174,33 @@ export type MainLoop = {
   edited?: string[]
   /** Whether Claude sent the explorer this turn. */
   hasAskedExplorer: boolean
+  /** Whether the main session was told this turn that it edits with none of the picked packs' skills loaded. */
+  skillsTold?: boolean
+  /** Whether the main session was told this turn that it reads too much without the explorer. */
+  readsTold?: boolean
   /** What the last finished turn used. */
   lastTokens?: Tokens
   /** Why the API cut the last turn short, in words; cleared when the next turn starts. */
   apiError?: string
+  /** When that error came, set and cleared with it; the shake is timed from it. Absent in an older state: the turn's end stands in. */
+  apiErrorAt?: number
   /** The skills Claude loaded with the Skill tool in this turn (the last one, while idle). */
   skills?: string[]
+  /**
+   * When a tool call last changed Claude's picture: the kind of its tool, or
+   * its reading past the limit. The drawing times Claude's image from it.
+   */
+  toolSince?: number
 }
+
+/**
+ * The team's last rest: when it came to rest (a quiet minute with nothing
+ * live), and the first activity after it once it woke. The drawing eases the
+ * figures into their still poses from `at` and back into motion from `wokeAt`.
+ * `after` is the wake before this rest, when there was one: the loops the
+ * figures ease out of ran from it.
+ */
+export type Rest = { at: number; wokeAt?: number; after?: number }
 
 /** One role's runs this session and the fresh tokens they used (cache reads left out). */
 export type RoleTotal = { runs: number; tokens: number }
@@ -170,6 +219,16 @@ export type Team = {
   totals: Partial<Record<Role, RoleTotal>>
   /** The skills the main session loaded in this conversation, each once, the newest last; kept across turns, cleared by /clear. */
   loaded?: string[]
+  /** The team board's notes, the newest last; bounded. */
+  board?: BoardNote[]
+  /** The ids of the agents' board notes the main session already received; kept here, as a turn's start resets `main`. */
+  mainBoardSeen?: number[]
+  /** The last note id a /clear swept off the board: new notes count on from it, so no agent's `boardSeen` mistakes one for an old one. */
+  boardLastId?: number
+  /** When the last /clear ran: the handoff only quotes agents that started after it. */
+  handoffSince?: number
+  /** The team's last rest, for the drawing; absent until it first comes to rest. A /clear keeps it, as it keeps the rows it is timed from. */
+  rest?: Rest
 }
 
 /** One rate-limit window: five_hour, seven_day or a gateway's spend_limit. */
@@ -204,6 +263,8 @@ export type Usage = {
   context?: { percent?: number; tokens?: number; window: number; limit?: ContextLimit }
   /** The five-hour window's readings, kept across sessions. */
   trail?: Trail
+  /** When a compaction last cleared the context figures with no new reading: the header changed then. */
+  forgotAt?: number
 }
 
 /** What the context is measured against when it is less than the model's window: where auto-compaction runs, or a compaction window. */
@@ -283,6 +344,8 @@ declare module 'claude-code' {
       git: Shaped<GitInfo>
       /** The tab shown under the drawing; kept in `$.store` across sessions. */
       tab: 'team' | 'skills' | 'jobs' | 'github' | 'usage' | 'project'
+      /** The sub-tab each of the Project and Team cards shows; kept in `$.store` across sessions. */
+      subTabs: SubTabs
       /** The eight skill slots, a slash command's name or null; mirrored in `$.store`, so global. */
       slots: (string | null)[]
       /** The slot skills picked: every prompt the person sends carries them until they are unpicked. */
@@ -291,6 +354,8 @@ declare module 'claude-code' {
       packs: (Pack | null)[]
       /** The ids of the packs picked: every prompt offers their skills until they are unpicked. */
       armedPacks: string[]
+      /** This project's pack zones, by pack id: kept in `$.store` per project (`packZones`), set with the pack tool. */
+      zones: PackZones
       /** The session's project, as the picks are kept by: its folder, normalised; '' before the start. */
       project: string
       /** The session's folder as the engine gave it, for the team's briefs; '' before the start. */
@@ -317,6 +382,8 @@ declare module 'claude-code' {
       soundOn: boolean
       /** Whether the pane raises system notifications; kept in `$.store` across sessions. */
       notifyOn: boolean
+      /** Whether the drawing moves; off, each agent holds a still pose. Kept in `$.store` across sessions. */
+      motionOn: boolean
       /** True while "Update now" runs: the chip shows it and a second press does nothing. */
       updating: boolean
       /** The installed skill plugins, on and off here; read after the start and after an enable. */
@@ -337,6 +404,12 @@ declare module 'claude-code' {
       skillKinds: Record<string, 'fork' | 'inline'>
       /** The Project tab's files, read when the tab opens. */
       configPaths: ConfigPath[]
+      /** The kit's auto-compaction guard: one per person's prompt, and none while the last one left the context amber. */
+      autoCompact: AutoCompactGuard
+      /** The new session with handover the pane offers; null when none is offered or the person said Not now. */
+      proposal: Proposal | null
+      /** The press asked Claude for its handover (`asked`), Claude saved it (`saved`: /clear at the next idle), or neither (`none`). */
+      handoverPending: HandoverPending
     }
   }
 }
@@ -353,6 +426,15 @@ export type ModelChoice = { model: TeamModel; effort: TeamEffort }
 /** The four roles of the team's own agents. */
 export type TeamRole = 'explorer' | 'implementer' | 'tester' | 'reviewer'
 
+/** The Project card's sub-tabs. */
+export type ProjectSub = 'summary' | 'files' | 'plugins' | 'session'
+
+/** The Team card's sub-tabs: everything, Claude's own row, or one team role. */
+export type TeamSub = 'all' | 'main' | TeamRole
+
+/** The sub-tab each card with sub-tabs shows. */
+export type SubTabs = { project: ProjectSub; team: TeamSub }
+
 /** The team roles' choices, each one of the four. */
 export type TeamModels = Record<TeamRole, ModelChoice>
 
@@ -367,7 +449,15 @@ export type Pack = {
   name: string
   /** Its skills, slash command names in the order they were put in; no empty slots, at most PACK_SIZE. */
   skills: string[]
+  /** What the pack is for, one line of up to PACK_ABOUT_MAX characters; absent until set. */
+  about?: string
 }
+
+/** One project's pack zones: by pack id, the globs (relative to the project root) its skills cover. */
+export type PackZones = Record<string, string[]>
+
+/** Every project's pack zones, by project key (`projectKeyOf`): the `packZones` store key. */
+export type ZoneBook = Record<string, PackZones>
 
 /** The picks of one project, kept across sessions. */
 export type ArmedEntry = {
@@ -396,8 +486,12 @@ export type SkillView = { kind: 'packs' } | { kind: 'loose' } | { kind: 'inactiv
 /** A plugin off for this session, with the skills its files hold, each as the Skill tool would name it (`plugin:skill`). */
 export type OffPlugin = { id: string; name: string; skills: string[] }
 
-/** What the pane knows of the installed plugins that carry skills, on and off here; `isRead` false until it was read. */
-export type PluginsSeen = { isRead: boolean; on: string[]; off: OffPlugin[] }
+/**
+ * What the pane knows of the installed plugins that carry skills, on and off
+ * here, and the skills `skillOverrides` hides from the model (`hidden`, absent
+ * in a store written before it); `isRead` false until it was read.
+ */
+export type PluginsSeen = { isRead: boolean; on: string[]; off: OffPlugin[]; hidden?: string[] }
 
 /** Where `claude plugin enable` turns a plugin on. */
 export type EnableScope = 'local' | 'user'
@@ -407,6 +501,27 @@ export type EnableAsk = { plugin: string; scope: EnableScope; state: 'asked' | '
 
 /** One file or folder of the Project tab, and whether it is there. */
 export type ConfigPath = { group: 'global' | 'project' | 'store'; path: string; exists: boolean }
+
+/**
+ * The kit's auto-compaction guard: `isDone` once it compacted since the
+ * person's last prompt; `isChecking` until the next measurement after a kit
+ * compaction that stood; `isStuck` when that measurement was still amber or red,
+ * until a later prompt of the person's; `isRedDeclined` once the person
+ * answered Not now to a red offer, until their next prompt.
+ */
+export type AutoCompactGuard = { isDone: boolean; isChecking: boolean; isStuck: boolean; isRedDeclined?: boolean }
+
+/** Where the press's request for Claude's handover stands. */
+export type HandoverPending = 'none' | 'asked' | 'saved'
+
+/** Why the pane offers a new session with a handover: the context reached red, or Claude saw a change of topic. */
+export type HandoverReason = 'red' | 'topic'
+
+/** The pane's offer of a new session with a handover, from `at`. */
+export type Proposal = { reason: HandoverReason; at: number }
+
+/** One project's last handover file: where it is, when it was written and whether a new conversation got it. */
+export type HandoverRecord = { path: string; at: number; delivered: boolean }
 
 /** Where a project's setup stands: not read yet, never set up, changed since, set up, or the change dismissed. */
 export type SetupState = { kind: 'unknown' } | { kind: 'new' | 'changed' | 'done' | 'dismissed'; fingerprint: string; at?: number }
@@ -454,4 +569,32 @@ export type Stats = {
   tools: Record<string, { tokens: number; calls: number }>
   /** The three most expensive main turns, biggest first. */
   top: TurnStat[]
+  /** Every turn's tokens by the model that ran it, agents' included: what the session's cost is priced from. */
+  byModel?: Record<string, Tokens>
+  /** The model of Claude's own last turn. */
+  mainModel?: string
+  /** Tokens the kit itself injected (briefs' team context, notes on tool results and prompts, board posts), estimated: length / 4. */
+  coordination?: number
+  /** The team agents' work so far, by agent id; bounded. */
+  team?: Record<string, TeamRun>
+}
+
+/** One team agent's work across its rounds, as the savings estimate reads it. */
+export type TeamRun = {
+  model?: string
+  tokens: Tokens
+  /** Its tool calls, all rounds. */
+  calls: number
+  /** The main session's context, in tokens, when it was spawned. */
+  mainContext?: number
+}
+
+/** What the team saved against the main loop doing it all on Opus, estimated; negative when the kit cost more. */
+export type Savings = {
+  /** Share of what the session would have cost without the team, as a whole or one-decimal percentage; null when that cost is not above zero, so no share can be said. */
+  percent: number | null
+  tokens: number
+  usd: number
+  /** When the price table was taken, `YYYY-MM`. */
+  priceTableDate: string
 }

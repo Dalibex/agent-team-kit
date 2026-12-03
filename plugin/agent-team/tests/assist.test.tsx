@@ -45,7 +45,7 @@ test('the pack tool is registered at session start with a short description and 
   const tool = world.tools.find(one => one.name === 'skill_packs')
   expect(tool).toBeDefined()
   expect((tool?.description ?? '').length).toBeLessThan(400)
-  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","delete","enable"]')
+  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","delete","enable","zone","about"]')
 })
 
 test('the pack tool creates, lists, adds, removes, sets, renames and deletes packs in the store the pane reads', async ($, on) => {
@@ -267,7 +267,8 @@ test('the prompt carries a context line from amber (85 %) and another from red (
   await measureContext($, 96)
   await ask($, 'tres')
   expect(world.submitted.at(-1)?.context).toEqual([
-    'Context at 96% (red): propose ending the session with a handover summary (decisions, current state, what is pending).',
+    'Context at 96% (red): write a handover with mcp__agent-team__handover (load it with ToolSearch): decisions, current state, what is pending; ' +
+      'the pane then offers the user a new session that receives it.',
   ])
   // it rides on every prompt while the context stays there
   await ask($, 'cuatro')
@@ -448,7 +449,8 @@ test('the packs go whole with the first prompt, then by name, and whole again wh
   expect(world.submitted.at(-1)?.context?.[0]).toContain('  - "code-review": Reviews')
   await ask($, 'dos')
   expect(world.submitted.at(-1)?.context).toEqual([
-    'Skill packs still picked: "Web" (their skills and the loading rule are listed earlier in this conversation).',
+    'Skill packs still picked: "Web" (Reviews; Design). Before your first tool call this turn, load with the Skill tool the skills of these packs ' +
+      'that fit this request and are not loaded yet (their list is earlier in this conversation).',
   ])
   // a skill taken out of the pack: the whole text again, then the short line
   await packTool($, { action: 'remove', pack: 'p1', skills: ['code-review'] })
@@ -477,4 +479,96 @@ test('a /clear sends the packs whole again', async ($, on) => {
   await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
   await ask($, 'tres')
   expect(world.submitted.at(-1)?.context?.[0]).toContain('When the request falls in a pack')
+})
+
+// ------------------------------------------------------------ the model is told when it works without the picked skills
+
+/** What a tool call answered the model with as extra context. */
+const contextOf = async ($: Engine, call: Record<string, unknown>): Promise<string[]> =>
+  ((await $.tool.call(call as never)) as { context?: string[] }).context ?? []
+
+test('an edit with a pack picked and none of its skills loaded carries one line, once a turn', async ($, on) => {
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  const line = "agent-team: editing /src/a.ts with none of the picked packs' skills loaded; load those that fit before more edits."
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([line])
+  expect(await contextOf($, { tool: 'Write', file_path: '/src/b.ts' })).toEqual([])
+  // a new turn says it again
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'NotebookEdit', notebook_path: '/src/n.ipynb' })).toEqual([expect.stringContaining('editing /src/n.ipynb')])
+  // a skill of the pack loaded in this conversation keeps it quiet
+  await $.turn.start({ text: 'tres', turnId: 't3' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test('an edit says nothing when no pack is picked', async ($, on) => {
+  const world = boot(on)
+  world.commands = COMMANDS as never
+  await start($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test('a subagent editing is not told about the picked packs', async ($, on) => {
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await ask($, 'uno')
+  await spawn($, 'a1', 'agent-team:implementer')
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts', agentId: 'a1' })).toEqual([])
+})
+
+// ------------------------------------------------------------ the model is told when it reads too much
+
+test('the sixth file read this turn without the explorer carries one line, once a turn', async ($, on) => {
+  boot(on)
+  await start($)
+  await $.turn.start({ text: 'look', turnId: 't1' } as never)
+  for (const n of [1, 2, 3, 4, 5]) expect(await contextOf($, { tool: 'Read', file_path: `/src/f${n}.ts` })).toEqual([])
+  expect(await contextOf($, { tool: 'Read', file_path: '/src/f6.ts' })).toEqual([
+    'agent-team: 6 files read this turn without the explorer; the team rules say to send the explorer when an answer needs more than 5 files.',
+  ])
+  expect(await contextOf($, { tool: 'Read', file_path: '/src/f7.ts' })).toEqual([])
+  // reads start over each turn
+  await $.turn.start({ text: 'again', turnId: 't2' } as never)
+  for (const n of [1, 2, 3, 4, 5]) expect(await contextOf($, { tool: 'Read', file_path: `/src/g${n}.ts` })).toEqual([])
+  expect(await contextOf($, { tool: 'Read', file_path: '/src/g6.ts' })).toEqual([expect.stringContaining('6 files read this turn')])
+})
+
+test('reading past the limit is quiet once the explorer was sent', async ($, on) => {
+  boot(on)
+  await start($)
+  await $.turn.start({ text: 'look', turnId: 't1' } as never)
+  await spawn($, 'a1', 'agent-team:explorer')
+  for (const n of [1, 2, 3, 4, 5, 6, 7]) expect(await contextOf($, { tool: 'Read', file_path: `/src/f${n}.ts` })).toEqual([])
+})
+
+// ------------------------------------------------------------ a refused call carries no note and spends no turn's line
+
+test('a refused read or edit carries no note and leaves its line for the next call', async ($, on) => {
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  world.toolResult = () => ({ deny: 'no' }) as never
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+  world.toolResult = undefined
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([expect.stringContaining('editing /src/a.ts')])
+
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  for (const n of [1, 2, 3, 4, 5]) await contextOf($, { tool: 'Read', file_path: `/src/f${n}.ts` })
+  world.toolResult = () => ({ deny: 'no' }) as never
+  expect(await contextOf($, { tool: 'Read', file_path: '/src/f6.ts' })).toEqual([])
+  world.toolResult = undefined
+  expect(await contextOf($, { tool: 'Read', file_path: '/src/f7.ts' })).toEqual([expect.stringContaining('files read this turn')])
+})
+
+test('the full pack note tells the model to load before its first tool call', () => {
+  expect(packContext([{ name: 'Web', skills: ['a'] }] as never)).toContain('Do it before your first tool call this turn.')
 })

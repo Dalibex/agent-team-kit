@@ -66,6 +66,13 @@ the task.
   it. A report without the command's output is not verified.
 - Tell me in one line what each agent did.`
 
+/** The Briefs rule 0.10.2 added: the text shipped from 0.8.5 to 0.10.1 is RULES_TEXT without it. */
+const TESTS_FIRST_RULE = `Before briefing a change to existing behaviour or a design-heavy step, have
+the explorer list the tests that pin the current behaviour, and put them in
+the brief.
+
+`
+
 /** The rules, as the model reads them. */
 export const RULES_TEXT = `## Agent team
 
@@ -114,7 +121,7 @@ under these headings:
 - **Done when**: the observable result and the check to run.
 - **Limits**: what not to touch; never commit or push.
 
-The plugin adds a \`<team-context>\` block with the project, its branch and the
+${TESTS_FIRST_RULE}The plugin adds a \`<team-context>\` block with the project, its branch and the
 skills I have picked in the pane. Name in the brief the ones that matter for
 the task.
 
@@ -155,7 +162,7 @@ export type MarkersWhy = 'noEnd' | 'noStart' | 'duplicated' | 'reversed'
 export type RulesFound = { kind: 'none' } | { kind: 'block'; from: number; to: number } | { kind: 'malformed'; why: MarkersWhy }
 
 /** The texts this plugin shipped before the current one: a block holding one of them is the plugin's own, not the person's. */
-export const SHIPPED_BEFORE: readonly string[] = [RULES_0_8_4, RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:')]
+export const SHIPPED_BEFORE: readonly string[] = [RULES_0_8_4, RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:'), RULES_TEXT.replace(TESTS_FIRST_RULE, '')]
 
 /** One line of a text: where it starts, where its content ends (line break excluded) and the content. */
 type Line = { from: number; to: number; body: string }

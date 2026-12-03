@@ -1,8 +1,9 @@
 // Everything that acts through `$`: the pane's writes, git and gh, sounds, notices and the skill slots.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, SessionMeasureInput, UiPressArgument } from 'claude-code'
-import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail } from '../types'
+import type { EngineInterface, SessionMeasureInput, Timer, UiPressArgument } from 'claude-code'
+import { EDGE_MIN_MS, edgeToArm, nextEdgeOf, restMarkOf } from './state'
+import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, PackZones, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail, ZoneBook } from '../types'
 import { ciFinished, opsOf, readGit } from './github'
 import { classify, progressOf } from './jobs'
 import { contextLimitOf, contextOfUsage, extendTrail, newWarnings, pruneWarned, resetText, trailFrom, usageOf, windowName } from './usage'
@@ -11,11 +12,18 @@ import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT 
 import type { UpdateRecord } from './update'
 import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
-import { NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
+import type { HandoverReason, HandoverRecord } from '../types'
+import { handoverRequest, NO_PENDING } from './state'
+import { withoutPackZones } from './state'
+import { handoverBookFrom, handoverContext, handoverFile, handoverFileNameOf, HANDOVER_DIR, HANDOVER_FRESH_MS, HANDOVER_KEY, NO_GUARD, NO_PROPOSAL, withHandover } from './state'
+import { contextLevelOf, percentText } from './usage'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
+import type { SubTabs } from '../types'
+import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -24,12 +32,14 @@ const expanded = atom({ plugin: 'agent-team', key: 'expanded' } as const, NO_IDS
 const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { shape: USAGE_SHAPE })
 const git = atom({ plugin: 'agent-team', key: 'git' } as const, NO_GIT, { shape: GIT_SHAPE })
 const tab = atom({ plugin: 'agent-team', key: 'tab' } as const, FIRST_TAB)
+const subTabs = atom({ plugin: 'agent-team', key: 'subTabs' } as const, FIRST_SUB_TABS)
 const slots = atom({ plugin: 'agent-team', key: 'slots' } as const, NO_SLOTS)
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOICES)
 const picker = atom({ plugin: 'agent-team', key: 'picker' } as const, NO_PICKER)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
+const zones = atom({ plugin: 'agent-team', key: 'zones' } as const, NO_ZONES)
 const project = atom({ plugin: 'agent-team', key: 'project' } as const, '')
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
 const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, true)
@@ -38,6 +48,7 @@ const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_U
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
+const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
@@ -47,6 +58,9 @@ const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, fals
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
 const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
+const autoCompactGuard = atom({ plugin: 'agent-team', key: 'autoCompact' } as const, NO_GUARD)
+const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
+const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 
 /** Pins one line under the prompt with what is alive; clears it when idle. */
 export async function refreshStatus($: EngineInterface): Promise<void> {
@@ -307,6 +321,8 @@ export async function adopt(
         lastActiveAt: at,
         calls: 0,
         status: 'running',
+        // Nothing on the board counts as received: the spawn's brief may hold fewer notes than the board holds now,
+        // and a note sent twice costs less than one never sent. The spawn's row adds what its brief carried.
       }))
 
     return rows.length === 0 ? squad : { ...squad, agents: withRows(squad.agents, rows) }
@@ -376,6 +392,12 @@ export async function toggleNotify($: EngineInterface): Promise<void> {
   await quietly($.store.set(NOTIFY_KEY, isOn))
 }
 
+/** Turns the drawing's animations off (a still pose per state) or back on; kept in the store for later sessions. */
+export async function toggleMotion($: EngineInterface): Promise<void> {
+  const isOn = await update($, motionOn, was => !was)
+  await quietly($.store.set(MOTION_KEY, isOn))
+}
+
 // The models' changes, one after another: two quick presses each read the store after the other wrote.
 // A module variable: a reload starts an empty queue.
 let modelsQueue: Promise<void> = Promise.resolve()
@@ -427,6 +449,12 @@ export async function showTab($: EngineInterface, id: CardId): Promise<void> {
   await quietly($.store.set(TAB_KEY, id))
 }
 
+/** Shows one sub-tab of a card; the next session opens on it. */
+export async function showSubTab<K extends keyof SubTabs>($: EngineInterface, card: K, id: SubTabs[K]): Promise<void> {
+  await update($, subTabs, s => ({ ...s, [card]: id }))
+  await quietly($.store.set(SUB_TABS_KEY, await read($, subTabs)))
+}
+
 /** Fills the pickers with the session's slash commands and skills, built-ins and this pane's own left out. */
 export async function loadChoices($: EngineInterface): Promise<void> {
   const listed = await $.command.list()
@@ -462,6 +490,58 @@ export async function loadProject($: EngineInterface, folder: string): Promise<v
   const heldPacks = (await read($, packs)).flatMap(p => (p === null ? [] : [p.id]))
   await update($, armed, () => (kept?.skills ?? []).filter(n => heldSkills.includes(n)))
   await update($, armedPacks, () => (kept?.packs ?? []).filter(id => heldPacks.includes(id)))
+  const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
+  await update($, zones, () => book?.[key] ?? NO_ZONES)
+}
+
+/**
+ * The pack zones of the project at `folder`, as the store holds them now; a
+ * store that cannot be read leaves the session's copy, for its own project.
+ */
+export async function zonesFor($: EngineInterface, folder: string): Promise<PackZones> {
+  const key = projectKeyOf(folder)
+  const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
+  if (book !== undefined) return book[key] ?? NO_ZONES
+
+  return key === (await read($, project)) ? await read($, zones) : NO_ZONES
+}
+
+// The zone changes of this window, one at a time, each over what the store holds then.
+// A module variable: a reload starts it over, harmlessly.
+let zoneQueue: Promise<void> = Promise.resolve()
+
+/** Sets or clears a pack's zone in the session's project: over the store's book, the session's copy takes the result. */
+function changeZones($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const done = zoneQueue.then(() => applyZones($, input))
+  zoneQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done
+}
+
+async function applyZones($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const key = await read($, project)
+  if (key === '') return { text: "The session's project is not known yet; try again in a moment.", isError: true }
+  const stored = await $.store.get(ZONES_KEY).then(
+    value => ({ isRead: true, book: zoneBookFrom(value) }),
+    () => ({ isRead: false, book: {} as ZoneBook }),
+  )
+  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const outcome = zoneToolOn(list, stored.isRead ? (stored.book[key] ?? NO_ZONES) : await read($, zones), input)
+  if (outcome.isError === true) return { text: outcome.text, isError: true }
+  if (stored.isRead) {
+    const rest = Object.fromEntries(Object.entries(stored.book).filter(([one]) => one !== key))
+    const isSaved = await $.store.set(ZONES_KEY, Object.keys(outcome.zones).length === 0 ? rest : { ...rest, [key]: outcome.zones }).then(
+      () => true,
+      () => false,
+    )
+    if (!isSaved) return { text: 'The zone could not be saved; nothing changed.', isError: true }
+  }
+  await update($, zones, () => outcome.zones)
+
+  return { text: outcome.text, isError: false }
 }
 
 /** Follows the session to its new project root after `/cd` or a worktree move; a root it cannot read changes nothing. */
@@ -567,23 +647,29 @@ let packQueue: Promise<void> = Promise.resolve()
  * Applies one change to the packs over what the store holds now, not over
  * this session's copy, so a pack another window made or changed meanwhile is
  * kept; the session's copy takes the result. A store that cannot be read keeps
- * the change in this session alone.
+ * the change in this session alone; one that cannot be written changes nothing
+ * and the answer is false.
  */
-function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<void> {
+function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
   const done = packQueue.then(() => applyPacks($, change))
-  packQueue = done.catch(() => undefined)
+  packQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
 
   return done
 }
 
-async function applyPacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<void> {
+async function applyPacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
   const stored = await readPacks($).then(
     list => ({ isRead: true, list }),
     () => ({ isRead: false, list: undefined }),
   )
   const next = change(stored.list ?? (await read($, packs)))
+  if (stored.isRead && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
   await update($, packs, () => next)
-  if (stored.isRead) await quietly($.store.set(PACKS_KEY, next))
+
+  return true
 }
 
 /** Makes an empty pack in the slot pressed, or the first free one if another window took it, and opens it. */
@@ -638,17 +724,38 @@ export async function deletePack($: EngineInterface, id: string): Promise<void> 
     return
   }
   await update($, expanded, list => list.filter(one => one !== ask))
-  await changePacks($, list => list.map(one => (one?.id === id ? null : one)))
+  if (!(await changePacks($, list => list.map(one => (one?.id === id ? null : one))))) return
   await forgetPack($, id)
   await showSkills($, PACKS_VIEW)
 }
 
-/** What goes with a deleted pack: its pick, for this project. */
+/** What goes with a deleted pack: its pick, for this project, and its zones, in every project. */
 async function forgetPack($: EngineInterface, id: string): Promise<void> {
   if ((await read($, armedPacks)).includes(id)) {
     await update($, armedPacks, list => list.filter(one => one !== id))
     await quietly(saveArmed($))
   }
+  await pruneZones($, id)
+}
+
+/** Takes a deleted pack's zones out of the stored book and the session's copy; a store that fails leaves the book as it was. */
+function pruneZones($: EngineInterface, id: string): Promise<void> {
+  const done = zoneQueue.then(async () => {
+    const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
+    if (book !== undefined && Object.values(book).some(one => id in one)) await quietly($.store.set(ZONES_KEY, withoutPackZones(book, id)))
+    await update($, zones, list => {
+      if (!(id in list)) return list
+      const { [id]: _gone, ...rest } = list
+
+      return rest
+    })
+  })
+  zoneQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
 }
 
 /**
@@ -663,25 +770,33 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   const installed = isListed ? await read($, choices) : []
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  if (input.action === 'zone') return changeZones($, input)
   if (input.action === 'list') {
     const stored = await readPacks($).catch(() => undefined)
-    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id)
+    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)))
     // The plugins that are off here go with the list, so a fit can be asked for with enable.
     if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
     const off = (await read($, plugins)).off
     const offText = off.length === 0 ? [] : ['Skill plugins off here (enable asks the person):', ...off.map(p => `- ${p.id}: ${p.skills.join(', ')}`)]
+    // The packs' skills skillOverrides hides: listed in a pack, yet never loadable.
+    const inPacks = new Set((stored ?? (await read($, packs))).flatMap(p => p?.skills ?? []))
+    const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n))
+    const hiddenText = hidden.length === 0 ? [] : [`Skills off in skillOverrides (cannot be loaded): ${hidden.join(', ')}.`]
 
-    return { text: [outcome.text, ...offText].join('\n'), isError: false }
+    return { text: [outcome.text, ...offText, ...hiddenText].join('\n'), isError: false }
   }
   // Set inside the change, which runs over what the store holds then.
   const made: { outcome?: PackToolOutcome } = {}
-  await changePacks($, list => {
+  const isSaved = await changePacks($, list => {
     made.outcome = packToolOn(list, input, installed, id)
 
     return made.outcome.list
   })
   const outcome = made.outcome
   if (outcome === undefined) return { text: 'The packs could not be read.', isError: true }
+  // A refused call names its own reason, even when the unchanged list could not be written back.
+  if (outcome.isError) return { text: outcome.text, isError: true }
+  if (!isSaved) return { text: 'The packs could not be saved; nothing changed.', isError: true }
   if (outcome.deleted !== undefined) {
     await forgetPack($, outcome.deleted)
     const shown = await read($, skillView)
@@ -799,6 +914,271 @@ export async function compactNow($: EngineInterface): Promise<void> {
     $.ui.toast(t('toast.compact.busy'))
   } finally {
     isCompacting = false
+  }
+}
+
+// ------------------------------------------------------------ sessions: auto-compaction and handover
+
+/**
+ * At a turn's end with nothing running, in an interactive session: a handover
+ * Claude saved for the press starts the new session; else, at amber, the main
+ * conversation is compacted (when `mayCompact`, the autoCompact option): once
+ * between two prompts the person typed, and not again while the last kit
+ * compaction left it amber (until a later prompt). At red nothing is
+ * compacted: a red offer of a new session is made, unless the person answered
+ * Not now to one since their last prompt. A compaction the engine refuses (a
+ * turn started meanwhile) does not count: that turn's end may try again.
+ */
+export async function autoCompact($: EngineInterface, mayCompact = true): Promise<void> {
+  const pending = await read($, handoverPending)
+  if (pending === 'saved') {
+    await update($, handoverPending, () => 'none')
+    await clearForHandover($)
+
+    return
+  }
+  // The turn the press asked for ended without a handover: nothing is waited on any more; the offer stays.
+  if (pending === 'asked') {
+    await update($, handoverPending, () => 'none')
+    $.ui.toast(t('toast.handover.none'), { timeoutMs: 8000 })
+  }
+  if (isCompacting) return
+  // Taken before any wait: a press of the pane's Compact meanwhile does nothing, and this run alone clears it.
+  isCompacting = true
+  try {
+    // A run with no one at the prompt (-p, the SDK) is left as it is.
+    if ((await $.session.surfaces().catch(() => [])).length === 0) return
+    const percent = await contextPercentNow($).catch(() => undefined)
+    if (percent === undefined) return
+    const level = contextLevelOf(percent)
+    const guard = await read($, autoCompactGuard)
+    // Red: the work goes on in a new session that carries Claude's handover, not in a compacted one.
+    if (level === 'hot') {
+      if (guard.isRedDeclined !== true) await propose($, 'red')
+
+      return
+    }
+    if (level !== 'warm' || !mayCompact || guard.isDone || guard.isStuck) return
+    await update($, autoCompactGuard, g => ({ ...g, isDone: true }))
+    $.ui.toast(t('toast.autoCompact.working', { percent: percentText(percent) }))
+    const done = await $.session.compact()
+    const isSkipped = 'skip' in done && done.skip !== undefined
+    // A compaction that stood is judged by the next measurement.
+    if (!isSkipped) await update($, autoCompactGuard, g => ({ ...g, isChecking: true }))
+    $.ui.toast(isSkipped ? t('toast.compact.skipped', { reason: done.skip ?? '' }) : t('toast.compact.done'))
+  } catch {
+    // A turn started meanwhile and nothing was compacted: that turn's end may try again.
+    await quietly(update($, autoCompactGuard, g => ({ ...g, isDone: false })))
+  } finally {
+    isCompacting = false
+  }
+}
+
+/** A prompt the person typed: the kit may compact once more, and a compaction that left the context amber is forgiven. */
+export async function noteTypedPrompt($: EngineInterface): Promise<void> {
+  // A request for Claude's handover is not kept past the person's own next words.
+  await update($, handoverPending, pending => (pending === 'asked' ? 'none' : pending))
+  await update($, autoCompactGuard, g =>
+    g.isDone || g.isStuck || g.isRedDeclined === true ? { ...g, isDone: false, isStuck: false, isRedDeclined: false } : g,
+  )
+}
+
+/**
+ * After a measurement: the first one after a kit compaction says whether it
+ * left the context amber or red; and reaching red from below offers a new
+ * session. `before` is the percent the last measurement had.
+ */
+export async function noteMeasured($: EngineInterface, before: number | undefined): Promise<void> {
+  const percent = (await read($, usage)).context?.percent
+  if (percent === undefined) return
+  const level = contextLevelOf(percent)
+  if ((await read($, autoCompactGuard)).isChecking) {
+    await update($, autoCompactGuard, g => ({ ...g, isChecking: false, isStuck: level !== 'calm' }))
+  }
+  if (level === 'hot' && (before === undefined || contextLevelOf(before) !== 'hot')) await propose($, 'red')
+  // Back to calm: an offer made for red goes (a topic offer stays).
+  if (level === 'calm') await dropRedProposal($)
+}
+
+/** The offer made because the context was red, gone once it no longer is; a topic offer stays. */
+export async function dropRedProposal($: EngineInterface): Promise<void> {
+  await update($, proposal, offer => (offer?.reason === 'red' ? null : offer))
+}
+
+/**
+ * Offers a new session with a handover, with a toast; an offer already shown
+ * stays as it is. `at` is when it dates from: the handover's own write time
+ * when one was just written, else now.
+ */
+export async function propose($: EngineInterface, reason: HandoverReason, at?: number): Promise<void> {
+  if ((await read($, proposal)) !== null) return
+  const since = at ?? (await $.clock.now())
+  await update($, proposal, () => ({ reason, at: since }))
+  $.ui.toast(t(reason === 'red' ? 'toast.handover.red' : 'toast.handover.topic'), { timeoutMs: 8000 })
+}
+
+/** "Not now": the offer goes until the next reason, a request for Claude's handover with it; a red one is not raised again before the person's next prompt. */
+export async function dismissProposal($: EngineInterface): Promise<void> {
+  const offer = await read($, proposal)
+  await update($, proposal, () => null)
+  await update($, handoverPending, () => 'none')
+  if (offer?.reason === 'red') await update($, autoCompactGuard, g => ({ ...g, isRedDeclined: true }))
+}
+
+/** A handover saved by the main session: when the press asked Claude for it, the new session starts at the next idle. */
+export async function noteHandoverSaved($: EngineInterface): Promise<void> {
+  await update($, handoverPending, pending => (pending === 'asked' ? 'saved' : pending))
+}
+
+/** The session's project folder: as the pane keeps it, else as the engine says. */
+async function projectRoot($: EngineInterface): Promise<string> {
+  return (await read($, cwd)) || ((await $.session.root().catch(() => '')) ?? '')
+}
+
+// The handover writes, one at a time. A module variable: a reload starts it over, harmlessly.
+let handoverChain: Promise<unknown> = Promise.resolve()
+
+/** Runs one handover change after the ones before it: the file and the store's book are never written by two at once. */
+function inHandoverQueue<T>(work: () => Promise<T>): Promise<T> {
+  const run = handoverChain.then(work)
+  handoverChain = run.catch(() => undefined)
+
+  return run
+}
+
+/**
+ * Sets one project's handover record over the book the store holds now, the
+ * other projects as they are; a book that cannot be read is not written over.
+ */
+async function storeHandover($: EngineInterface, key: string, record: HandoverRecord): Promise<void> {
+  const book = await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => undefined)
+  if (book === undefined) throw new Error('the handover list could not be read')
+  await $.store.set(HANDOVER_KEY, withHandover(book, key, record))
+}
+
+/**
+ * Writes this project's handover file under the config folder (its folders
+ * made when missing): Claude's summary, or none, and the facts the pane knows;
+ * then keeps it in the store as not delivered. Answers the record kept;
+ * rejects when it could not be written.
+ */
+export function writeHandover($: EngineInterface, text: string | undefined, reason: HandoverReason): Promise<HandoverRecord> {
+  return inHandoverQueue(() => saveHandover($, text, reason))
+}
+
+async function saveHandover($: EngineInterface, text: string | undefined, reason: HandoverReason): Promise<HandoverRecord> {
+  const dir = await configDir($)
+  if (dir === undefined) throw new Error('the Claude config folder is not known')
+  const root = await projectRoot($)
+  const g = await read($, git)
+  const at = await $.clock.now()
+  const path = `${dir}/${HANDOVER_DIR}/${handoverFileNameOf(root)}.md`
+  const isRead = g.state === 'ok'
+  await $.fs.write(
+    path,
+    handoverFile({
+      text,
+      reason,
+      at,
+      folder: root,
+      branch: isRead && g.detached !== true ? g.branch : undefined,
+      dirty: isRead ? g.dirty : undefined,
+      squad: await read($, team),
+    }),
+  )
+  const record: HandoverRecord = { path, at, delivered: false }
+  await storeHandover($, projectKeyOf(root), record)
+
+  return record
+}
+
+/** This project's last handover, as the store keeps it; none when none was written or the store cannot be read. */
+export async function lastHandover($: EngineInterface): Promise<HandoverRecord | undefined> {
+  const key = projectKeyOf(await projectRoot($))
+  const book = await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => undefined)
+
+  return book?.[key]
+}
+
+/**
+ * The handover a new conversation in this project gets: one not yet
+ * delivered, written within HANDOVER_FRESH_MS, read from its file (the person
+ * may have edited it), then marked delivered. None otherwise.
+ */
+export function takeHandover($: EngineInterface): Promise<string | undefined> {
+  return inHandoverQueue(() => deliverHandover($))
+}
+
+async function deliverHandover($: EngineInterface): Promise<string | undefined> {
+  const key = projectKeyOf(await projectRoot($))
+  const book = await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => undefined)
+  const record = book?.[key]
+  if (book === undefined || record === undefined || record.delivered) return undefined
+  if ((await $.clock.now()) - record.at > HANDOVER_FRESH_MS) return undefined
+  const text = await $.fs.read(record.path).catch(() => undefined)
+  if (text === undefined || text.trim() === '') return undefined
+  await storeHandover($, key, { ...record, delivered: true })
+
+  return handoverContext(text)
+}
+
+/**
+ * "New session with handover": not while a turn runs; a handover is written
+ * with the facts alone when none was since the offer; then /clear, when the
+ * session lists it, or a toast asking the person to type it.
+ */
+export async function pressNewSession($: EngineInterface): Promise<void> {
+  const offer = await read($, proposal)
+  if (offer === null) return
+  if ((await read($, team)).main.status === 'working') {
+    $.ui.toast(t('toast.handover.busy'))
+
+    return
+  }
+  if ((await read($, handoverPending)) !== 'none') return
+  const key = projectKeyOf(await projectRoot($))
+  const record = (await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => ({}) as Record<string, HandoverRecord>))[key]
+  if (record === undefined || record.delivered || record.at < offer.at) {
+    // Claude writes its own summary first; the new session starts once it is saved, at the next idle.
+    // Marked before the prompt goes, so a save in its turn finds it; taken back when the prompt cannot be sent.
+    await update($, handoverPending, () => 'asked')
+    const isAsked = await $.prompt.submit({ text: handoverRequest(offer.reason) }).then(
+      () => true,
+      () => false,
+    )
+    if (isAsked) return
+    await update($, handoverPending, () => 'none')
+    // The prompt could not be sent: the facts the pane knows go alone.
+    try {
+      await writeHandover($, undefined, offer.reason)
+    } catch (error) {
+      $.ui.toast(t('toast.handover.failed', { reason: error instanceof Error ? error.message : String(error) }))
+
+      return
+    }
+  }
+  await clearForHandover($)
+}
+
+/** Starts the new session that receives the handover: /clear when the session lists it, else a toast asking for it. */
+async function clearForHandover($: EngineInterface): Promise<void> {
+  const listed = await $.command.list().catch(() => [])
+  if (!listed.some(c => c.name === 'clear')) {
+    $.ui.toast(t('toast.handover.typeClear'), { timeoutMs: 10_000 })
+
+    return
+  }
+  // A turn the person started meanwhile is not cleared under them: the next idle tries again.
+  if ((await read($, team)).main.status === 'working') {
+    await update($, handoverPending, () => 'saved')
+
+    return
+  }
+  try {
+    await $.command.run({ command: 'clear' })
+    await update($, proposal, () => null)
+  } catch {
+    $.ui.toast(t('toast.handover.typeClear'), { timeoutMs: 10_000 })
   }
 }
 
@@ -1007,6 +1387,56 @@ export function scheduleGit($: EngineInterface, remote: boolean, delayMs = 2500)
   })
 }
 
+// The drawing's edge timer and the edge it waits for: one pending at a time. Module variables: a reload starts
+// them over, and the session's start (which a reload runs again) arms the timer at once, as the pane's opening does.
+let edgeTimer: Timer | undefined
+let edgeAt: number | undefined
+
+/** The edge the drawing's timer waits for, or undefined when none is armed. */
+export const pendingEdge = (): number | undefined => (edgeTimer === undefined ? undefined : edgeAt)
+
+/**
+ * Keeps the team's rest marker as it should stand at `at`: a rest once the
+ * team comes to rest, its wake once it woke. Writes only a change.
+ */
+export async function markRest($: EngineInterface, at: number): Promise<void> {
+  const t = await read($, team)
+  if (restMarkOf(t, at) === t.rest) return
+  await update($, team, x => ({ ...x, rest: restMarkOf(x, at) }))
+}
+
+/**
+ * Arms the drawing's edge timer for the team's next window edge (a pulse, an
+ * afterglow, a rest), so the pane redraws at that very moment and not at the
+ * ticker's next second: the drawing is timed from its edges, and a late
+ * redraw would put its loops out of phase. The previous timer is cancelled
+ * first, so exactly one is pending, and none when no edge is ahead.
+ */
+export async function armEdge($: EngineInterface): Promise<void> {
+  // the time first, then the team: the read is the last wait, so the team is as fresh as it can be
+  const at = await $.clock.now()
+  const t = await read($, team)
+  const next = edgeToArm(pendingEdge(), nextEdgeOf(t, at), at)
+  if (next === edgeAt && edgeTimer !== undefined) return
+  edgeTimer?.cancel()
+  edgeTimer = undefined
+  edgeAt = next
+  if (next === undefined) return
+  edgeTimer = $.clock.after(Math.max(EDGE_MIN_MS, next - at), () => {
+    edgeTimer = undefined
+    edgeAt = undefined
+    void quietly(redrawAtEdge($))
+  })
+}
+
+/** At an edge: the rest marker, a redraw at this moment, and the timer armed for the next edge. Harmless after a /clear or the session's end: it reads the team as it is then. */
+async function redrawAtEdge($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  await markRest($, at)
+  await update($, now, () => at)
+  await armEdge($)
+}
+
 // The model window the context limit was last read for: it is read again for another window and after a compaction.
 // A module variable: a reload reads it once more, harmlessly.
 let limitReadFor: number | undefined
@@ -1046,8 +1476,12 @@ export async function contextPercentNow($: EngineInterface): Promise<number | un
 /** A compaction empties the context: its figures wait for the next measurement, as the engine's do, which reads the limit again. */
 export async function forgetContext($: EngineInterface): Promise<void> {
   limitReadFor = undefined
+  // stamped, as the header changes with no new reading: its loops are timed from it
+  const at = await $.clock.now()
   await update($, usage, u =>
-    u.context === undefined ? u : { ...u, context: { window: u.context.window, ...(u.context.limit === undefined ? {} : { limit: u.context.limit }) } },
+    u.context === undefined
+      ? u
+      : { ...u, context: { window: u.context.window, ...(u.context.limit === undefined ? {} : { limit: u.context.limit }) }, forgotAt: at },
   )
 }
 
@@ -1471,6 +1905,18 @@ export async function pressUpdateNow($: EngineInterface): Promise<void> {
   if (done.shouldReload) reloadPlugins($)
 }
 
+// ------------------------------------------------------------ a brief's paths
+
+/** The names at the project folder's root, for briefPaths; undefined when the folder cannot be listed. */
+export async function rootNamesOf($: EngineInterface, folder: string): Promise<string[] | undefined> {
+  if (folder === '') return undefined
+
+  return $.fs.list(folder).then(
+    entries => entries.map(entry => entry.name),
+    () => undefined,
+  )
+}
+
 // ------------------------------------------------------------ plugins turned off here
 
 /** A folder's entries, none when it cannot be listed. */
@@ -1511,7 +1957,8 @@ async function syncedPlugins($: EngineInterface, config: string): Promise<Instal
  * Reads which installed skill plugins are on and off for this session: the
  * installs listed in `installed_plugins.json` and the synced ones, the skills
  * their files hold, and `enabledPlugins` merged from the user's, the
- * project's and the local settings. Nothing is written.
+ * project's and the local settings, with the skills `skillOverrides` (as the
+ * engine merges it) hides from the model. Nothing is written.
  */
 export async function readPlugins($: EngineInterface): Promise<void> {
   const config = await configDir($)
@@ -1526,8 +1973,10 @@ export async function readPlugins($: EngineInterface): Promise<void> {
   for (const plugin of all) withSkills.push({ ...plugin, skills: await skillsOnDisk($, plugin.path) })
   const layers = []
   for (const source of ['user', 'project', 'local'] as const) layers.push(await $.settings.read({ source }).catch(() => ({})))
+  // skillOverrides as the engine merged it over every source (flag and policy included).
+  const merged = (await $.settings.read().catch(() => ({}))) as { skillOverrides?: unknown }
   const session = (await read($, choices)).map(c => c.name)
-  await update($, plugins, () => pluginsSeen(withSkills, enabledFrom(layers), session))
+  await update($, plugins, () => pluginsSeen(withSkills, enabledFrom(layers), session, hiddenSkillsFrom(merged.skillOverrides)))
 }
 
 /**
@@ -1717,4 +2166,59 @@ export async function leadContext($: EngineInterface): Promise<string> {
   const lines = [...(hasSlimRules(text) ? [RULES_TEXT, ''] : []), ...effortLines(await read($, models)), TESTS_RULE]
 
   return lines.join('\n')
+}
+
+/**
+ * After a subagent's tool call: the file it edited joins its row, and the lines
+ * its result should carry come back (a clash with another running agent's edit,
+ * board notes meant for it). `edit` is the call's path as editPathOf reads it.
+ */
+export async function agentCallNotes($: EngineInterface, id: string, edit: string | undefined): Promise<string[]> {
+  const at = await $.clock.now()
+  const path = edit === undefined ? undefined : rootPath(edit, await read($, cwd))
+  // Set inside the write, which runs over the team as it stands then.
+  const made: { lines: string[] } = { lines: [] }
+  await update($, team, t => {
+    const outcome = afterAgentCall(t, id, path, at)
+    made.lines = outcome.lines
+
+    return outcome.team
+  })
+
+  return made.lines
+}
+
+/** After Claude's own successful tool call: the notes its agents posted that it has not read yet, each once. */
+export async function mainCallNotes($: EngineInterface): Promise<string[]> {
+  const at = await $.clock.now()
+  const made: { lines: string[] } = { lines: [] }
+  await update($, team, t => {
+    const outcome = afterMainCall(t, at)
+    made.lines = outcome.lines
+
+    return outcome.team
+  })
+
+  return made.lines
+}
+
+/** One team board call, by Claude (`agentId` absent) or a subagent: posts a note or reads the recent ones. */
+export async function runBoardTool($: EngineInterface, input: Record<string, unknown>, agentId: string | undefined): Promise<{ text: string; isError: boolean }> {
+  const at = await $.clock.now()
+  const folder = await read($, cwd)
+  const row = agentId === undefined ? undefined : (await read($, team)).agents.find(a => a.id === agentId)
+  const author = agentId === undefined ? { label: 'claude' } : { label: `${row?.role ?? 'agent'} ${agentId}`, id: agentId }
+  const made: { outcome?: ReturnType<typeof boardToolOn> } = {}
+  await update($, team, t => {
+    made.outcome = boardToolOn(t.board ?? [], input, author, at, folder, t.boardLastId)
+    if (made.outcome.isError === true) return t
+    // What a read showed counts as received: it does not come back as context after the call.
+    if (made.outcome.shown !== undefined) return withBoardRead(t, agentId, made.outcome.shown)
+
+    return input.action === 'post' ? { ...t, board: made.outcome.board } : t
+  })
+  const outcome = made.outcome
+  if (outcome === undefined) return { text: 'The team board could not be read.', isError: true }
+
+  return { text: outcome.text, isError: outcome.isError === true }
 }

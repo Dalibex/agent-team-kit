@@ -4,7 +4,6 @@ import type { Engine } from 'claude-code/testing'
 
 import { RULES_TEXT, rulesBlock, SLIM_TEXT, RULES_END, RULES_START } from '../hooks/rules'
 import {
-  AGENT_TOKENS_WARN,
   configPathsOf,
   enabledFrom,
   enableTargetOf,
@@ -147,6 +146,51 @@ test('a picked pack with skills that are off names them, and the off plugins are
   expect(await find($, { type: 'Button', key: 'pack-enable-blender-skills@dalibex-skills' })).toBeDefined()
 })
 
+test('a skill off in skillOverrides is not offered nor sent to agents, is named once, greyed in its pack and listed in Inactive', async ($, on) => {
+  const world = boot(on, {
+    env: { HOME },
+    store: { ...PICKED, skillPacks2: [{ id: 'p1', name: 'Art', skills: ['review', 'blender-skills:blender-core'] }] },
+  })
+  machine(world)
+  world.commands = [
+    { name: 'review', description: 'Reviews', source: 'user' },
+    { name: 'web:audit', description: 'Audits', source: 'plugin' },
+    { name: 'apple-design', description: 'Apple design', source: 'user' },
+  ] as never
+  world.settings = {
+    ...world.settings,
+    // a plugin's skill key hides nothing, and a key for a skill the session lacks is not counted
+    user: { ...world.settings.user, skillOverrides: { review: 'off', 'apple-design': 'user-invocable-only', kept: 'off', 'web:audit': 'off', gone: 'off' } },
+    local: { enabledPlugins: {}, skillOverrides: { kept: 'on' } },
+  }
+  await start($)
+  await world.clock.advance(2100)
+  await ask($, 'uno')
+  const first = (world.submitted.at(-1)?.context ?? []).join('\n')
+  expect(first).toContain(
+    'Picked pack skills turned off in skillOverrides: review. They cannot be loaded; if the task needs one, tell the person it is off in their settings.',
+  )
+  expect(first).not.toContain('- "review"')
+  await ask($, 'dos')
+  expect((world.submitted.at(-1)?.context ?? []).some(line => line.includes('skillOverrides'))).toBe(false)
+  // a team agent's brief does not list it either
+  await spawn($, 'a1', 'agent-team:implementer', { prompt: '**Goal**: x\n**Why**: y' })
+  expect(world.spawned.at(-1)?.prompt).not.toContain('"review"')
+  // the pack tool's list names it under the packs
+  expect(answered(await packTool($, { action: 'list' }))).toContain('Skills off in skillOverrides (cannot be loaded): review.')
+  // the Inactive button counts it, and its view lists it read-only, with no Enable
+  expect(String((await find($, { type: 'Button', key: 'skills-inactive' }))?.props.label)).toBe('Inactivas (4)')
+  await press($, 'skills-inactive')
+  expect(await find($, { type: 'Text', text: /^apple-design · review$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /quítala de skillOverrides/ })).toBeDefined()
+  // in the open pack its slot is greyed, its card saying it is off in the settings
+  await press($, 'pack-back', 'skills-edit', 'pack-btn-0')
+  const slot = await find($, { type: 'Button', key: 'pack-slot-0' })
+  expect(String(slot?.props.label)).toBe('○ review')
+  expect(slot?.props.plain).toBe(true)
+  expect(await find($, { type: 'Text', text: /^Apagada en tus ajustes \(skillOverrides\)/ })).toBeDefined()
+})
+
 test('enable only raises the pane card; the press runs claude plugin enable in the project, reloads, and tells the model', async ($, on) => {
   let reloaded = 0
   on('command.run', { command: 'reload-plugins' }, () => {
@@ -233,15 +277,25 @@ test('the Project tab lists the setup files with a mark, a file link and the pla
   await startOn($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  // the Files sub-tab: a line per file with its mark and name; the plain path and the link once unfolded
+  await press($, 'sub-project-files')
+  expect(await find($, { type: 'Text', text: /^✓ existe CLAUDE\.md$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^✗ no existe CLAUDE\.local\.md$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^\/CLAUDE\.local\.md$/ })).toBeUndefined()
+  expect(await find($, { type: 'Text', text: /agent-team_kit-123\.json\.bak/ })).toBeUndefined()
+  await press($, `file-${CONFIG}/CLAUDE.md-x`, 'file-/CLAUDE.local.md-x', `file-${CONFIG}/plugins/store/agent-team_kit-123.json-x`)
   expect(await find($, { type: 'Text', text: new RegExp(`^${CONFIG}/CLAUDE\\.md$`) })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^\/CLAUDE\.local\.md$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: new RegExp(`^${CONFIG}/plugins/store/agent-team_kit-123\\.json$`) })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /agent-team_kit-123\.json\.bak/ })).toBeUndefined()
   // the link's text is the file's name; its address is the file: URL of the path shown under it
   expect(await find($, { type: 'Text', text: /^CLAUDE\.local\.md$/ })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /^web@kit$/ })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /^blender-skills@dalibex-skills, superpowers@synced$/ })).toBeDefined()
-  // Set up again sends the setup prompt whatever the project's state
+  // the Plugins sub-tab: one per line, its skills and on or off
+  await press($, 'sub-project-plugins')
+  expect(await find($, { type: 'Text', text: /^● web@kit · 1 skill · activo$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^○ blender-skills@dalibex-skills · 2 skills · apagado$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^○ superpowers@synced · 1 skill · apagado$/ })).toBeDefined()
+  // Set up again, on the Summary sub-tab, sends the setup prompt whatever the project's state
+  await press($, 'sub-project-summary')
   await press($, 'setup-again')
   expect(world.submitted.at(-1)?.text).toContain('Configura este proyecto para el equipo de agentes')
   expect(configPathsOf(CONFIG, '/game').map(p => p.path)).toEqual([
@@ -517,15 +571,17 @@ test('slim warns before replacing a block you edited; rules over a slim block is
   expect(world.files[file]).toContain(RULES_TEXT)
 })
 
-test('an agent past the token mark is flagged on its row and named once on the next prompt', async ($, on) => {
+test('an agent past the cost mark is flagged on its row and named once on the next prompt', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'implementer-1', 'agent-team:implementer')
-  await finish($, 'implementer-1', 'answer', usage('claude-sonnet-5', AGENT_TOKENS_WARN + 9_000, 2_000))
+  await finish($, 'implementer-1', 'answer', usage('claude-opus-5-5', 50_000, 150_000))
   await press($, 'tab-team')
-  expect(await find($, { type: 'Text', text: /^⚠ Usó 161k tokens nuevos/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^⚠ Coste ≈ \$3\.20 est\., 0% por lecturas de caché: acota el encargo$/ })).toBeDefined()
   await ask($, 'uno')
-  expect(world.submitted.at(-1)?.context).toContain('implementer "Job implementer-1" (implementer-1) used 161k tokens (cache reads not counted): give narrower briefs or split the task.')
+  expect(world.submitted.at(-1)?.context).toContain(
+    'implementer "Job implementer-1" (implementer-1) cost ≈ $3.20 est. at list prices, 0% of it cache reads: give narrower briefs or split the task.',
+  )
   await ask($, 'dos')
-  expect((world.submitted.at(-1)?.context ?? []).some(line => line.includes('161k'))).toBe(false)
+  expect((world.submitted.at(-1)?.context ?? []).some(line => line.includes('$3.20'))).toBe(false)
 })

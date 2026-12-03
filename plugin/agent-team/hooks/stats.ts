@@ -1,11 +1,11 @@
 import type { SessionContextBreakdown } from 'claude-code'
 
-import type { ContextRow, ContextView, StatItem, Stats, Tokens, TurnStat } from '../types'
+import type { ContextRow, ContextView, StatItem, Stats, TeamRun, Tokens, TurnStat } from '../types'
 
 // The pure part of the usage tab: grouping, bounding and counting. Nothing here
 // reads the engine or draws; money is not a figure it knows.
 
-export const STATS_SHAPE = 'stats-1'
+export const STATS_SHAPE = 'stats-2'
 
 export const NO_STATS: Stats = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, turns: 0, compactions: 0, tools: {}, top: [] }
 
@@ -31,6 +31,20 @@ export const resultTokens = (ran: { text?: string; result?: unknown }): number =
   } catch {
     return 0
   }
+}
+
+/** What texts the kit injects weigh, estimated as a tool result is: their length over four. */
+export const textsTokens = (texts: readonly string[]): number => texts.reduce((sum, text) => sum + Math.ceil(text.length / 4), 0)
+
+/** Team agents the savings estimate keeps: the newest ones. */
+export const TEAM_RUNS_KEPT = 200
+
+/** The team agents' work after one agent's figures were taken again: its entry replaced, the oldest dropped past the bound. */
+export const withTeamRun = (team: Stats['team'], id: string, run: TeamRun): NonNullable<Stats['team']> => {
+  const { [id]: _before, ...rest } = team ?? {}
+  const entries = [...Object.entries(rest), [id, run] as const]
+
+  return Object.fromEntries(entries.slice(-TEAM_RUNS_KEPT))
 }
 
 /** Tokens that went in: uncached input, cache writes and cache reads. */
@@ -61,16 +75,24 @@ export const withTurn = (top: readonly TurnStat[], turn: TurnStat): TurnStat[] =
  */
 export const withTurnEnd = (
   s: Stats,
-  turn: { isMain: boolean; durationMs: number; tokens: Tokens | undefined },
+  turn: { isMain: boolean; durationMs: number; tokens: Tokens | undefined; model?: string },
 ): Stats => {
   const t = turn.tokens
-  if (t === undefined) return turn.isMain ? { ...s, turns: s.turns + 1 } : s
+  const mainModel = turn.isMain && turn.model !== undefined ? { mainModel: turn.model } : {}
+  if (t === undefined) return turn.isMain ? { ...s, ...mainModel, turns: s.turns + 1 } : s
+  const model = turn.model ?? ''
+  const was = s.byModel?.[model] ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   const added = {
     ...s,
+    ...mainModel,
     input: s.input + t.input,
     cacheWrite: s.cacheWrite + t.cacheWrite,
     cacheRead: s.cacheRead + t.cacheRead,
     output: s.output + t.output,
+    byModel: {
+      ...s.byModel,
+      [model]: { input: was.input + t.input, output: was.output + t.output, cacheRead: was.cacheRead + t.cacheRead, cacheWrite: was.cacheWrite + t.cacheWrite },
+    },
   }
   if (!turn.isMain) return added
   const n = s.turns + 1

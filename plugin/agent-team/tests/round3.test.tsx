@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { AGENT_TOKENS_WARN } from '../hooks/state'
+import { AGENT_COST_WARN } from '../hooks/state'
 import { RULES_END, RULES_START, SLIM_TEXT, rulesBlock } from '../hooks/rules'
 import { AGENT_TEAM_COMMAND, boot, expandSkills, finish, PANE, spawn, start, usage } from './support'
 import type { World } from './support'
@@ -208,28 +208,30 @@ const wake = async ($: Engine, id: string, type: string) => {
 }
 
 const toldAbout = (world: World, id: string): string[] =>
-  (world.submitted.at(-1)?.context ?? []).filter(line => line.includes(id) && line.includes('tokens'))
+  (world.submitted.at(-1)?.context ?? []).filter(line => line.includes(id) && line.includes('cost ≈'))
+/** Output tokens on Opus at $20 per million: what reaches the cost mark exactly. */
+const MARK_OUTPUT = AGENT_COST_WARN * 50_000
 
-test('the 150k mark fires once per agent across its rounds, and each agent crossing it is told on its own', async ($, on) => {
+test('the $3 mark fires once per agent across its rounds, and each agent crossing it is told on its own', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'implementer-1', 'agent-team:implementer')
   await spawn($, 'tester-1', 'agent-team:tester')
-  await finish($, 'implementer-1', 'answer', usage('claude-sonnet-5', AGENT_TOKENS_WARN - 1, 0))
+  await finish($, 'implementer-1', 'answer', usage('claude-opus-5-5', 0, MARK_OUTPUT - 1))
   await ask($, 'uno')
   expect(toldAbout(world, 'implementer-1')).toEqual([])
   // a second round takes it over the mark: told once
   await wake($, 'implementer-1', 'agent-team:implementer')
-  await finish($, 'implementer-1', 'answer', usage('claude-sonnet-5', 10, 0))
+  await finish($, 'implementer-1', 'answer', usage('claude-opus-5-5', 0, 10))
   await ask($, 'dos')
   expect(toldAbout(world, 'implementer-1')).toHaveLength(1)
   // more rounds past the mark: not told again
   await wake($, 'implementer-1', 'agent-team:implementer')
-  await finish($, 'implementer-1', 'answer', usage('claude-sonnet-5', 50_000, 0))
+  await finish($, 'implementer-1', 'answer', usage('claude-opus-5-5', 50_000, 0))
   await ask($, 'tres')
   expect(toldAbout(world, 'implementer-1')).toEqual([])
   // another agent crossing later is told on its own
-  await finish($, 'tester-1', 'answer', usage('claude-sonnet-5', AGENT_TOKENS_WARN, 0))
+  await finish($, 'tester-1', 'answer', usage('claude-opus-5-5', 0, MARK_OUTPUT))
   await ask($, 'cuatro')
   expect(toldAbout(world, 'tester-1')).toHaveLength(1)
   expect(toldAbout(world, 'implementer-1')).toEqual([])

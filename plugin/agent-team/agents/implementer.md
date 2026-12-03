@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Makes one agreed change (Sonnet): a plan step, an approved fix, a refactor with a clear target, and verifies it with tests or a build. Use once the design is decided, for changes bigger than a couple of edits; not for design work or open questions. Brief it with the goal, why, the files and lines, done-when and the limits.
-tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell, Skill
+tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell, Skill, mcp__agent-team__team_board
 model: sonnet
 effort: medium
 ---

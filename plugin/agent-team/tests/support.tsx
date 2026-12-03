@@ -123,8 +123,12 @@ export type World = {
   links: Record<string, string>
   /** Makes a `$.fs.write` to this path fail, once the test says. */
   failWrite: ((path: string) => boolean) | undefined
+  /** Makes a `$.store.set` of this key fail, once the test says. */
+  failStoreSet: ((key: string) => boolean) | undefined
   /** Makes a `$.fs.read` of this path fail, once the test says. */
   failRead: ((path: string) => boolean) | undefined
+  /** Makes a `$.fs.list` of this folder fail, once the test says. */
+  failList: ((path: string) => boolean) | undefined
   /** What each `$.command.register` declared. */
   registered: { name: string; description?: string; argumentHint?: string }[]
   /** What each `$.tool.register` declared. */
@@ -145,6 +149,10 @@ export type World = {
   compactions: number
   /** Whether a compaction runs (its summary is the one message); by default the test engine skips it. */
   isCompacting: boolean
+  /** The instructions each compaction reached the engine with, in order. */
+  compactedWith: (string | undefined)[]
+  /** Makes `$.session.compact` reject, as it does while a turn runs. */
+  failCompact: boolean
   /** What `$.command.list` answers. */
   commands: CommandInfo[]
   /** Each prompt that reached the bottom of `prompt.submit`: its text and the context hooks added. */
@@ -206,7 +214,9 @@ export const boot = (
     rawBytes: {},
     links: {},
     failWrite: undefined,
+    failStoreSet: undefined,
     failRead: undefined,
+    failList: undefined,
     removed: [],
     registered: [],
     tools: [],
@@ -217,6 +227,8 @@ export const boot = (
     notified: [],
     compactions: 0,
     isCompacting: false,
+    compactedWith: [],
+    failCompact: false,
     commands: [],
     submitted: [],
     stored: { ...options.store },
@@ -234,6 +246,7 @@ export const boot = (
     return { value }
   })
   on('store.set', (_, e) => {
+    if (world.failStoreSet?.(e.key) === true) throw new Error('store is full')
     world.stored[e.key] = e.value
 
     return { value: undefined }
@@ -341,8 +354,10 @@ export const boot = (
 
     return { value: { isSent: true, channel: 'client' } }
   })
-  on('session.compact', () => {
+  on('session.compact', (_, e) => {
     world.compactions += 1
+    world.compactedWith.push(e.instructions)
+    if (world.failCompact) throw new Error('a turn is running')
 
     return world.isCompacting ? { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } : { skip: 'probado desde el test' }
   })
@@ -381,6 +396,7 @@ export const boot = (
     return { value: raw === undefined ? text : new TextDecoder('utf-8').decode(new Uint8Array(raw)) }
   })
   on('fs.list', (_, e) => {
+    if (world.failList?.(plainPath(e.path)) === true) throw new Error('EACCES: permission denied')
     const dir = plainPath(e.path).replace(/\/+$/, '')
     const inside = Object.keys(world.files)
       .filter(k => k.startsWith(`${dir}/`))
@@ -402,7 +418,20 @@ export const boot = (
     return { value: fileAt(e.path) !== undefined || Object.keys(world.files).some(k => k.startsWith(`${asked}/`)) }
   })
   on('session.surfaces', () => ({ value: world.surfaces as never }))
-  on('settings.read', (_, e) => ({ value: (e.source === undefined ? {} : world.settings[e.source]) ?? {} }))
+  // With no source, the layers merged as the engine merges them: later sources win, an object value merged per key.
+  on('settings.read', (_, e) => {
+    if (e.source !== undefined) return { value: world.settings[e.source] ?? {} }
+    const merged: Record<string, unknown> = {}
+    for (const source of ['user', 'project', 'local', 'flag', 'policy'] as const) {
+      for (const [key, value] of Object.entries(world.settings[source] ?? {})) {
+        const was = merged[key]
+        const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+        merged[key] = isObject(was) && isObject(value) ? { ...was, ...value } : value
+      }
+    }
+
+    return { value: merged }
+  })
   on('fs.write', (_, e) => {
     if (world.failWrite?.(plainPath(e.path)) === true) throw new Error('EACCES: permission denied')
     // a write over a link's own path replaces the link with a file: only a write to what it leads to keeps it
@@ -567,11 +596,17 @@ export const unfold = async ($: Engine, id: string): Promise<void> => {
   await ui.unmount()
 }
 
-/** The drawing's markup as the desktop draws it: the team and its usage band. */
-export const drawing = async ($: Engine): Promise<string> => {
+/** The drawing's images as the desktop draws them, by key: the header, Claude, each slot and the wires. */
+export const drawingLeaves = async ($: Engine): Promise<Map<string, string>> => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const svg = await ui.find({ type: 'Svg' })
+  const svgs = await ui.findAll({ type: 'Svg' })
   await ui.unmount()
 
-  return String(svg?.props.source ?? '')
+  // each image's root carries its key as its id; a card's plate has none
+  const keyed = svgs.map(svg => String(svg.props.source ?? '')).map(source => [/^<svg [^>]*id="(drawing-[^"]+)"/.exec(source)?.[1], source] as const)
+
+  return new Map(keyed.flatMap(([key, source]) => (key === undefined ? [] : [[key, source] as const])))
 }
+
+/** The drawing's markup as the desktop draws it: its images, the header with the usage first, one after another. */
+export const drawing = async ($: Engine): Promise<string> => [...(await drawingLeaves($)).values()].join('')

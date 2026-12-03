@@ -98,7 +98,7 @@ test('an agent outside the team, woken again, shows no rounds', async ($, on) =>
   await finish($, 'x1')
   await wake($, 'x1', 'Explore')
   await finish($, 'x1')
-  expect(await shows($, 'desktop', /^✓ explorer$/, 'Text', 'team')).toBe(true)
+  expect(await shows($, 'desktop', /^✓ Explorer$/, 'Text', 'team')).toBe(true)
   expect(await shows($, 'desktop', /↻/)).toBe(false)
 })
 
@@ -126,7 +126,7 @@ test('a turn.complete without its turn.start, for an agent that had ended, count
   expect(log).toContain('rondas: 1')
   expect(log).toContain('tiempo: 14s')
   expect(log).toContain('tokens: 3.0k entrada · 750 salida · 0 caché escrita · 0 caché leída')
-  expect(log).toContain('implementer 2.3k ×1')
+  expect(log).toContain('Implementer 2.3k ×1')
 })
 
 /** A report that opens with QUESTIONS: is an agent waiting for answers. */
@@ -143,6 +143,16 @@ test('waking an agent that asked, to answer it, counts no round; the next wake d
   await finish($, 'a1')
   await wake($, 'a1', 'agent-team:implementer')
   expect(await shows($, 'desktop', /↻1$/, 'Text', 'team')).toBe(true)
+})
+
+test('answering a report headed "QUESTIONS (…):" counts no round either', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer')
+  const answer = 'QUESTIONS (about the 1 s drift; the rest is done):\n1. Which clock?'
+  await $.turn.complete({ answer, durationMs: 1000, isAborted: false, turnId: 'q-a1', agentId: 'a1', reason: 'answer' } as never)
+  await wake($, 'a1', 'agent-team:implementer')
+  expect(await shows($, 'desktop', /↻/)).toBe(false)
 })
 
 // ------------------------------------------------------------ the session log
@@ -169,7 +179,7 @@ test('the formatter lays out the heading, one item per team agent and the spend'
       '- **implementer (claude-sonnet-5-5): Add paging**',
       '  estado: hecho · tiempo: 1m 5s · rondas: 2 · tokens: 3.0k entrada · 1.0k salida · 0 caché escrita · 0 caché leída · aviso: brief repeated',
       '',
-      'Sesión: implementer 4.0k ×1 · equipo 100%',
+      'Sesión: Implementer 4.0k ×1 · equipo 100%',
       '',
       '',
     ].join('\n'),
@@ -227,7 +237,7 @@ test('a log that cannot be written does not break the end of an agent', async ($
   await start($)
   await spawn($, 'a1', 'agent-team:explorer')
   await finish($, 'a1')
-  expect(await shows($, 'desktop', /^✓ explorer$/, 'Text', 'team')).toBe(true)
+  expect(await shows($, 'desktop', /^✓ Explorer$/, 'Text', 'team')).toBe(true)
 })
 
 test('the log line carries input, output, cache written and cache read', () => {
@@ -328,8 +338,8 @@ test('a session that ends twice (a /clear) appends only what is new to the same 
   expect(new Set(logFiles(world))).toEqual(new Set([file]))
   const text = world.files[file] ?? ''
   expect(text.match(/^## /gm)).toHaveLength(2)
-  expect(text.slice(text.indexOf('second job'))).not.toContain('explorer')
-  expect(text).toContain('tester 300')
+  expect(text.slice(text.indexOf('second job')).toLowerCase()).not.toContain('explorer')
+  expect(text).toContain('Tester 300')
 
   // nothing new since: nothing more is written
   const before = world.written.length
@@ -601,4 +611,24 @@ test('the file comes from the log mark alone, and only for its own session', asy
   await $.session.end({ reason: 'other', sessionId: 'other-session', resume: { id: 'other-session' } })
   expect(new Set(logFiles(world)).size).toBe(2)
   expect(world.files[first]).not.toContain('third job')
+})
+
+test('the fifth round is the last, and a sixth stops and asks', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer')
+  for (let i = 1; i <= 4; i++) {
+    await finish($, 'a1')
+    expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining(`starts fix round ${i} of 5; stop and ask the user at 5`)])
+    await wake($, 'a1', 'agent-team:implementer')
+  }
+  await finish($, 'a1')
+  expect(await contextOfSend($, 'a1')).toEqual([
+    expect.stringContaining('starts fix round 5 of 5; this is the last fix round (5 of 5): if it does not fix it, stop and ask the user.'),
+  ])
+  await wake($, 'a1', 'agent-team:implementer')
+  await finish($, 'a1')
+  expect(await contextOfSend($, 'a1')).toEqual([
+    'agent-team: implementer a1 is past the 5-round limit (round 6): stop and ask the user before continuing, saying what keeps failing.',
+  ])
 })

@@ -55,7 +55,7 @@ test('a spawned reviewer wakes up and its tool calls count', async ($, on) => {
   await $.tool.call({ tool: 'Grep', pattern: 'TODO', agentId: 'agent-1' })
 
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^● reviewer$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^● Reviewer$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /trabajando/ })).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeDefined()
   await ui.press({ key: 'agent-agent-1-x' })

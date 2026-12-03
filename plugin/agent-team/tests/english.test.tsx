@@ -99,9 +99,10 @@ test('English: the card titles are pixel plates TEAM, SKILLS, JOBS, GITHUB and U
   for (const id of ['team', 'skills', 'jobs', 'github', 'usage'] as const) {
     await onTab($, id)
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-    const images = await ui.findAll({ type: 'Svg' })
-    alts.push(images[1]?.props.alt)
-    widths.push(images[1]?.props.width)
+    // the card's plate, after the drawing's images
+    const images = (await ui.findAll({ type: 'Svg' })).filter(svg => !String(svg.props.source).includes(' id="drawing-'))
+    alts.push(images[0]?.props.alt)
+    widths.push(images[0]?.props.width)
     await ui.unmount()
   }
   expect(alts).toEqual(['Team', 'Skills', 'Installs and processes', 'GitHub', 'Usage'])
@@ -112,7 +113,7 @@ test('English: the card titles are pixel plates TEAM, SKILLS, JOBS, GITHUB and U
   const svg = await ui.find({ type: 'Svg' })
   await ui.unmount()
   expect(String(svg?.props.alt)).toBe(
-    'Agent team: Claude on top and its agents below; each one wakes up while it works. At the bottom, usage, which arrives with the first answer.',
+    'Agent team: Claude and its agents are drawn below, each standing while it works. Above them, usage, which arrives with the first answer. Animations on.',
   )
 })
 
