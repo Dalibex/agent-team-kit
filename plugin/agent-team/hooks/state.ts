@@ -1,14 +1,14 @@
 // The pane's state (atoms and store keys), its limits and timings, and the pure logic over the team.
 
 import type { AgentRow, BoardNote, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PluginsSeen, SetupState, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
-import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, Proposal } from '../types'
+import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, ProjectSub, Proposal, SubTabs, TeamSub } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
 import { opsOf } from './github'
 import { t, tn } from './i18n'
 import type { Key } from './i18n'
 import { classify, kindText, looksFailed, outputPathOf } from './jobs'
 import { contextLevelOf, kilo, percentText } from './usage'
-import { FAIL_SOUND, LOOK, nameOf, seconds, statusText, tokenLine, WARN } from './look'
+import { FAIL_SOUND, LOOK, nameOf, roleName, seconds, statusText, tokenLine, WARN } from './look'
 
 export const PANE = 'agent-team'
 export const COMMAND = 'agent-team'
@@ -18,6 +18,8 @@ export const OPEN_KEY = 'isOpen'
 export const SOUND_KEY = 'soundOn'
 /** Kept in `$.store` across sessions: false once the person turned the pane's system notifications off. */
 export const NOTIFY_KEY = 'notifyOn'
+/** Kept in `$.store` across sessions: false once the person turned the drawing's animations off. */
+export const MOTION_KEY = 'motionOn'
 /** Kept in `$.store` across sessions: the usage warnings already shown, per window and reset. */
 export const WARNED_KEY = 'warned'
 /** Kept in `$.store` across sessions: the five-hour window's readings, so its trend survives a new session. */
@@ -81,6 +83,22 @@ export const TAB_KEY = 'tab'
 export const FIRST_TAB: CardId = 'team'
 /** A tab read back from the store, whatever it held. */
 export const tabFrom = (value: unknown): CardId | undefined => TABS.find(id => id === value)
+/** The Project card's sub-tabs, in the order their buttons are drawn. */
+export const PROJECT_SUBS: readonly ProjectSub[] = ['summary', 'files', 'plugins', 'session']
+/** The Team card's sub-tabs, in the order their buttons are drawn. */
+export const TEAM_SUBS: readonly TeamSub[] = ['all', 'main', 'explorer', 'implementer', 'tester', 'reviewer']
+/** Kept in `$.store` across sessions: the sub-tab each card last showed. */
+export const SUB_TABS_KEY = 'subTabs'
+export const FIRST_SUB_TABS: SubTabs = { project: 'summary', team: 'all' }
+/** The sub-tabs read back from the store, whatever it held: each card's own, or its first. */
+export const subTabsFrom = (value: unknown): SubTabs => {
+  const held = value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+
+  return {
+    project: PROJECT_SUBS.find(id => id === held.project) ?? FIRST_SUB_TABS.project,
+    team: TEAM_SUBS.find(id => id === held.team) ?? FIRST_SUB_TABS.team,
+  }
+}
 
 export const PULSE_MS = 2500
 export const AFTERGLOW_MS = 6000
@@ -128,9 +146,12 @@ export const roleOf = (type: string): Role => {
 /**
  * The header a report opens with when its agent stopped to ask: `QUESTIONS:`
  * or `PREGUNTAS:`, after any blank space, as a Markdown heading or in bold
- * (`## QUESTIONS:`, `**QUESTIONS:**`, `**QUESTIONS**:`).
+ * (`## QUESTIONS:`, `**QUESTIONS:**`, `**QUESTIONS**:`). A parenthetical may
+ * stand before the colon (`QUESTIONS (about the drift):`), or the word may
+ * stand alone on its line (`QUESTIONS`, `## PREGUNTAS`).
  */
-const ASK_HEAD = /^\s*(?:#{1,6}[ \t]*)?(?:[*_]{1,2})?(?:QUESTIONS|PREGUNTAS)(?:[*_]{1,2})?:(?:[*_]{1,2})?/
+const ASK_HEAD =
+  /^\s*(?:#{1,6}[ \t]*)?(?:[*_]{1,2})?(?:QUESTIONS|PREGUNTAS)(?:[*_]{1,2})?(?:(?:[ \t]*\((?:[^()\n]|\([^()\n]*\))*\)(?:[*_]{1,2})?)?:(?:[*_]{1,2})?|[ \t]*(?=\r?\n|$))/
 /** A numbered or bulleted line: `1. `, `2) `, `- `, `* `, `• `, `+ `. */
 const ASK_ITEM = /^(?:\d+[.)]|[-*•+])\s+(.*)$/
 /** Questions kept per row, and the characters kept of each. */
@@ -243,12 +264,19 @@ export const familyOf = (model: string | undefined): string | undefined => {
 
 /** How long Claude's own end of turn (the check, the shake) stays drawn. */
 export const MAIN_END_MS = 2500
-/** With nothing live for this long the sprites hold a still pose, to spare the idle pane's CPU. */
+/** With nothing live for this long the team is at rest: the ticker draws once more, then stops. */
 export const STILL_MS = 60 * 1000
+
+/**
+ * When the API error Claude's row shows came: its own stamp, or, in a state
+ * stored before the stamp existed, the turn's end. Undefined without an error.
+ */
+export const apiErrorAtOf = (m: MainLoop): number | undefined => (m.apiError === undefined ? undefined : (m.apiErrorAt ?? m.endedAt))
 
 export const isAlive = (t: Team, at: number): boolean =>
   t.main.status === 'working' ||
   (t.main.endedAt !== undefined && at - t.main.endedAt < MAIN_END_MS) ||
+  at - (apiErrorAtOf(t.main) ?? -Infinity) < MAIN_END_MS ||
   t.agents.some(
     a =>
       a.status === 'running' ||
@@ -263,16 +291,215 @@ export const lastActivityOf = (t: Team): number =>
     t.main.since,
     t.main.endedAt ?? 0,
     t.main.openedAt ?? 0,
+    t.main.apiErrorAt ?? 0,
     ...t.agents.map(a => Math.max(a.startedAt, a.endedAt ?? 0, a.lastActiveAt)),
     ...t.shells.map(s => Math.max(s.startedAt, s.endedAt ?? 0, s.lastNewsAt ?? 0)),
     ...t.jobs.map(j => Math.max(j.startedAt, j.endedAt ?? 0)),
   )
 
 /**
- * Whether nothing has been live for STILL_MS: the sprites then hold a still
- * pose. The session's opening counts as activity.
+ * Whether nothing has been live for STILL_MS: the team is at rest. The
+ * session's opening counts as activity.
  */
 export const isStill = (t: Team, at: number): boolean => !isAlive(t, at) && at - lastActivityOf(t) >= STILL_MS
+
+/** How long the figures take to ease into their still poses as the team comes to rest. */
+export const SETTLE_MS = 600
+/** The shortest wait the drawing's edge timer is armed for: an edge already due is drawn at once, not in a busy loop. */
+export const EDGE_MIN_MS = 20
+
+/** When a background shell last gave news: its start, or the last time its output grew. */
+const shellNewsOf = (s: ShellTask): number => Math.max(s.startedAt, s.lastNewsAt ?? s.startedAt)
+
+/**
+ * The moment the team comes to rest as it stands: a quiet minute after its
+ * last activity, once every window of its has closed. Infinity while
+ * something runs. `isStill(t, at)` is `at >= stillAtOf(t)`.
+ */
+export const stillAtOf = (t: Team): number => {
+  if (t.main.status === 'working' || t.agents.some(a => a.status === 'running') || t.jobs.some(j => j.status === 'running')) return Infinity
+
+  return Math.max(
+    lastActivityOf(t) + STILL_MS,
+    t.main.endedAt === undefined ? 0 : t.main.endedAt + MAIN_END_MS,
+    (apiErrorAtOf(t.main) ?? -Infinity) + MAIN_END_MS,
+    ...t.agents.map(a => (a.endedAt === undefined ? 0 : a.endedAt + AFTERGLOW_MS)),
+    ...t.shells.map(s => (s.endedAt === undefined ? shellNewsOf(s) + SHELL_MS : s.endedAt + SHELL_DONE_MS)),
+  )
+}
+
+/** Every moment the team's activity is stamped with: what a wake is found among. */
+const activityTimes = (t: Team): number[] => [
+  t.main.since,
+  t.main.endedAt ?? 0,
+  t.main.toolSince ?? 0,
+  t.main.openedAt ?? 0,
+  t.main.apiErrorAt ?? 0,
+  ...t.agents.flatMap(a => [a.startedAt, a.endedAt ?? 0, a.lastActiveAt]),
+  ...t.shells.flatMap(s => [s.startedAt, s.endedAt ?? 0, s.lastNewsAt ?? 0]),
+  ...t.jobs.flatMap(j => [j.startedAt, j.endedAt ?? 0]),
+]
+
+/**
+ * When the team woke from its last rest: the stored moment, or, before the
+ * ticker stored it, the first activity after the rest began. Undefined while
+ * at rest or before any rest.
+ */
+export const wokeAtOf = (t: Team, at: number): number | undefined => {
+  const rest = t.rest
+  if (rest === undefined || isStill(t, at)) return undefined
+  if (rest.wokeAt !== undefined) return rest.wokeAt
+  // every stamp is a past fact, even one newer than a stale `at`
+  const after = activityTimes(t).filter(x => x > rest.at)
+
+  return after.length === 0 ? undefined : Math.min(...after)
+}
+
+/**
+ * While the team rests, the wake that came before this rest: the loops it
+ * eases out of ran from there. The marker carries it once rewritten for this
+ * rest (`after`); before that, it is the old marker's wake, stored or found.
+ */
+export const wokeBeforeOf = (t: Team): number | undefined => {
+  const rest = t.rest
+  if (rest === undefined) return undefined
+  if (rest.at === stillAtOf(t)) return rest.after
+  if (rest.wokeAt !== undefined) return rest.wokeAt
+  const after = activityTimes(t).filter(x => x > rest.at)
+
+  return after.length === 0 ? undefined : Math.min(...after)
+}
+
+/**
+ * The rest marker as it should stand at `at`: a new rest once the team comes
+ * to rest, its wake filled in once it woke, else as it is (the same object,
+ * so an unchanged marker writes nothing).
+ */
+export const restMarkOf = (t: Team, at: number): Team['rest'] => {
+  if (isStill(t, at)) {
+    const since = stillAtOf(t)
+    if (t.rest?.at === since && t.rest.wokeAt === undefined) return t.rest
+    const before = wokeBeforeOf(t)
+
+    return before === undefined ? { at: since } : { at: since, after: before }
+  }
+  if (t.rest === undefined || t.rest.wokeAt !== undefined) return t.rest
+  const woke = wokeAtOf(t, at)
+
+  return woke === undefined ? t.rest : { ...t.rest, wokeAt: woke }
+}
+
+/**
+ * The next moment after `at` the drawing changes with no event to say so: a
+ * pulse, an afterglow or Claude's end mark closing, a shell's window, the
+ * team coming to rest and its settle ending. Undefined when none is ahead.
+ */
+export const nextEdgeOf = (t: Team, at: number): number | undefined => {
+  const still = stillAtOf(t)
+  const edges = [
+    t.main.status === 'working' ? t.main.since + PULSE_MS : undefined,
+    t.main.endedAt === undefined ? undefined : t.main.endedAt + MAIN_END_MS,
+    (apiErrorAtOf(t.main) ?? -Infinity) + MAIN_END_MS,
+    ...t.agents.flatMap(a =>
+      a.status === 'running' ? [a.startedAt + PULSE_MS] : a.endedAt === undefined ? [] : [a.endedAt + PULSE_MS, a.endedAt + AFTERGLOW_MS],
+    ),
+    ...t.shells.map(s => (s.endedAt === undefined ? shellNewsOf(s) + SHELL_MS : s.endedAt + SHELL_DONE_MS)),
+    Number.isFinite(still) ? still : undefined,
+    Number.isFinite(still) ? still + SETTLE_MS : undefined,
+  ].filter((e): e is number => e !== undefined && e > at)
+
+  return edges.length === 0 ? undefined : Math.min(...edges)
+}
+
+/**
+ * The edge the drawing's timer is to wait for: the next edge as read now, or
+ * the one already pending when that is sooner and still ahead. Two calls may
+ * overlap, and one that read an older team must not move the timer past an
+ * edge a newer read armed; a pending edge that no longer is one only redraws
+ * early, and that redraw arms the timer again.
+ */
+export const edgeToArm = (pending: number | undefined, next: number | undefined, at: number): number | undefined =>
+  pending !== undefined && pending > at && (next === undefined || pending < next) ? pending : next
+
+/**
+ * The windows the team is live in, as isAlive reads them, each from the
+ * moment it began: a turn, Claude's end mark and API error, an agent's run
+ * and afterglow, a shell shown, a job running. Open ones end at Infinity.
+ */
+const liveWindowsOf = (t: Team): [number, number][] => {
+  const m = t.main
+  const turnStart = (end: number): number => (m.since > 0 ? Math.min(m.since, end) : end)
+  const errorAt = apiErrorAtOf(m)
+
+  return [
+    ...(m.status === 'working' ? [[m.since, Infinity] as [number, number]] : []),
+    ...(m.endedAt === undefined ? [] : [[turnStart(m.endedAt), m.endedAt + MAIN_END_MS] as [number, number]]),
+    ...(errorAt === undefined ? [] : [[errorAt, errorAt + MAIN_END_MS] as [number, number]]),
+    ...t.agents.flatMap((a): [number, number][] =>
+      a.status === 'running' ? [[a.startedAt, Infinity]] : a.endedAt === undefined ? [] : [[a.startedAt, a.endedAt + AFTERGLOW_MS]],
+    ),
+    ...t.shells.map((s): [number, number] => [s.startedAt, s.endedAt === undefined ? shellNewsOf(s) + SHELL_MS : s.endedAt + SHELL_DONE_MS]),
+    ...t.jobs.map((j): [number, number] => [j.startedAt, j.status === 'running' ? Infinity : (j.endedAt ?? j.startedAt)]),
+  ]
+}
+
+/**
+ * When the team's current stretch began, live or quiet: while live, the start
+ * of the live windows that overlap one another up to `at`; while quiet, the
+ * end of the last one. It moves only when liveness flips, so the header (whose
+ * motion is all it takes from the team) is timed from it. Every stamp is a
+ * past fact, even one newer than a stale `at`. -Infinity before anything was live.
+ */
+export const liveStretchOf = (t: Team, at: number): number => {
+  const windows = liveWindowsOf(t)
+  const open = windows.filter(([, end]) => end > at)
+  if (open.length === 0) return Math.max(-Infinity, ...windows.map(([, end]) => end))
+  let start = Math.min(...open.map(([from]) => from))
+  for (let grew = true; grew; ) {
+    const earlier = windows.filter(([from, end]) => end >= start && from < start)
+    grew = earlier.length > 0
+    if (grew) start = Math.min(...earlier.map(([from]) => from))
+  }
+
+  return start
+}
+
+/** Which little picture a tool gets above Claude's head. */
+export type ToolKind = 'read' | 'edit' | 'shell' | 'search' | 'web' | 'other'
+
+export const toolKindOf = (tool: string | undefined): ToolKind => {
+  switch (tool) {
+    case 'Read':
+    case 'NotebookRead':
+      return 'read'
+    case 'Edit':
+    case 'Write':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return 'edit'
+    case 'Bash':
+    case 'PowerShell':
+      return 'shell'
+    case 'Grep':
+    case 'Glob':
+      return 'search'
+    case 'WebFetch':
+    case 'WebSearch':
+      return 'web'
+    default:
+      return 'other'
+  }
+}
+
+/**
+ * Claude's loop after one of its tool calls, `toolSince` stamped when the call
+ * changed its picture: the first tool of the turn, another kind of tool, or
+ * its reading crossing the limit. Calls that change nothing keep the stamp.
+ */
+export const stampTool = (before: MainLoop, after: MainLoop, at: number): MainLoop =>
+  before.lastTool === undefined || toolKindOf(before.lastTool) !== toolKindOf(after.lastTool) || isOverReading(before) !== isOverReading(after)
+    ? { ...after, toolSince: at }
+    : after
 
 /**
  * Adds rows, or fills in the ones already there by id (a spawn the pane
@@ -346,6 +573,17 @@ export const addRun = (totals: Team['totals'], role: Role, tokens: Tokens | unde
 /** Whether a woken agent had asked questions: its round answers them and is not a fix round. */
 export const isAnswering = (a: AgentRow): boolean => a.questions !== undefined && a.questions.length > 0
 
+/** Whether waking this ended agent starts a fix round: a team agent's, unless it answers its questions or opens a new step. */
+export const isFixRound = (a: AgentRow): boolean => TEAM_TYPES.has(a.type) && !isAnswering(a) && a.newStep !== true
+
+/**
+ * Whether a SendMessage opens a new step rather than a fix: it starts with
+ * "New step", after optional spaces or bold, followed by a space, a colon,
+ * bold or italics, a dash not starting a word ("step-by-step" is no step), or
+ * nothing.
+ */
+export const isNewStep = (message: unknown): boolean => typeof message === 'string' && /^\s*(?:\*\*|__)?\s*new step(?=\s|:|\*|_|-(?![a-z])|$)/i.test(message)
+
 /**
  * Records an agent's own end. A running row closes as usual; a row the
  * engine's list closed first gets the turn's real status, tokens and report,
@@ -369,7 +607,9 @@ export const endRow = (
       ...row,
       ...end,
       startedAt: end.endedAt - Math.max(0, tookMs),
-      rounds: TEAM_TYPES.has(row.type) && !isAnswering(row) ? (row.rounds ?? 0) + 1 : row.rounds,
+      rounds: isFixRound(row) ? (row.rounds ?? 0) + 1 : row.rounds,
+      continued: (row.continued ?? 0) + 1,
+      newStep: undefined,
       workedMs: workedOf(row, row.endedAt ?? end.endedAt),
       spent: plusTokens(row.spent, row.tokens),
     }
@@ -664,7 +904,7 @@ export const soundFor = (role: Role, status: AgentStatus): string | undefined =>
 export const shellSound = (sh: ShellTask): string | undefined =>
   sh.outcome === 'completed' ? LOOK[sh.owner?.role ?? 'main'].sound : sh.outcome === 'failed' ? FAIL_SOUND : undefined
 
-/** Each role's fresh tokens this session, cache reads left out: "Claude 1.2k (1 turn) · explorer 3.0k (1×)". */
+/** Each role's fresh tokens this session, cache reads left out: "Claude 1.2k (1 turn) · Explorer 3.0k (1×)". */
 export const sessionTokensOf = (t: Team): string =>
   (['main', 'explorer', 'implementer', 'tester', 'reviewer', 'other'] as const)
     .filter(role => t.totals[role] !== undefined)
@@ -672,7 +912,7 @@ export const sessionTokensOf = (t: Team): string =>
       const total = t.totals[role] as RoleTotal
       const runs = role === 'main' ? tn(total.runs, 'tokens.turns.one', 'tokens.turns.other') : `${total.runs}×`
 
-      return `${nameOf(role)} ${kilo(total.tokens)} (${runs})`
+      return `${roleName(role)} ${kilo(total.tokens)} (${runs})`
     })
     .join(' · ')
 
@@ -1266,6 +1506,16 @@ export const zoneBookFrom = (value: unknown): ZoneBook => {
   return book
 }
 
+/** The zone book without a deleted pack's zones, in every project; a project left with none goes. */
+export const withoutPackZones = (book: ZoneBook, id: string): ZoneBook =>
+  Object.fromEntries(
+    Object.entries(book).flatMap(([project, zones]) => {
+      const { [id]: _gone, ...rest } = zones
+
+      return Object.keys(rest).length === 0 ? [] : [[project, rest]]
+    }),
+  )
+
 /** The regular expression of a glob: `*` and `?` stay in one segment, `**` spans any; a path inside a match matches too. */
 const globPattern = (glob: string): RegExp => {
   const parts = glob.split('/')
@@ -1295,24 +1545,75 @@ export const isInZone = (globs: readonly string[], paths: readonly string[]): bo
     return paths.some(path => pattern.test(path))
   })
 
+/** The characters a brief's tokens are split on. */
+const BRIEF_SPLIT = `\\s"'\`<>()[\\]{}|,;*`
+/** What the project folder becomes in a brief before it is split: a mark no brief holds, so a folder with a space stays whole. */
+const ROOT_MARK = '\u0000'
+
 /**
- * The paths a brief names, relative to the project folder: tokens with a
- * slash or a file extension, quotes, markdown and a `:line` suffix stripped.
- * An absolute path outside the folder, and a URL, are left out.
+ * The brief with every spelling of the project folder (any case, either slash
+ * style) turned into ROOT_MARK, where it stands as a whole path or the start
+ * of one: `C:\My Projects\app\src\x.ts` becomes the mark and `\src\x.ts`.
  */
-export const briefPaths = (brief: string, folder: string): string[] => {
+const markRoot = (brief: string, root: string): string => {
+  if (root === '/') return brief
+  const segments = root.split('/').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const pattern = new RegExp(`(?<![^${BRIEF_SPLIT}])${segments.join('[\\\\/]')}(?=[\\\\/${BRIEF_SPLIT}]|[.:!?]+(?:[${BRIEF_SPLIT}]|$)|$)`, 'gi')
+
+  return brief.replace(pattern, ROOT_MARK)
+}
+
+/**
+ * Whether a relative token with a slash names a path. With the names at the
+ * project root (`roots`), its first segment must be one of them, with a file
+ * extension or not, so `src/hooks` counts where `src` exists and `and/or`
+ * does not; without them, a token with no extension counts when it ends in
+ * `/`, starts with `./` or `../`, or has three segments or more.
+ */
+const isFolderToken = (token: string, roots: readonly string[] | undefined): boolean => {
+  if (roots === undefined) return token.endsWith('/') || /^\.\.?\//.test(token) || token.split('/').filter(part => part !== '').length >= 3
+  const first = token.replace(/^(?:\.\/)+/, '').split('/')[0]?.toLowerCase() ?? ''
+
+  return first !== '' && roots.some(name => name.toLowerCase() === first)
+}
+
+/**
+ * The paths a brief names, relative to the project folder: file names with an
+ * extension, absolute paths inside the folder, and relative tokens with a
+ * slash that isFolderToken takes (or, without `roots`, that have an
+ * extension); quotes, markdown and a `:line` suffix stripped. The
+ * folder's own spelling is read before the brief is split, so a folder whose
+ * path has a space still matches. An absolute path outside the folder, and a
+ * URL, are left out. `roots`: the names at the project root, undefined when
+ * it could not be listed.
+ */
+export const briefPaths = (brief: string, folder: string, roots?: readonly string[]): string[] => {
   const root = projectKeyOf(folder).toLowerCase()
+  const isDrive = /^[a-z]:/.test(root)
   const found = new Set<string>()
-  for (const raw of brief.split(/[\s"'`<>()[\]{}|,;*]+/)) {
+  for (const raw of markRoot(brief, root).split(new RegExp(`[${BRIEF_SPLIT}]+`))) {
     if (raw.includes('://')) continue
     const token = raw
       .replace(/#L\d.*$/, '')
       .replace(/[.:!?]+$/, '')
-      .replace(/:~?\d[\d~\-–]*$/, '')
+      .replace(/(?::~?\d[\d~\-–]*)+$/, '')
       .replace(/\\/g, '/')
-    if (!token.includes('/') && !/\.[A-Za-z][\w]{0,7}$/.test(token)) continue
+    if (token.startsWith(ROOT_MARK)) {
+      // Inside the project: counted as an absolute path always was, a Windows one in lower case.
+      const inside = token.startsWith(`${ROOT_MARK}/`) ? token.slice(ROOT_MARK.length + 1) : ''
+      const path = (isDrive ? inside.toLowerCase() : inside).replace(/\/+$/, '')
+      if (path !== '' && !path.split('/').includes('..')) found.add(path)
+      continue
+    }
+    const hasExtension = /\.[A-Za-z][\w]{0,7}$/.test(token)
+    const isAbsolute = /^\//.test(token) || /^[a-z]:\//i.test(token)
+    // With the root's names known, a relative token with a slash counts only from one of them, extension or not:
+    // the tail of an outside path whose folder has a space (`Projects/app2/src/x.ts`) is no project path.
+    const isRelativeSlash = !isAbsolute && token.includes('/')
+    const isCounted = isAbsolute || (isRelativeSlash ? (roots === undefined && hasExtension) || isFolderToken(token, roots) : hasExtension)
+    if (!isCounted) continue
     let path = token
-    if (/^\//.test(token) || /^[a-z]:\//i.test(token)) {
+    if (isAbsolute) {
       const key = projectKeyOf(token)
       if (root === '/' || !key.toLowerCase().startsWith(`${root}/`)) continue
       path = key.slice(root.length + 1)
@@ -1495,7 +1796,8 @@ const TEAM_CONTEXT_END = '</team-context>'
  * theirs. Nothing in a zone, the block is as it was.
  *
  * One line tells the agent of the team board; `reports` (handoffLines) closes
- * the block with the teammates' latest reports, when there are any.
+ * the block with the teammates' latest reports, when there are any. `roots`,
+ * the names at the project root, is briefPaths'.
  */
 export const teamContext = (
   where: { folder: string; branch?: string },
@@ -1504,6 +1806,7 @@ export const teamContext = (
   zones: PackZones = NO_ZONES,
   brief = '',
   reports: readonly string[] = [],
+  roots?: readonly string[],
 ): string => {
   const skills = [...picked.load, ...picked.offer.flatMap(p => p.skills)]
   const skillLine = (name: string): string => {
@@ -1516,7 +1819,7 @@ export const teamContext = (
     shortAbout(installed.find(c => c.name === name)?.description ?? '', BRIEF_ABOUT_MAX) === ''
       ? `- "${name}": ${pack === '' ? 'unnamed pack' : `"${pack}"`} (no description; load it if unsure)`
       : skillLine(name)
-  const paths = Object.keys(zones).length === 0 ? [] : briefPaths(brief, where.folder)
+  const paths = Object.keys(zones).length === 0 ? [] : briefPaths(brief, where.folder, roots)
   const isZoned = (p: OfferedPack): boolean => p.id !== undefined && isInZone(zones[p.id] ?? [], paths)
   const zoned = picked.offer.filter(isZoned)
   const others = picked.offer.filter(p => !isZoned(p))
@@ -1741,7 +2044,7 @@ export const spawnWarning = (agents: readonly AgentRow[], row: AgentRow, isTeam:
 
 /**
  * What each role used this session, as pieces the team tab lays out and wraps
- * whole: "Claude 12k · 3 turns", "explorer 4.0k ×2", and the team's share.
+ * whole: "Claude 12k · 3 turns", "Explorer 4.0k ×2", and the team's share.
  */
 export const spendParts = (squad: Team): { parts: { role: Role; text: string }[]; share: string } => {
   const roles = (['main', 'explorer', 'implementer', 'tester', 'reviewer', 'other'] as const).filter(role => squad.totals[role] !== undefined)
@@ -1749,7 +2052,7 @@ export const spendParts = (squad: Team): { parts: { role: Role; text: string }[]
     const total = squad.totals[role] as RoleTotal
     const runs = role === 'main' ? ` · ${tn(total.runs, 'tokens.turns.one', 'tokens.turns.other')}` : ` ×${total.runs}`
 
-    return { role, text: `${nameOf(role)} ${kilo(total.tokens)}${runs}` }
+    return { role, text: `${roleName(role)} ${kilo(total.tokens)}${runs}` }
   })
   const total = Object.values(squad.totals).reduce((sum, one) => sum + (one?.tokens ?? 0), 0)
   const team = total - (squad.totals.main?.tokens ?? 0)
@@ -1963,6 +2266,7 @@ export const HANDOVER_TOOL_SPEC = {
   description:
     'Saves a handover for the next conversation in this project. Call it when the context is red, or when the user changes topic. ' +
     `text: the summary (decisions taken, current state, what is pending), up to ${HANDOVER_TEXT_MAX} characters; reason: red or topic. ` +
+    'Write every file outside the project with its full absolute path, never a bare relative one, so the next conversation can find it. ' +
     'The agent-team pane adds the date, folder, branch, uncommitted files and the team, hands the file to the next conversation, ' +
     'and then offers the user a new session with it.',
   inputSchema: {
@@ -2449,23 +2753,77 @@ export const setupPrompt = (language: 'en' | 'es'): string =>
 
 // ------------------------------------------------------------ the lead's own context
 
-/** An agent whose fresh tokens pass this is told about once: its briefs are too wide. */
-export const AGENT_TOKENS_WARN = 150_000
+/**
+ * An agent whose estimated cost, in USD at list prices and cache reads
+ * included, reaches this is told about once: about 150k fresh tokens on Opus.
+ */
+export const AGENT_COST_WARN = 3
 
-/** An agent's fresh tokens over all its rounds. */
-export const agentTokens = (a: AgentRow): number => {
+/** An agent's estimated cost over all its rounds, priced by its model (Opus when unknown), cache reads included. */
+export const agentCost = (a: AgentRow): number => {
   const sum = plusTokens(a.spent, a.tokens)
 
-  return sum === undefined ? 0 : freshOf(sum)
+  return sum === undefined ? 0 : costOf(sum, a.model)
 }
 
-/** Whether a team agent passed the token mark. */
-export const isOverTokens = (a: AgentRow): boolean => TEAM_TYPES.has(a.type) && agentTokens(a) >= AGENT_TOKENS_WARN
+/** The part of agentCost that is cache reads. */
+export const agentCacheCost = (a: AgentRow): number => {
+  const sum = plusTokens(a.spent, a.tokens)
 
-/** The model's note for an agent past the token mark. */
-export const tokensNote = (a: AgentRow): string =>
-  `${a.role}${a.description === '' ? '' : ` "${a.description}"`} (${a.name ?? a.id}) used ${Math.round(agentTokens(a) / 1000)}k tokens ` +
-  '(cache reads not counted): give narrower briefs or split the task.'
+  return sum === undefined ? 0 : (sum.cacheRead * priceOf(a.model).cacheRead) / 1_000_000
+}
+
+/** The share of an agent's cost that is cache reads, as a whole percent; 0 at no cost. */
+export const agentCacheShare = (a: AgentRow): number => {
+  const cost = agentCost(a)
+
+  return cost <= 0 ? 0 : Math.round((agentCacheCost(a) / cost) * 100)
+}
+
+/** Whether a team agent reached the cost mark. */
+export const isOverCost = (a: AgentRow): boolean => TEAM_TYPES.has(a.type) && agentCost(a) >= AGENT_COST_WARN
+
+/** An agent's estimated cost in its last ended round; 0 while that round runs. */
+export const lastRoundCost = (a: AgentRow): number => (a.tokens === undefined ? 0 : costOf(a.tokens, a.model))
+
+/**
+ * Whether an agent past the cost mark got there by being continued many
+ * times: woken twice or more for any reason, its last ended round alone under
+ * the mark. Not while a round runs: that round's cost is not known yet.
+ */
+export const isContinuedTooOften = (a: AgentRow): boolean =>
+  a.tokens !== undefined && (a.continued ?? 0) >= 2 && lastRoundCost(a) < AGENT_COST_WARN
+
+/** Whether cache reads are at least half of an agent's cost: a long context re-read on every call. */
+export const isCacheHeavy = (a: AgentRow): boolean => {
+  const cost = agentCost(a)
+
+  return cost > 0 && agentCacheCost(a) * 2 >= cost
+}
+
+/** Why an agent passed the cost mark, which picks the advice: continued too often, cache reads, or a wide brief. */
+export const costCauseOf = (a: AgentRow): 'continued' | 'cache' | 'brief' =>
+  isContinuedTooOften(a) ? 'continued' : isCacheHeavy(a) ? 'cache' : 'brief'
+
+/** Dollars as the warnings show them: two decimals. */
+export const usdText = (usd: number): string => usd.toFixed(2)
+
+/** The model's note for an agent past the cost mark. */
+export const costNote = (a: AgentRow): string => {
+  const cause = costCauseOf(a)
+
+  return (
+    `${a.role}${a.description === '' ? '' : ` "${a.description}"`} (${a.name ?? a.id}) cost ≈ $${usdText(agentCost(a))} est. ` +
+    `at list prices, ${agentCacheShare(a)}% of it cache reads` +
+    (cause === 'continued' ? `, over ${a.continued ?? 0} continuations, its last round ≈ $${usdText(lastRoundCost(a))}` : '') +
+    ': ' +
+    (cause === 'continued'
+      ? 'it was continued many times; for a new step a fresh agent with a narrow brief costs less than continuing it.'
+      : cause === 'cache'
+        ? 'its long context was re-read on every call; split the work into steps with fresh agents.'
+        : 'give narrower briefs or split the task.')
+  )
+}
 
 /** The rule on rerunning tests the lead's context carries. */
 export const TESTS_RULE =
@@ -2605,7 +2963,7 @@ export const overlapWarning = (agents: readonly AgentRow[], row: AgentRow): stri
   if (other === undefined) return undefined
   const path = overlapOf(mine, [...(other.paths ?? []), ...(other.edited ?? [])]) ?? ''
 
-  return t('warn.overlap', { who: `${nameOf(other.role)} (${other.description})`, path })
+  return t('warn.overlap', { who: `${roleName(other.role)} (${other.description})`, path })
 }
 
 /** The tool the team posts short notes with, as the model calls it: `mcp__agent-team__team_board`. */

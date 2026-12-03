@@ -7,7 +7,7 @@ import { setLanguage } from '../hooks/i18n'
 import { ASK, LOOK } from '../hooks/look'
 import { AFTERGLOW_MS, EMPTY, isAsking, QUESTION_CHARS, questionsOf, QUESTIONS_MAX } from '../hooks/state'
 import type { AgentRow, Team, Usage } from '../types'
-import { PANE, SURFACES, boot, finish, shows, spawn, start, unfold } from './support'
+import { SURFACES, boot, drawing, finish, shows, spawn, start, unfold } from './support'
 
 setLanguage('es')
 
@@ -22,7 +22,7 @@ const teamOf = (agents: AgentRow[]): Team => ({ ...EMPTY, main: { ...EMPTY.main,
 
 /** The explorer's slot of a drawing, and its frame's stroke. */
 const explorerSlot = (svg: string): { slot: string; border: string | undefined } => {
-  const slot = svg.split('<g><title>').find(part => part.startsWith('explorer:')) ?? ''
+  const slot = svg.split('<g><title>').find(part => part.startsWith('Explorer:')) ?? ''
 
   return { slot, border: /<rect [^>]*rx="12" fill="[^"]+" stroke="([^"]+)"/.exec(slot)?.[1] }
 }
@@ -31,13 +31,7 @@ const explorerSlot = (svg: string): { slot: string; border: string | undefined }
 const report = ($: Engine, agentId: string, answer: string, reason: 'answer' | 'error' = 'answer') =>
   $.turn.complete({ answer, durationMs: 1000, isAborted: false, turnId: `turn-${agentId}`, agentId, reason } as never)
 
-const drawingOf = async ($: Engine): Promise<string> => {
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const svg = await ui.find({ type: 'Svg' })
-  await ui.unmount()
-
-  return String(svg?.props.source ?? '')
-}
+const drawingOf = drawing
 
 // ------------------------------------------------------------ the parser
 
@@ -72,6 +66,26 @@ test('blank space before the header, a Markdown heading and bold all still open 
   expect(questionsOf('**QUESTIONS:**\n- a')).toEqual(['a'])
   expect(questionsOf('**QUESTIONS**:\n- a')).toEqual(['a'])
   expect(questionsOf('**PREGUNTAS:**\n1. a')).toEqual(['a'])
+})
+
+test('a parenthetical before the colon, or the word alone on its line, still opens the list', () => {
+  expect(questionsOf('QUESTIONS (about the 1 s drift; the rest is done):\n1. Which clock?')).toEqual(['Which clock?'])
+  expect(questionsOf('PREGUNTAS (sobre el reloj):\n1. ¿Cuál?')).toEqual(['¿Cuál?'])
+  expect(questionsOf('**QUESTIONS** (two of them):\n- a\n- b')).toEqual(['a', 'b'])
+  expect(questionsOf('**QUESTIONS (two):**\n- a')).toEqual(['a'])
+  expect(questionsOf('## QUESTIONS (on f() calls):\n- a')).toEqual(['a'])
+  expect(questionsOf('QUESTIONS\n1. Which file?')).toEqual(['Which file?'])
+  expect(questionsOf('## PREGUNTAS  \r\n1. ¿Cuál?')).toEqual(['¿Cuál?'])
+  expect(questionsOf('**QUESTIONS**\n- a')).toEqual(['a'])
+})
+
+test('the word mid-sentence, glued to more letters or followed by prose is still not the header', () => {
+  expect(questionsOf('QUESTIONSX:\n1. Which?')).toBeUndefined()
+  expect(questionsOf('QUESTIONSX\n1. Which?')).toBeUndefined()
+  expect(questionsOf('QUESTIONS here\n1. Which?')).toBeUndefined()
+  expect(questionsOf('QUESTIONS (about x) are answered:\n1. Which?')).toBeUndefined()
+  expect(questionsOf('Done; no QUESTIONS (none):\n1. Which?')).toBeUndefined()
+  expect(questionsOf('Done.\nQUESTIONS\n1. Which?')).toBeUndefined()
 })
 
 test('sub-bullets and continuation lines are joined into the question above them', () => {
@@ -163,7 +177,8 @@ test('the wire pulses purple back from an agent that asks and out to one woken t
   expect(pulseColorOf(row({ questions: ['a'] }), undefined, color)).toBe(color)
   expect(pulseColorOf(undefined, 'back', color)).toBe(color)
 
-  const dot = (svg: string, fill: string): boolean => svg.includes(`<circle r="6" fill="${fill}"><animateMotion`)
+  // the message along the wire, an envelope out or a paper plane back, in the pulse's colour
+  const dot = (svg: string, fill: string): boolean => svg.includes(`<g class="dx-mail" fill="${fill}"`)
   const back = drawTeam(teamOf([row({ questions: ['a'], endedAt: AT - 500 })]), AT, USAGE)
   expect(dot(back, PURPLE)).toBe(true)
   const plainBack = drawTeam(teamOf([row({ endedAt: AT - 500 })]), AT, USAGE)
@@ -196,7 +211,7 @@ test('an agent whose report opens with QUESTIONS: stays asking after the aftergl
   expect(woken.border).toBe(LOOK.explorer.color)
   expect(woken.slot).not.toContain('>?</text>')
   // woken to answer: its wire's pulse out is purple
-  expect(await drawingOf($)).toContain(`<circle r="6" fill="${PURPLE}"><animateMotion`)
+  expect(await drawingOf($)).toContain(`<g class="dx-mail" fill="${PURPLE}"`)
 
   // its next report, a plain one, ends it for good
   await report($, 'a1', 'Mapped it.')
@@ -226,8 +241,8 @@ test('the pane row reads "pregunta (N)" with a "?" mark, and unfolding lists the
   await report($, 'a1', 'QUESTIONS:\n1. Which folder?\n2. Which depth?')
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /\? explorer/)).toBe(true)
-    expect(await shows($, surface, /✓ explorer/)).toBe(false)
+    expect(await shows($, surface, /\? Explorer/)).toBe(true)
+    expect(await shows($, surface, /✓ Explorer/)).toBe(false)
     expect(await shows($, surface, /^pregunta \(2\)$/)).toBe(true)
   }
   await unfold($, 'a1')
@@ -238,10 +253,10 @@ test('the pane row reads "pregunta (N)" with a "?" mark, and unfolding lists the
 
   await $.turn.start({ text: 'go', turnId: 't2', agentId: 'a1' } as never)
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /\? explorer/)).toBe(false)
+    expect(await shows($, surface, /\? Explorer/)).toBe(false)
     expect(await shows($, surface, /^pregunta/)).toBe(false)
     expect(await shows($, surface, /^1\. Which folder\?$/)).toBe(false)
-    expect(await shows($, surface, /● explorer/)).toBe(true)
+    expect(await shows($, surface, /● Explorer/)).toBe(true)
   }
 })
 
@@ -265,7 +280,7 @@ test('a report that is not asking, or an end that is not an answer, leaves no qu
   await spawn($, 'a2', 'Explore')
   await report($, 'a2', 'QUESTIONS:\n- x?', 'error')
   expect(await shows($, 'desktop', /^pregunta/)).toBe(false)
-  expect(await shows($, 'desktop', /✗ explorer/)).toBe(true)
+  expect(await shows($, 'desktop', /✗ Explorer/)).toBe(true)
 })
 
 test('questions are read from the whole report, not from its clipped copy', async ($, on) => {

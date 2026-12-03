@@ -7,20 +7,25 @@ import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { NO_STATS, STATS_SHAPE } from './stats'
 import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
 import { noteHandoverSaved } from './actions'
+import { rootNamesOf } from './actions'
+import { armEdge, markRest } from './actions'
+import { stampTool } from './state'
 import { NO_PENDING } from './state'
 import { autoCompact, dropRedProposal, noteMeasured, noteTypedPrompt, propose, takeHandover, writeHandover } from './actions'
 import { compactInstructions, HANDOVER_SAVED, HANDOVER_TOOL_SPEC, handoverInputOf, NO_PROPOSAL } from './state'
+import { FIRST_SUB_TABS, isFixRound, isNewStep, SUB_TABS_KEY, subTabsFrom } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
 const now = atom({ plugin: 'agent-team', key: 'now' } as const, 0)
 const git = atom({ plugin: 'agent-team', key: 'git' } as const, NO_GIT, { shape: GIT_SHAPE })
 const tab = atom({ plugin: 'agent-team', key: 'tab' } as const, FIRST_TAB)
+const subTabs = atom({ plugin: 'agent-team', key: 'subTabs' } as const, FIRST_SUB_TABS)
 const slots = atom({ plugin: 'agent-team', key: 'slots' } as const, NO_SLOTS)
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
@@ -33,6 +38,7 @@ const logged = atom({ plugin: 'agent-team', key: 'logged' } as const, NO_LOGGED)
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
+const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { shape: USAGE_SHAPE })
 const packsSent = atom({ plugin: 'agent-team', key: 'packsSent' } as const, '')
@@ -133,6 +139,8 @@ export const register: Register = (on, options) => {
     // The sprites hold a still pose only after a quiet minute: the count starts with the session, before the pane's first frame.
     const openedAt = await $.clock.now()
     await quietly(update($, team, t => ({ ...t, main: { ...t.main, openedAt } })))
+    // The drawing's next edge is timed now, not at the ticker's first second: a reload or a resume may be close to one.
+    await quietly(armEdge($))
     if (!wasHidden) void quietly($.ui.open({ id: PANE, title: branding.title }))
     await quietly(adopt($))
     // The team's models are the person's, the same in every project; a missing or older value reads as the defaults.
@@ -145,11 +153,16 @@ export const register: Register = (on, options) => {
     await quietly(update($, soundOn, () => storedSound))
     const storedNotify = await $.store.get(NOTIFY_KEY).then(v => v !== false, () => true)
     await quietly(update($, notifyOn, () => storedNotify))
+    // The animations too. The hooks are not told the viewer's reduce-motion setting (only a Client is), so they start on.
+    const storedMotion = await $.store.get(MOTION_KEY).then(v => v !== false, () => true)
+    await quietly(update($, motionOn, () => storedMotion))
     // State outlives a reload, and an update's reload may land before its run cleared the busy mark: the mark says
     // what this code runs now. A /clear starts a session in the same process, where an update may still be running.
     await quietly(update($, updating, () => isUpdateRunning()))
     const storedTab = await $.store.get(TAB_KEY).then(tabFrom, () => undefined)
     if (storedTab !== undefined) await quietly(update($, tab, () => storedTab))
+    const storedSubTabs = await $.store.get(SUB_TABS_KEY).then(subTabsFrom, () => undefined)
+    if (storedSubTabs !== undefined) await quietly(update($, subTabs, () => storedSubTabs))
     // The usage tab, when it is the one shown, has its figures from the start.
     if (storedTab === 'usage') void quietly(refreshContext($))
     // The 0.7 slots are kept as they were: they are the loose skills now.
@@ -181,17 +194,24 @@ export const register: Register = (on, options) => {
     let tailedAt = 0
     let wasAlive = false
     let updatedAt = await $.clock.now()
-    // ...and once when a quiet minute begins, so the sprites are drawn in their still pose.
+    // ...and once when a quiet minute begins, so the drawing is redrawn at rest.
     let wasStill = false
+    let wasMinute = Math.floor((await $.clock.now()) / 60_000)
     $.clock.every(1000, async () => {
       try {
         const t = await read($, team)
         const at = await $.clock.now()
         const alive = isAlive(t, at)
         const still = isStill(t, at)
-        if (alive || wasAlive || still !== wasStill) await update($, now, () => at)
+        // the rest marker first (a wake is stored within a second), then the redraw, then the edge timer
+        await quietly(markRest($, at))
+        // ...and as the minute turns, so the clock beside Claude moves at rest too; no other image depends on it
+        const minute = Math.floor(at / 60_000)
+        if (alive || wasAlive || still !== wasStill || minute !== wasMinute) await update($, now, () => at)
         wasAlive = alive
         wasStill = still
+        wasMinute = minute
+        await quietly(armEdge($))
         if (at - checkedAt >= RECONCILE_MS && t.agents.some(a => a.status === 'running')) {
           checkedAt = at
           await quietly(reconcile($, at))
@@ -261,7 +281,8 @@ export const register: Register = (on, options) => {
       await quietly(update($, team, t => ({ ...t, agents: t.agents.map(a => (told.has(a.id) ? { ...a, bareReport: 'told' as const } : a)) })))
     }
     // An agent past the token mark is said once, too.
-    const heavy = (await read($, team)).agents.filter(a => isOverTokens(a) && a.tokensTold !== true)
+    // a running agent waits for its end: its rounds and cache share, so the note's cause, are not settled yet
+    const heavy = (await read($, team)).agents.filter(a => a.status !== 'running' && isOverCost(a) && a.tokensTold !== true)
     if (heavy.length > 0) {
       const told = new Set(heavy.map(a => a.id))
       await quietly(update($, team, t => ({ ...t, agents: t.agents.map(a => (told.has(a.id) ? { ...a, tokensTold: true as const } : a)) })))
@@ -270,7 +291,7 @@ export const register: Register = (on, options) => {
     const enabled = await read($, enableNotes)
     if (enabled.length > 0) await quietly(update($, enableNotes, () => []))
     const full = contextNote(await contextPercentNow($).catch(() => undefined))
-    const notes = [...(full === undefined ? [] : [full]), ...bare.map(bareReportNote), ...heavy.map(tokensNote), ...enabled]
+    const notes = [...(full === undefined ? [] : [full]), ...bare.map(bareReportNote), ...heavy.map(costNote), ...enabled]
     const loose = await read($, armed)
     const packIds = await read($, armedPacks)
     if (loose.length > 0 || packIds.length > 0) {
@@ -371,6 +392,8 @@ export const register: Register = (on, options) => {
       return { text: t('command.hidden', { title: branding.title }) }
     }
     await $.ui.open({ id: PANE, title: branding.title })
+    // the drawing it shows is redrawn at its next edge from the start (one timer: a pending one is kept or replaced)
+    await quietly(armEdge($))
     await $.store.set(OPEN_KEY, true)
 
     return { text: t('command.shown', { title: branding.title }) }
@@ -385,7 +408,9 @@ export const register: Register = (on, options) => {
     const isNew = e.resume === undefined && !e.fork
     // A new spawn keeps the paths its brief names, for the overlap checks and the board.
     const folder = whereOf(e.cwd, await read($, cwd), await read($, git)).folder
-    const paths = isNew ? briefPaths(e.prompt, folder).map(path => path.toLowerCase()).slice(0, AGENT_PATHS_MAX) : []
+    // The project root, listed once per spawn, tells a folder in the brief from words like "and/or".
+    const roots = isNew || isTeam ? await rootNamesOf($, folder) : undefined
+    const paths = isNew ? briefPaths(e.prompt, folder, roots).map(path => path.toLowerCase()).slice(0, AGENT_PATHS_MAX) : []
     // The board as it starts: the recent notes that concern a team agent go in its brief, and every note counts as received.
     const board = spawnBoard((await read($, team)).board ?? [], paths)
     // The team context the brief gets: counted as coordination once the spawn went through.
@@ -396,10 +421,12 @@ export const register: Register = (on, options) => {
       const picked = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices), (await read($, plugins)).hidden)
       const where = whereOf(e.cwd, await read($, cwd), await read($, git))
       const zones = await zonesFor($, where.folder).catch(() => ({}))
+      // the root of the project followed now: a /cd since the session started moves it
+      const teamRoots = where.folder === folder ? roots : await rootNamesOf($, where.folder)
       // What the other roles reported this session goes with the brief, so Claude need not retell it.
       const squadNow = await read($, team)
       const reports = handoffLines(squadNow.agents, roleOf(e.subagentType), squadNow.handoffSince)
-      added = teamContext(where, picked, await read($, choices), zones, e.prompt, [...board.lines, ...reports])
+      added = teamContext(where, picked, await read($, choices), zones, e.prompt, [...board.lines, ...reports], teamRoots)
       brief = { ...e, prompt: `${e.prompt}${added}` }
     }
     // The main session's context as last measured: what the agent's calls did not carry, for the savings estimate.
@@ -528,14 +555,19 @@ export const register: Register = (on, options) => {
       await quietly(
         update($, team, t => ({
           ...t,
-          main: {
-            ...t.main,
-            calls: t.main.calls + 1,
-            lastTool: e.tool,
-            lastDetail: detail,
-            log: [...t.main.log, line].slice(-LOG_LINES),
-            ...withRead(t.main, file, edit),
-          },
+          // stamped when the call changes Claude's picture: the drawing is timed from it
+          main: stampTool(
+            t.main,
+            {
+              ...t.main,
+              calls: t.main.calls + 1,
+              lastTool: e.tool,
+              lastDetail: detail,
+              log: [...t.main.log, line].slice(-LOG_LINES),
+              ...withRead(t.main, file, edit),
+            },
+            at,
+          ),
         })),
       )
       await quietly(update($, now, () => at))
@@ -582,10 +614,23 @@ export const register: Register = (on, options) => {
       return next(chosen === undefined ? e : { ...e, ...chosen })
     }
     // Claude continuing an ended team agent reads which fix round that starts, and when to stop.
+    // A message that opens a new step is no fix: its wake counts no round and reads no note.
     if (e.tool === 'SendMessage' && e.agentId === undefined) {
       const row = teamRowAddressed((await read($, team)).agents, e.to)
-      const ran = await next(e)
-      if (row === undefined || row.status === 'running' || ran.deny !== undefined || ran.isError === true) return ran
+      const isWaking = row !== undefined && row.status !== 'running'
+      const isStep = isWaking && isNewStep((e as { message?: unknown }).message)
+      // Marked before the call, as the wake may come before its answer; taken back when the call fails or throws.
+      // Every message to an ended agent writes the mark, set or cleared, so one left by a send that never woke it
+      // does not take the next real fix's round.
+      const mark = (step: true | undefined) =>
+        quietly(update($, team, t => ({ ...t, agents: t.agents.map(a => (a.id === row?.id && a.status !== 'running' ? { ...a, newStep: step } : a)) })))
+      if (isWaking) await mark(isStep ? true : undefined)
+      const ran = await next(e).catch(async (error: unknown) => {
+        if (isStep) await mark(undefined)
+        throw error
+      })
+      if (isStep && (ran.deny !== undefined || ran.isError === true)) await mark(undefined)
+      if (row === undefined || row.status === 'running' || ran.deny !== undefined || ran.isError === true || isStep) return ran
 
       const note = roundNote(row)
 
@@ -684,6 +729,8 @@ export const register: Register = (on, options) => {
   // Each new conversation (a start, a /clear, a compaction) carries the team's rules when CLAUDE.md lacks them.
   on('classic.SessionStart', async ($, e, next) => {
     const done = await next(e)
+    // A resumed or cleared conversation may stand close to a drawing edge: the timer is armed now (still one pending).
+    await quietly(armEdge($))
     // Any conversation but a compacted one starts without the skills, packs and plugins the last one read.
     if (e.source !== 'compact') {
       await quietly(update($, team, t => ({ ...t, loaded: undefined })))
@@ -800,7 +847,11 @@ export const register: Register = (on, options) => {
                     turnId: e.turnId,
                     // Rounds are the team rules' count: an agent outside the team has none.
                     // Answering its questions is not a fix round.
-                    rounds: TEAM_TYPES.has(a.type) && !isAnswering(a) ? (a.rounds ?? 0) + 1 : a.rounds,
+                    // Opening a new step is not one either.
+                    rounds: isFixRound(a) ? (a.rounds ?? 0) + 1 : a.rounds,
+                    // Every wake, fix or not: the token warning tells a long-continued agent from a wide brief.
+                    continued: (a.continued ?? 0) + 1,
+                    newStep: undefined,
                     workedMs: workedOf(a, at),
                     spent: plusTokens(a.spent, a.tokens),
                   } satisfies AgentRow)
@@ -823,10 +874,11 @@ export const register: Register = (on, options) => {
     await settleLanguage($, options.language)
     const text = apiErrorText(e.error)
     const agentId = (e as { agent_id?: string }).agent_id
+    const at = await $.clock.now()
     await quietly(
       update($, team, t =>
         agentId === undefined
-          ? { ...t, main: { ...t.main, apiError: text } }
+          ? { ...t, main: { ...t.main, apiError: text, apiErrorAt: t.main.apiErrorAt ?? at } }
           : { ...t, agents: t.agents.map(a => (a.id === agentId ? { ...a, endNote: text } : a)) },
       ),
     )
@@ -852,7 +904,7 @@ export const register: Register = (on, options) => {
             // Any end is a moment of activity; the check over Claude marks only a turn that answered, and an API error draws the shake instead.
             endedAt: at,
             endedOk: e.reason === 'answer',
-            ...(e.reason === 'error' && t.main.apiError === undefined ? { apiError: failure } : {}),
+            ...(e.reason === 'error' && t.main.apiError === undefined ? { apiError: failure, apiErrorAt: at } : {}),
             lastTokens: tokens ?? t.main.lastTokens,
           } satisfies MainLoop,
           totals: addRun(t.totals, 'main', tokens),
@@ -958,6 +1010,6 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     await settleLanguage($, options.language)
 
-    return renderPane($, e)
+    return renderPane($, e, options.autoCompact !== false)
   })
 }

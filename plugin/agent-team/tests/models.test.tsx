@@ -208,7 +208,7 @@ for (const [lang, env, words] of [
         tester: { model: 'Sonnet', effort: 'medium' },
         reviewer: { model: 'Opus', effort: 'high' },
       })
-      for (const role of ['explorer', 'implementer', 'tester', 'reviewer']) expect(fresh.texts).toContain(role)
+      for (const role of ['Explorer', 'Implementer', 'Tester', 'Reviewer']) expect(fresh.texts).toContain(role)
       // each button is labelled with its value, which the desktop app draws
       expect(fresh.labels['model-implementer']).toBe(words.model)
       expect(fresh.labels['effort-implementer']).toBe(words.effort)

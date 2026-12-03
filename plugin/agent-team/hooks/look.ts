@@ -20,10 +20,15 @@ export const LOOK: Record<Role, { color: string; name: string; sound: string }> 
 }
 /** A role's name as the pane shows it: the team's roles keep their own, any other agent is "agent" in the language. */
 export const nameOf = (role: Role): string => (role === 'other' ? t('role.other') : LOOK[role].name)
+/** A role's name as the drawing and the pane show it: capitalized (Explorer, Agente). */
+export const roleName = (role: Role): string => {
+  const name = nameOf(role)
+
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}`
+}
 export const FAIL_SOUND = 'sounds/fail.wav'
 /** The neon palette: the title's gradient and the confetti. */
 export const BRAND = ['#ff7a45', '#ff4fa3', '#a66bff', '#2ee6c5'] as const
-export const ASLEEP = '#4a4858'
 export const INK = '#1c1c1c'
 export const CARD = '#120f1a'
 export const WARN = '#ffb020'
@@ -38,6 +43,9 @@ export const SOUND_OFF = '🔇'
 /** The system notifications switch's label, on and off. */
 export const NOTIFY_ON = '🔔'
 export const NOTIFY_OFF = '🔕'
+/** The animations switch's label, on and off: a film strip while the drawing moves, a pause while it holds still. */
+export const MOTION_ON = '🎞'
+export const MOTION_OFF = '⏸'
 
 export const STATUS_MARK: Record<AgentStatus, string> = { running: '●', done: '✓', failed: '✗', stopped: '■' }
 export const statusText = (status: AgentStatus): string => t(`status.${status}`)

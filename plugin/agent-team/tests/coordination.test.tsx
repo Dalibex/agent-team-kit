@@ -203,6 +203,8 @@ test('two agents editing one file: the second is told, once', async ($, on) => {
 
 test("Claude's board note reaches the running agent on its paths once; a subagent may post too", async ($, on) => {
   const world = boot(on)
+  world.files['/work/src/a.ts'] = ''
+  world.files['/work/docs/x.md'] = ''
   await startIn($, '/work')
   expect(world.tools.some(one => one.name === 'team_board')).toBe(true)
   await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: fix src/a.ts\nWhy: bug' })
@@ -218,6 +220,18 @@ test("Claude's board note reaches the running agent on its paths once; a subagen
   expect(await contextOf($, { tool: 'Read', file_path: '/work/src/b.ts', agentId: 'a1' })).toEqual([expect.stringContaining('from tester a2')])
   const long = await $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text: 'y'.repeat(BOARD_TEXT_MAX + 1) } as never)
   expect(answered(long)).toContain(`up to ${BOARD_TEXT_MAX}`)
+})
+
+test('words joined by a slash in a brief are not paths: a note on them does not reach the agent, one on a real folder does', async ($, on) => {
+  const world = boot(on)
+  world.files['/work/src/a.ts'] = ''
+  await startIn($, '/work')
+  await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: fix src/hooks and/or the EN/ES texts\nWhy: bug' })
+  expect(answered(await $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text: 'about and', paths: ['and'] } as never))).toContain('Posted note 1')
+  expect(answered(await $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text: 'about EN', paths: ['en'] } as never))).toContain('Posted note 2')
+  expect(await contextOf($, { tool: 'Read', file_path: '/work/x', agentId: 'a1' })).toEqual([])
+  expect(answered(await $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text: 'about src', paths: ['src/hooks'] } as never))).toContain('Posted note 3')
+  expect(await contextOf($, { tool: 'Read', file_path: '/work/x', agentId: 'a1' })).toEqual([expect.stringContaining('about src')])
 })
 
 test("a new team agent's brief carries the other roles' finished reports; the same role's is left out", async ($, on) => {
@@ -262,6 +276,7 @@ test("afterMainCall hands Claude its agents' notes once, never its own", () => {
 
 test("a note posted before a spawn goes in the new agent's brief and is not pushed again", async ($, on) => {
   const world = boot(on)
+  world.files['/work/src/a.ts'] = ''
   await startIn($, '/work')
   await $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text: 'a.ts is mid-refactor', paths: ['src/a.ts'] } as never)
   await $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text: 'docs only', paths: ['docs'] } as never)

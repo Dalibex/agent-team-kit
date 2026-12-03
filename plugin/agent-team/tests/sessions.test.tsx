@@ -258,6 +258,9 @@ test('the handover tool is registered behind ToolSearch', async ($, on) => {
   expect(spec).toBeDefined()
   expect(spec?.isDeferred).not.toBe(false)
   expect(spec?.description).toContain('red')
+  // a note written outside the project is found again only by its full path
+  expect(spec?.description).toContain('outside the project')
+  expect(spec?.description).toContain('full absolute path')
 })
 
 test('the handover tool writes the summary with the facts and offers a new session', async ($, on) => {

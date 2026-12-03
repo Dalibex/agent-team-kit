@@ -2,10 +2,19 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { briefPaths, derivedPurpose, isInZone, packContext, packReminder, packsFrom, pickedSkills, teamContext, zoneBookFrom } from '../hooks/state'
-import { boot, shows, spawn } from './support'
+import { briefPaths, derivedPurpose, isInZone, packContext, packReminder, packsFrom, pickedSkills, teamContext, withoutPackZones, zoneBookFrom } from '../hooks/state'
+import { boot, PANE, shows, spawn } from './support'
 
 const startIn = ($: Engine, cwd: string) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+
+/** Presses each key in the pane, as a person would, one mount per press. */
+const press = async ($: Engine, ...keys: string[]) => {
+  for (const key of keys) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key })
+    await ui.unmount()
+  }
+}
 
 /** Calls the model's pack tool. */
 const packTool = ($: Engine, input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__agent-team__skill_packs', ...input } as never)
@@ -47,6 +56,7 @@ const bootPicked = (on: Parameters<typeof boot>[0], key: string, zones?: Record<
 
 test("a brief touching a pack's zone gets that pack's skills first, the other packs by name only", async ($, on) => {
   const world = bootPicked(on, '/work', { p1: ['web/src/**'], p2: ['backend/**'] })
+  world.files['/work/web/src/Form.tsx'] = ''
   await startIn($, '/work')
   await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: fix the form.\nFiles: `web/src/Form.tsx:40-60`.' })
 
@@ -85,6 +95,37 @@ test('an absolute path in the brief is matched against the project folder', asyn
 
   expect(briefPaths('See /work/web/src/a.ts, /other/web/src/b.ts and https://x.io/web/src/c.ts.', '/work')).toEqual(['web/src/a.ts'])
   expect(briefPaths('Read **`./web/App.tsx:12`** and state.ts:~1785.', '/work')).toEqual(['web/App.tsx', 'state.ts'])
+})
+
+test('at a spawn a folder path without an extension reaches a zone only when the project root holds its first segment', async ($, on) => {
+  const world = bootPicked(on, '/work', { p1: ['web/**'] })
+  await startIn($, '/work')
+  await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: tidy web/src.' })
+  expect(world.spawned.at(-1)?.prompt).not.toContain(LOAD_FIRST)
+  world.files['/work/web/index.html'] = ''
+  await spawn($, 'a2', 'agent-team:implementer', { prompt: 'Goal: tidy web/src.' })
+  expect(world.spawned.at(-1)?.prompt).toContain(`${LOAD_FIRST}\n"Web":`)
+})
+
+test('after a /cd the team context lists the root of the project it follows, not the folder the session started in', async ($, on) => {
+  const world = bootPicked(on, '/work', { p1: ['web/**'] })
+  world.files['/work/web/index.html'] = ''
+  await startIn($, '/')
+  // the session moves, as /cd does: the spawn follows the project, and its root holds "web"
+  world.root = '/work'
+  await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: tidy web/src.' })
+  expect(world.spawned.at(-1)?.prompt).toContain(`${LOAD_FIRST}\n"Web":`)
+})
+
+test('when the project root cannot be listed, a spawn falls back to the text rule', async ($, on) => {
+  const world = bootPicked(on, '/work', { p1: ['web/**'] })
+  world.files['/work/web/index.html'] = ''
+  world.failList = path => path.endsWith('/work')
+  await startIn($, '/work')
+  await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: tidy web/src.' })
+  expect(world.spawned.at(-1)?.prompt).not.toContain(LOAD_FIRST)
+  await spawn($, 'a2', 'agent-team:implementer', { prompt: 'Goal: tidy web/src/ now.' })
+  expect(world.spawned.at(-1)?.prompt).toContain(`${LOAD_FIRST}\n"Web":`)
 })
 
 test('zone globs match within segments, across them with **, and below a plain folder', () => {
@@ -151,6 +192,53 @@ test("the Skills tab shows a pack's zone in this project as a line under it", as
   expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here):/, 'Text', 'skills')).toBe(false)
 })
 
+test("the Skills tab keeps a pack's zone line in edit mode", async ($, on) => {
+  const world = bootPicked(on, '/work', { p2: ['backend/**'] })
+  world.stored.tab = 'skills'
+  await startIn($, '/work')
+  await press($, 'skills-edit')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Button', key: 'pack-btn-1' }))?.props.label).toBe('✎ Backend')
+  await ui.unmount()
+  expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here): backend\/\*\*$/, 'Text', 'skills')).toBe(true)
+})
+
+test("deleting a pack in the pane prunes its zones in every project", async ($, on) => {
+  const world = bootPicked(on, '/work', { p1: ['web/**'], p2: ['backend/**'] })
+  world.stored.packZones = { '/work': { p1: ['web/**'], p2: ['backend/**'] }, '/other': { p1: ['site/**'] } }
+  world.stored.tab = 'skills'
+  await startIn($, '/work')
+  await press($, 'skills-edit', 'pack-btn-0', 'pack-delete', 'pack-delete')
+  expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
+  expect(world.stored.packZones).toEqual({ '/work': { p2: ['backend/**'] } })
+  expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here): backend\/\*\*$/, 'Text', 'skills')).toBe(true)
+  expect(await shows($, 'desktop', /web\/\*\*/, 'Text', 'skills')).toBe(false)
+})
+
+test('deleting a pack with the pack tool prunes its zones in every project, and a failed zone write does not stop the delete', async ($, on) => {
+  const world = bootPicked(on, '/work')
+  world.stored.packZones = { '/work': { p1: ['web/**'], p2: ['backend/**'] }, '/other': { p2: ['api/**'] } }
+  await startIn($, '/work')
+  expect(answered(await packTool($, { action: 'delete', pack: 'p2' }))).toContain('Deleted')
+  expect(world.stored.packZones).toEqual({ '/work': { p1: ['web/**'] } })
+  expect(answered(await packTool($, { action: 'list' }))).toContain('zone here: web/**')
+
+  world.failStoreSet = key => key === 'packZones'
+  const ran = (await packTool($, { action: 'delete', pack: 'p1' })) as { isError?: boolean }
+  expect(answered(ran)).toContain('Deleted')
+  expect(ran.isError).not.toBe(true)
+  expect((world.stored.skillPacks2 as unknown[]).slice(0, 2)).toEqual([null, null])
+  expect(world.stored.packZones).toEqual({ '/work': { p1: ['web/**'] } })
+})
+
+test('withoutPackZones drops the pack in each project and a project left empty', () => {
+  expect(withoutPackZones({ '/a': { p1: ['x/**'], p2: ['y/**'] }, '/b': { p1: ['z/**'] }, '/c': { p3: ['w/**'] } }, 'p1')).toEqual({
+    '/a': { p2: ['y/**'] },
+    '/c': { p3: ['w/**'] },
+  })
+  expect(withoutPackZones({}, 'p1')).toEqual({})
+})
+
 // ------------------------------------------------------------ edges
 
 test('globs ignore case, and `**`, `?` and `*` keep their reach', () => {
@@ -170,6 +258,56 @@ test('a brief with Windows backslash paths, inside or outside the project, is re
   expect(briefPaths('Edit c:\\repo\\web\\a.ts:12-20.', 'C:\\Repo')).toEqual(['web/a.ts'])
   // a sibling folder sharing the project's name as a prefix is outside it
   expect(briefPaths('Edit /work2/web/a.ts', '/work')).toEqual([])
+})
+
+test('a slash between words is not a path: "and/or", "EN/ES" and "read/write" name no file', () => {
+  const brief = 'Check and/or fix the EN/ES texts and the read/write split.'
+  expect(briefPaths(brief, '/work', ['src', 'docs'])).toEqual([])
+  expect(briefPaths(brief, '/work', [])).toEqual([])
+  expect(briefPaths(brief, '/work')).toEqual([])
+})
+
+test('a slash path without an extension counts only when its first segment is at the project root', () => {
+  expect(briefPaths('Edit src/hooks and ./src/views/ now.', '/work', ['src', 'README.md'])).toEqual(['src/hooks', 'src/views'])
+  expect(briefPaths('Edit src/hooks now.', '/work', ['docs'])).toEqual([])
+  // the root is read without regard to case, as a Windows folder is
+  expect(briefPaths('Edit Src/Hooks now.', '/work', ['src'])).toEqual(['Src/Hooks'])
+  // an absolute path inside the project, or a bare file name, counts whatever the root holds
+  expect(briefPaths('Edit lib/a.ts and /work/lib/b and state.ts', '/work', [])).toEqual(['lib/b', 'state.ts'])
+  // with a file extension too, a slash path counts only from a name at the root
+  expect(briefPaths('Edit lib/a.ts and src/x.ts', '/work', ['src'])).toEqual(['src/x.ts'])
+})
+
+test('with no root listing, a slash path without an extension counts when it ends in "/", starts with "./" or "../", or has three segments', () => {
+  expect(briefPaths('Edit src/hooks/ and ./web and a/b/c and a/b', '/work')).toEqual(['src/hooks', 'web', 'a/b/c'])
+  // "../" climbs out of the project: counted as a path, then left out as before
+  expect(briefPaths('Edit ../outside', '/work')).toEqual([])
+})
+
+test('an absolute path in a project folder whose name has a space is read whole, in either slash style', () => {
+  const folder = 'C:\\My Projects\\app'
+  expect(briefPaths('Edit C:\\My Projects\\app\\src\\x.ts now', folder)).toEqual(['src/x.ts'])
+  expect(briefPaths('Edit c:/my projects/APP/src/x.ts now', folder)).toEqual(['src/x.ts'])
+  expect(briefPaths('Edit C:\\My Projects\\app\\src\\hooks now', folder, [])).toEqual(['src/hooks'])
+  expect(briefPaths('Edit C:/My Projects/app/src/x.ts', 'C:/My Projects/app/')).toEqual(['src/x.ts'])
+  expect(briefPaths('Edit /home/me/my work/src/x.ts', '/home/me/my work')).toEqual(['src/x.ts'])
+  // a sibling sharing the name as a prefix, or the project nested under another folder, is not the project
+  expect(briefPaths('Edit C:\\My Projects\\app2\\src\\x.ts', folder)).not.toContain('src/x.ts')
+  expect(briefPaths('Edit D:\\old\\My Projects\\app\\src\\x.ts', folder)).not.toContain('src/x.ts')
+})
+
+test('with the root listed, the tail of an outside path whose folder has a space is no project path', () => {
+  const folder = 'C:\\My Projects\\app'
+  const roots = ['src', 'package.json']
+  // "C:\My" is an absolute path outside; "Projects/app2/src/x.ts" starts at no name of the root
+  expect(briefPaths('Edit C:\\My Projects\\app2\\src\\x.ts now', folder, roots)).toEqual([])
+  expect(briefPaths('Edit /home/me/my work2/src/x.ts', '/home/me/my work', roots)).toEqual([])
+  // a relative path from a root name still counts, with an extension or not, and so does a bare file name
+  expect(briefPaths('Edit src/x.ts, ./src/y.ts, src/views and notes.md', folder, roots)).toEqual(['src/x.ts', 'src/y.ts', 'src/views', 'notes.md'])
+  // the project's own absolute path is read whole as before
+  expect(briefPaths('Edit C:\\My Projects\\app\\src\\x.ts', folder, roots)).toEqual(['src/x.ts'])
+  // without a listing the fallback is today's: the fragment's extension makes it count
+  expect(briefPaths('Edit C:\\My Projects\\app2\\src\\x.ts now', folder)).toEqual(['Projects/app2/src/x.ts'])
 })
 
 test('the zone of a pack that is not picked brings nothing first', async ($, on) => {
@@ -321,6 +459,7 @@ test('a pack picked with a stored about offers it in its prompt text', async ($,
     },
   })
   world.commands = COMMANDS as never
+  world.files['/work/web/a.ts'] = ''
   await startIn($, '/work')
   await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: fix web/a.ts.' })
   expect(world.spawned.at(-1)?.prompt).toContain(`"Backend" (${PURPOSE}): java-a, java-b`)

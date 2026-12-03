@@ -28,6 +28,12 @@ test('the rules are the old ones in English, asking with QUESTIONS and framed by
   expect(BLOCK.endsWith(`\n${RULES_END}`)).toBe(true)
 })
 
+test('the Briefs rules ask for the tests that pin the current behaviour before a change to it', () => {
+  const briefs = RULES_TEXT.slice(RULES_TEXT.indexOf('### Briefs'), RULES_TEXT.indexOf('### Questions and follow-ups'))
+  expect(briefs).toContain('have\nthe explorer list the tests that pin the current behaviour')
+  expect(briefs).toContain('design-heavy step')
+})
+
 // ----------------------------------------------------------- installing
 
 test('rules: with no CLAUDE.md the file is created with the block, and nothing is copied', async ($, on) => {

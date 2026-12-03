@@ -414,7 +414,8 @@ test('a clash with an agent that has ended is not said', async ($, on) => {
 })
 
 test('a spawn on a running agent’s files is warned in the pane, and two read-only agents are not', async ($, on) => {
-  boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  const world = boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  world.files['/work/src/a.ts'] = ''
   await startIn($, '/work')
   await spawn($, 'e1', 'agent-team:explorer', { prompt: 'Goal: map docs/guide.md\nWhy: plan' })
   await spawn($, 'r1', 'agent-team:reviewer', { prompt: 'Goal: review docs/guide.md\nWhy: check' })

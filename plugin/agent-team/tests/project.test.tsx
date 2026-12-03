@@ -4,7 +4,6 @@ import type { Engine } from 'claude-code/testing'
 
 import { RULES_TEXT, rulesBlock, SLIM_TEXT, RULES_END, RULES_START } from '../hooks/rules'
 import {
-  AGENT_TOKENS_WARN,
   configPathsOf,
   enabledFrom,
   enableTargetOf,
@@ -278,15 +277,25 @@ test('the Project tab lists the setup files with a mark, a file link and the pla
   await startOn($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  // the Files sub-tab: a line per file with its mark and name; the plain path and the link once unfolded
+  await press($, 'sub-project-files')
+  expect(await find($, { type: 'Text', text: /^✓ existe CLAUDE\.md$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^✗ no existe CLAUDE\.local\.md$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^\/CLAUDE\.local\.md$/ })).toBeUndefined()
+  expect(await find($, { type: 'Text', text: /agent-team_kit-123\.json\.bak/ })).toBeUndefined()
+  await press($, `file-${CONFIG}/CLAUDE.md-x`, 'file-/CLAUDE.local.md-x', `file-${CONFIG}/plugins/store/agent-team_kit-123.json-x`)
   expect(await find($, { type: 'Text', text: new RegExp(`^${CONFIG}/CLAUDE\\.md$`) })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^\/CLAUDE\.local\.md$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: new RegExp(`^${CONFIG}/plugins/store/agent-team_kit-123\\.json$`) })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /agent-team_kit-123\.json\.bak/ })).toBeUndefined()
   // the link's text is the file's name; its address is the file: URL of the path shown under it
   expect(await find($, { type: 'Text', text: /^CLAUDE\.local\.md$/ })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /^web@kit$/ })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /^blender-skills@dalibex-skills, superpowers@synced$/ })).toBeDefined()
-  // Set up again sends the setup prompt whatever the project's state
+  // the Plugins sub-tab: one per line, its skills and on or off
+  await press($, 'sub-project-plugins')
+  expect(await find($, { type: 'Text', text: /^● web@kit · 1 skill · activo$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^○ blender-skills@dalibex-skills · 2 skills · apagado$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^○ superpowers@synced · 1 skill · apagado$/ })).toBeDefined()
+  // Set up again, on the Summary sub-tab, sends the setup prompt whatever the project's state
+  await press($, 'sub-project-summary')
   await press($, 'setup-again')
   expect(world.submitted.at(-1)?.text).toContain('Configura este proyecto para el equipo de agentes')
   expect(configPathsOf(CONFIG, '/game').map(p => p.path)).toEqual([
@@ -562,15 +571,17 @@ test('slim warns before replacing a block you edited; rules over a slim block is
   expect(world.files[file]).toContain(RULES_TEXT)
 })
 
-test('an agent past the token mark is flagged on its row and named once on the next prompt', async ($, on) => {
+test('an agent past the cost mark is flagged on its row and named once on the next prompt', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'implementer-1', 'agent-team:implementer')
-  await finish($, 'implementer-1', 'answer', usage('claude-sonnet-5', AGENT_TOKENS_WARN + 9_000, 2_000))
+  await finish($, 'implementer-1', 'answer', usage('claude-opus-5-5', 50_000, 150_000))
   await press($, 'tab-team')
-  expect(await find($, { type: 'Text', text: /^⚠ Usó 161k tokens nuevos/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^⚠ Coste ≈ \$3\.20 est\., 0% por lecturas de caché: acota el encargo$/ })).toBeDefined()
   await ask($, 'uno')
-  expect(world.submitted.at(-1)?.context).toContain('implementer "Job implementer-1" (implementer-1) used 161k tokens (cache reads not counted): give narrower briefs or split the task.')
+  expect(world.submitted.at(-1)?.context).toContain(
+    'implementer "Job implementer-1" (implementer-1) cost ≈ $3.20 est. at list prices, 0% of it cache reads: give narrower briefs or split the task.',
+  )
   await ask($, 'dos')
-  expect((world.submitted.at(-1)?.context ?? []).some(line => line.includes('161k'))).toBe(false)
+  expect((world.submitted.at(-1)?.context ?? []).some(line => line.includes('$3.20'))).toBe(false)
 })

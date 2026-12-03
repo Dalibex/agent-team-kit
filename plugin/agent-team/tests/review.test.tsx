@@ -2,24 +2,15 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { boot, finish, PANE, shows, spawn, start, SURFACES, unfold, usage } from './support'
+import { boot, drawing, finish, PANE, shows, spawn, start, SURFACES, unfold, usage } from './support'
 
-/** The drawing's source on the desktop, where the pane carries an Svg. */
-const svgOf = async ($: Engine): Promise<string> => {
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const svg = await ui.find({ type: 'Svg' })
-  await ui.unmount()
-  const source = svg?.props.source
-  if (typeof source !== 'string') throw new Error('the Svg carries no source')
-
-  return source
-}
+/** The drawing's source on the desktop, where the pane carries its images. */
+const svgOf = drawing
 
 // A confetti rect is the only element animated for 0.9 s and frozen at its end.
 const CONFETTI = 'dur="0.9s" fill="freeze"'
-// A check drawn on, as a fresh ending does, carries a dash; a settled one is plain.
-const FRESH_CHECK = 'stroke-dasharray="30"'
-const CHECK = 'stroke="#4caf50"'
+// The done pose's mark: a small green disc with a check, fixed.
+const DONE_MARK = 'fill="#3fbf7f"'
 const SHIMMER = 'attributeName="gradientTransform"'
 
 // ------------------------------------------------- a late spawn and a resume
@@ -32,8 +23,8 @@ test('a late spawn fills in an adopted row that already ended, without reopening
   await spawn($, 'late', 'implementer', { description: 'Real description', model: 'claude-haiku-5-5' })
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^✓ implementer$/)).toBe(true)
-    expect(await shows($, surface, /^● implementer$/)).toBe(false)
+    expect(await shows($, surface, /^✓ Implementer$/)).toBe(true)
+    expect(await shows($, surface, /^● Implementer$/)).toBe(false)
     expect(await shows($, surface, /^Real description$/)).toBe(true)
     expect(await shows($, surface, /^Adopted$/)).toBe(false)
     expect(await shows($, surface, /^\d+s · haiku$/)).toBe(true)
@@ -72,7 +63,7 @@ test('a resumed agent reopens with its clock reset and its tokens and report cle
   await world.clock.advance(2000)
 
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^● explorer$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^● Explorer$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^2s · / })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^tokens: / })).toBeUndefined()
   expect(await ui.find({ type: 'Button', text: /su informe/ })).toBeUndefined()
@@ -89,17 +80,17 @@ test("a turn.complete after the list closed a row fills in its real end and coun
   await world.clock.advance(16_000)
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^✓ explorer$/)).toBe(true)
+    expect(await shows($, surface, /^✓ Explorer$/)).toBe(true)
   }
 
   await finish($, 'a1', 'error', usage('claude-opus-5-5', 1000, 500, 1500, 90_000))
   await unfold($, 'main')
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^✗ explorer$/)).toBe(true)
-    expect(await shows($, surface, /^✓ explorer$/)).toBe(false)
+    expect(await shows($, surface, /^✗ Explorer$/)).toBe(true)
+    expect(await shows($, surface, /^✓ Explorer$/)).toBe(false)
     // its tokens count, its run does not count twice
-    expect(await shows($, surface, /explorer 3\.0k \(1×\)$/)).toBe(true)
+    expect(await shows($, surface, /Explorer 3\.0k \(1×\)$/)).toBe(true)
   }
 })
 
@@ -116,13 +107,13 @@ test('the reconcile leaves a row alone that was active when the list was taken',
 
   await world.clock.advance(1000)
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^● explorer$/)).toBe(true)
+    expect(await shows($, surface, /^● Explorer$/)).toBe(true)
   }
 
   // the next check, 15 s on, sees it quiet and closes it
   await world.clock.advance(16_000)
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /^✓ explorer$/)).toBe(true)
+    expect(await shows($, surface, /^✓ Explorer$/)).toBe(true)
   }
 })
 
@@ -318,7 +309,7 @@ test('TaskStop closes a shell whose task id was never read, by the command its a
 
 // ---------------------------------------------------------------- the drawing
 
-test('confetti and a drawn-on check appear for the first 2.5 s of an ending', async ($, on) => {
+test('confetti and the done mark appear for the first 2.5 s of an ending', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'Explore')
@@ -327,10 +318,10 @@ test('confetti and a drawn-on check appear for the first 2.5 s of an ending', as
 
   const source = await svgOf($)
   expect(source).toContain(CONFETTI)
-  expect(source).toContain(FRESH_CHECK)
+  expect(source).toContain(DONE_MARK)
 })
 
-test('after 2.5 s the confetti is gone and a plain check stays until 6 s', async ($, on) => {
+test('after 2.5 s the confetti is gone and the done mark stays until 6 s', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'Explore')
@@ -339,11 +330,10 @@ test('after 2.5 s the confetti is gone and a plain check stays until 6 s', async
 
   const source = await svgOf($)
   expect(source).not.toContain(CONFETTI)
-  expect(source).not.toContain(FRESH_CHECK)
-  expect(source).toContain(CHECK)
+  expect(source).toContain(DONE_MARK)
 })
 
-test('past 6 s the check is drawn away, the ticker having written once more as the team went idle', async ($, on) => {
+test('past 6 s the done mark is drawn away, the ticker having written once more as the team went idle', async ($, on) => {
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'Explore')
@@ -352,7 +342,7 @@ test('past 6 s the check is drawn away, the ticker having written once more as t
 
   const source = await svgOf($)
   expect(source).not.toContain(CONFETTI)
-  expect(source).not.toContain(CHECK)
+  expect(source).not.toContain(DONE_MARK)
 })
 
 test('the title shimmers only while something is alive', async ($, on) => {

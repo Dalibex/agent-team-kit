@@ -1,7 +1,8 @@
 // Everything that acts through `$`: the pane's writes, git and gh, sounds, notices and the skill slots.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, SessionMeasureInput, UiPressArgument } from 'claude-code'
+import type { EngineInterface, SessionMeasureInput, Timer, UiPressArgument } from 'claude-code'
+import { EDGE_MIN_MS, edgeToArm, nextEdgeOf, restMarkOf } from './state'
 import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, PackZones, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail, ZoneBook } from '../types'
 import { ciFinished, opsOf, readGit } from './github'
 import { classify, progressOf } from './jobs'
@@ -11,15 +12,18 @@ import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT 
 import type { UpdateRecord } from './update'
 import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
-import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import type { HandoverReason, HandoverRecord } from '../types'
 import { handoverRequest, NO_PENDING } from './state'
+import { withoutPackZones } from './state'
 import { handoverBookFrom, handoverContext, handoverFile, handoverFileNameOf, HANDOVER_DIR, HANDOVER_FRESH_MS, HANDOVER_KEY, NO_GUARD, NO_PROPOSAL, withHandover } from './state'
 import { contextLevelOf, percentText } from './usage'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
+import type { SubTabs } from '../types'
+import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -28,6 +32,7 @@ const expanded = atom({ plugin: 'agent-team', key: 'expanded' } as const, NO_IDS
 const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { shape: USAGE_SHAPE })
 const git = atom({ plugin: 'agent-team', key: 'git' } as const, NO_GIT, { shape: GIT_SHAPE })
 const tab = atom({ plugin: 'agent-team', key: 'tab' } as const, FIRST_TAB)
+const subTabs = atom({ plugin: 'agent-team', key: 'subTabs' } as const, FIRST_SUB_TABS)
 const slots = atom({ plugin: 'agent-team', key: 'slots' } as const, NO_SLOTS)
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOICES)
@@ -43,6 +48,7 @@ const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_U
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
+const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
@@ -386,6 +392,12 @@ export async function toggleNotify($: EngineInterface): Promise<void> {
   await quietly($.store.set(NOTIFY_KEY, isOn))
 }
 
+/** Turns the drawing's animations off (a still pose per state) or back on; kept in the store for later sessions. */
+export async function toggleMotion($: EngineInterface): Promise<void> {
+  const isOn = await update($, motionOn, was => !was)
+  await quietly($.store.set(MOTION_KEY, isOn))
+}
+
 // The models' changes, one after another: two quick presses each read the store after the other wrote.
 // A module variable: a reload starts an empty queue.
 let modelsQueue: Promise<void> = Promise.resolve()
@@ -435,6 +447,12 @@ export async function resetModels($: EngineInterface): Promise<void> {
 export async function showTab($: EngineInterface, id: CardId): Promise<void> {
   await update($, tab, () => id)
   await quietly($.store.set(TAB_KEY, id))
+}
+
+/** Shows one sub-tab of a card; the next session opens on it. */
+export async function showSubTab<K extends keyof SubTabs>($: EngineInterface, card: K, id: SubTabs[K]): Promise<void> {
+  await update($, subTabs, s => ({ ...s, [card]: id }))
+  await quietly($.store.set(SUB_TABS_KEY, await read($, subTabs)))
 }
 
 /** Fills the pickers with the session's slash commands and skills, built-ins and this pane's own left out. */
@@ -711,12 +729,33 @@ export async function deletePack($: EngineInterface, id: string): Promise<void> 
   await showSkills($, PACKS_VIEW)
 }
 
-/** What goes with a deleted pack: its pick, for this project. */
+/** What goes with a deleted pack: its pick, for this project, and its zones, in every project. */
 async function forgetPack($: EngineInterface, id: string): Promise<void> {
   if ((await read($, armedPacks)).includes(id)) {
     await update($, armedPacks, list => list.filter(one => one !== id))
     await quietly(saveArmed($))
   }
+  await pruneZones($, id)
+}
+
+/** Takes a deleted pack's zones out of the stored book and the session's copy; a store that fails leaves the book as it was. */
+function pruneZones($: EngineInterface, id: string): Promise<void> {
+  const done = zoneQueue.then(async () => {
+    const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
+    if (book !== undefined && Object.values(book).some(one => id in one)) await quietly($.store.set(ZONES_KEY, withoutPackZones(book, id)))
+    await update($, zones, list => {
+      if (!(id in list)) return list
+      const { [id]: _gone, ...rest } = list
+
+      return rest
+    })
+  })
+  zoneQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
 }
 
 /**
@@ -1053,6 +1092,14 @@ async function saveHandover($: EngineInterface, text: string | undefined, reason
   return record
 }
 
+/** This project's last handover, as the store keeps it; none when none was written or the store cannot be read. */
+export async function lastHandover($: EngineInterface): Promise<HandoverRecord | undefined> {
+  const key = projectKeyOf(await projectRoot($))
+  const book = await $.store.get(HANDOVER_KEY).then(handoverBookFrom, () => undefined)
+
+  return book?.[key]
+}
+
 /**
  * The handover a new conversation in this project gets: one not yet
  * delivered, written within HANDOVER_FRESH_MS, read from its file (the person
@@ -1340,6 +1387,56 @@ export function scheduleGit($: EngineInterface, remote: boolean, delayMs = 2500)
   })
 }
 
+// The drawing's edge timer and the edge it waits for: one pending at a time. Module variables: a reload starts
+// them over, and the session's start (which a reload runs again) arms the timer at once, as the pane's opening does.
+let edgeTimer: Timer | undefined
+let edgeAt: number | undefined
+
+/** The edge the drawing's timer waits for, or undefined when none is armed. */
+export const pendingEdge = (): number | undefined => (edgeTimer === undefined ? undefined : edgeAt)
+
+/**
+ * Keeps the team's rest marker as it should stand at `at`: a rest once the
+ * team comes to rest, its wake once it woke. Writes only a change.
+ */
+export async function markRest($: EngineInterface, at: number): Promise<void> {
+  const t = await read($, team)
+  if (restMarkOf(t, at) === t.rest) return
+  await update($, team, x => ({ ...x, rest: restMarkOf(x, at) }))
+}
+
+/**
+ * Arms the drawing's edge timer for the team's next window edge (a pulse, an
+ * afterglow, a rest), so the pane redraws at that very moment and not at the
+ * ticker's next second: the drawing is timed from its edges, and a late
+ * redraw would put its loops out of phase. The previous timer is cancelled
+ * first, so exactly one is pending, and none when no edge is ahead.
+ */
+export async function armEdge($: EngineInterface): Promise<void> {
+  // the time first, then the team: the read is the last wait, so the team is as fresh as it can be
+  const at = await $.clock.now()
+  const t = await read($, team)
+  const next = edgeToArm(pendingEdge(), nextEdgeOf(t, at), at)
+  if (next === edgeAt && edgeTimer !== undefined) return
+  edgeTimer?.cancel()
+  edgeTimer = undefined
+  edgeAt = next
+  if (next === undefined) return
+  edgeTimer = $.clock.after(Math.max(EDGE_MIN_MS, next - at), () => {
+    edgeTimer = undefined
+    edgeAt = undefined
+    void quietly(redrawAtEdge($))
+  })
+}
+
+/** At an edge: the rest marker, a redraw at this moment, and the timer armed for the next edge. Harmless after a /clear or the session's end: it reads the team as it is then. */
+async function redrawAtEdge($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  await markRest($, at)
+  await update($, now, () => at)
+  await armEdge($)
+}
+
 // The model window the context limit was last read for: it is read again for another window and after a compaction.
 // A module variable: a reload reads it once more, harmlessly.
 let limitReadFor: number | undefined
@@ -1379,8 +1476,12 @@ export async function contextPercentNow($: EngineInterface): Promise<number | un
 /** A compaction empties the context: its figures wait for the next measurement, as the engine's do, which reads the limit again. */
 export async function forgetContext($: EngineInterface): Promise<void> {
   limitReadFor = undefined
+  // stamped, as the header changes with no new reading: its loops are timed from it
+  const at = await $.clock.now()
   await update($, usage, u =>
-    u.context === undefined ? u : { ...u, context: { window: u.context.window, ...(u.context.limit === undefined ? {} : { limit: u.context.limit }) } },
+    u.context === undefined
+      ? u
+      : { ...u, context: { window: u.context.window, ...(u.context.limit === undefined ? {} : { limit: u.context.limit }) }, forgotAt: at },
   )
 }
 
@@ -1802,6 +1903,18 @@ export async function pressUpdateNow($: EngineInterface): Promise<void> {
   const done = await updateNow($)
   $.ui.toast(done.text, { timeoutMs: 10_000 })
   if (done.shouldReload) reloadPlugins($)
+}
+
+// ------------------------------------------------------------ a brief's paths
+
+/** The names at the project folder's root, for briefPaths; undefined when the folder cannot be listed. */
+export async function rootNamesOf($: EngineInterface, folder: string): Promise<string[] | undefined> {
+  if (folder === '') return undefined
+
+  return $.fs.list(folder).then(
+    entries => entries.map(entry => entry.name),
+    () => undefined,
+  )
 }
 
 // ------------------------------------------------------------ plugins turned off here

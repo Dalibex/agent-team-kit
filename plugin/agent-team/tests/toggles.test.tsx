@@ -88,7 +88,7 @@ for (const surface of SURFACES) {
     boot(on)
     await start($)
     const ui = await $.ui.mount({ ...PANE, surface })
-    for (const key of ['toggle-sound', 'toggle-notify']) {
+    for (const key of ['toggle-sound', 'toggle-notify', 'toggle-motion']) {
       const button = await ui.find({ type: 'Button', key })
       expect([...String(button?.props.label)].length).toBe(1)
       expect(button?.props.children ?? []).toEqual([])

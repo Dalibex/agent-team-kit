@@ -61,6 +61,10 @@ export type AgentRow = {
    * `told`; cleared when it is woken again.
    */
   bareReport?: 'pending' | 'told'
+  /** Set by a SendMessage that opens a new step ("New step…"): its next wake is not a fix round; cleared by that wake. */
+  newStep?: true
+  /** How many times it was woken again, whatever the reason: fix rounds, new steps and answers to its questions. */
+  continued?: number
   /** Set once the main session's prompt said this agent passed the token mark. */
   tokensTold?: true
   /** The paths its brief named, relative to the project root and in lower case; set at a new spawn. */
@@ -178,9 +182,25 @@ export type MainLoop = {
   lastTokens?: Tokens
   /** Why the API cut the last turn short, in words; cleared when the next turn starts. */
   apiError?: string
+  /** When that error came, set and cleared with it; the shake is timed from it. Absent in an older state: the turn's end stands in. */
+  apiErrorAt?: number
   /** The skills Claude loaded with the Skill tool in this turn (the last one, while idle). */
   skills?: string[]
+  /**
+   * When a tool call last changed Claude's picture: the kind of its tool, or
+   * its reading past the limit. The drawing times Claude's image from it.
+   */
+  toolSince?: number
 }
+
+/**
+ * The team's last rest: when it came to rest (a quiet minute with nothing
+ * live), and the first activity after it once it woke. The drawing eases the
+ * figures into their still poses from `at` and back into motion from `wokeAt`.
+ * `after` is the wake before this rest, when there was one: the loops the
+ * figures ease out of ran from it.
+ */
+export type Rest = { at: number; wokeAt?: number; after?: number }
 
 /** One role's runs this session and the fresh tokens they used (cache reads left out). */
 export type RoleTotal = { runs: number; tokens: number }
@@ -207,6 +227,8 @@ export type Team = {
   boardLastId?: number
   /** When the last /clear ran: the handoff only quotes agents that started after it. */
   handoffSince?: number
+  /** The team's last rest, for the drawing; absent until it first comes to rest. A /clear keeps it, as it keeps the rows it is timed from. */
+  rest?: Rest
 }
 
 /** One rate-limit window: five_hour, seven_day or a gateway's spend_limit. */
@@ -241,6 +263,8 @@ export type Usage = {
   context?: { percent?: number; tokens?: number; window: number; limit?: ContextLimit }
   /** The five-hour window's readings, kept across sessions. */
   trail?: Trail
+  /** When a compaction last cleared the context figures with no new reading: the header changed then. */
+  forgotAt?: number
 }
 
 /** What the context is measured against when it is less than the model's window: where auto-compaction runs, or a compaction window. */
@@ -320,6 +344,8 @@ declare module 'claude-code' {
       git: Shaped<GitInfo>
       /** The tab shown under the drawing; kept in `$.store` across sessions. */
       tab: 'team' | 'skills' | 'jobs' | 'github' | 'usage' | 'project'
+      /** The sub-tab each of the Project and Team cards shows; kept in `$.store` across sessions. */
+      subTabs: SubTabs
       /** The eight skill slots, a slash command's name or null; mirrored in `$.store`, so global. */
       slots: (string | null)[]
       /** The slot skills picked: every prompt the person sends carries them until they are unpicked. */
@@ -356,6 +382,8 @@ declare module 'claude-code' {
       soundOn: boolean
       /** Whether the pane raises system notifications; kept in `$.store` across sessions. */
       notifyOn: boolean
+      /** Whether the drawing moves; off, each agent holds a still pose. Kept in `$.store` across sessions. */
+      motionOn: boolean
       /** True while "Update now" runs: the chip shows it and a second press does nothing. */
       updating: boolean
       /** The installed skill plugins, on and off here; read after the start and after an enable. */
@@ -397,6 +425,15 @@ export type ModelChoice = { model: TeamModel; effort: TeamEffort }
 
 /** The four roles of the team's own agents. */
 export type TeamRole = 'explorer' | 'implementer' | 'tester' | 'reviewer'
+
+/** The Project card's sub-tabs. */
+export type ProjectSub = 'summary' | 'files' | 'plugins' | 'session'
+
+/** The Team card's sub-tabs: everything, Claude's own row, or one team role. */
+export type TeamSub = 'all' | 'main' | TeamRole
+
+/** The sub-tab each card with sub-tabs shows. */
+export type SubTabs = { project: ProjectSub; team: TeamSub }
 
 /** The team roles' choices, each one of the four. */
 export type TeamModels = Record<TeamRole, ModelChoice>

@@ -127,6 +127,8 @@ export type World = {
   failStoreSet: ((key: string) => boolean) | undefined
   /** Makes a `$.fs.read` of this path fail, once the test says. */
   failRead: ((path: string) => boolean) | undefined
+  /** Makes a `$.fs.list` of this folder fail, once the test says. */
+  failList: ((path: string) => boolean) | undefined
   /** What each `$.command.register` declared. */
   registered: { name: string; description?: string; argumentHint?: string }[]
   /** What each `$.tool.register` declared. */
@@ -214,6 +216,7 @@ export const boot = (
     failWrite: undefined,
     failStoreSet: undefined,
     failRead: undefined,
+    failList: undefined,
     removed: [],
     registered: [],
     tools: [],
@@ -393,6 +396,7 @@ export const boot = (
     return { value: raw === undefined ? text : new TextDecoder('utf-8').decode(new Uint8Array(raw)) }
   })
   on('fs.list', (_, e) => {
+    if (world.failList?.(plainPath(e.path)) === true) throw new Error('EACCES: permission denied')
     const dir = plainPath(e.path).replace(/\/+$/, '')
     const inside = Object.keys(world.files)
       .filter(k => k.startsWith(`${dir}/`))
@@ -592,11 +596,17 @@ export const unfold = async ($: Engine, id: string): Promise<void> => {
   await ui.unmount()
 }
 
-/** The drawing's markup as the desktop draws it: the team and its usage band. */
-export const drawing = async ($: Engine): Promise<string> => {
+/** The drawing's images as the desktop draws them, by key: the header, Claude, each slot and the wires. */
+export const drawingLeaves = async ($: Engine): Promise<Map<string, string>> => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const svg = await ui.find({ type: 'Svg' })
+  const svgs = await ui.findAll({ type: 'Svg' })
   await ui.unmount()
 
-  return String(svg?.props.source ?? '')
+  // each image's root carries its key as its id; a card's plate has none
+  const keyed = svgs.map(svg => String(svg.props.source ?? '')).map(source => [/^<svg [^>]*id="(drawing-[^"]+)"/.exec(source)?.[1], source] as const)
+
+  return new Map(keyed.flatMap(([key, source]) => (key === undefined ? [] : [[key, source] as const])))
 }
+
+/** The drawing's markup as the desktop draws it: its images, the header with the usage first, one after another. */
+export const drawing = async ($: Engine): Promise<string> => [...(await drawingLeaves($)).values()].join('')

@@ -2,7 +2,7 @@
 
 A side pane for Claude Code Desktop. It shows the main Claude and its agents
 (explorer, implementer, tester, reviewer, plus any other agent while it runs)
-as pixel sprites under a pixel-letter title.
+as vector figures under a pixel-letter title.
 
 The title reads "AGENT TEAM" until you give the team a name. The `teamName`
 option in `.claude-plugin/plugin.json` sets it: "Ana" turns the title into
@@ -14,32 +14,48 @@ keeps it as written. A name with nothing the pixel font can draw (only A-Z,
 
 What you see:
 
-- Each agent sleeps in grey until Claude sends it a task. Then a pulse runs
-  down its wire, it wakes up and does its thing: the explorer sweeps a torch,
-  the implementer swings a hammer, the tester's test tube bubbles and the
-  reviewer reads a page. When it finishes, confetti and a check (or a shake
-  and a red mark if it failed). An agent whose report opens with
-  `QUESTIONS:` or `PREGUNTAS:` (bold or as a heading too) is asking: its
-  slot's border turns violet with a "?" over the sprite, and its pulse back
+- Claude and each agent are round vector figures, each holding its role's
+  tool, one still pose per state. At rest they sit with a prop and half-shut
+  eyes (Claude with its headset, the explorer by its lantern, the implementer
+  with a sandwich, the tester with a bubble wand, the reviewer with a book and
+  tea). With animations on, Claude and each slot holding an agent play a
+  loop (busy at work, drowsy at rest), and a quiet minute after the last
+  activity every figure eases into its still pose and holds it until the team
+  wakes. When Claude sends a task an envelope runs down the wire and the agent
+  stands, its tool raised: the explorer's lantern, the implementer's hammer,
+  the tester's test tube, the reviewer's clipboard. When it finishes it sits
+  again with a small green check for a few seconds, with confetti while
+  animations are on (or a shake and a red mark if it failed). A figure is a
+  little smaller on Haiku and a little bigger on Opus. The state never shows
+  by the figure alone: the rows keep their ● / ? marks and the slot its "?"
+  and ×2. Role names are capitalized (Explorer, Implementer). An agent whose
+  report opens with
+  `QUESTIONS:` or `PREGUNTAS:` (bold or as a heading too, with a
+  parenthetical before the colon, or the word alone on its line) is asking: its
+  slot's border turns violet with a "?" in its corner, the figure raises a
+  hand with a "?" bubble, and the paper plane it sends back
   up the wire is violet; both hold until Claude continues it with
-  SendMessage, whose pulse down the wire is violet as well, until Claude
+  SendMessage, whose envelope down the wire is violet as well, until Claude
   sends a new agent of that role instead, or until a `/clear`. An asking
   agent's row is kept in the history like a running one.
-- At the drawing's left, two switches, each its icon alone: 🔊 mutes the
-  pane's sounds (🔇 while muted) and 🔔 turns off its system notifications
-  (🔕 while off; toasts still show). The desktop app draws a button's label
-  and nothing else, so the label is the icon: a longer one would squeeze the
-  drawing. Both are kept in the store (`soundOn`, `notifyOn`). On the
-  terminal they sit on the title's line.
-- At the right of the team, in the same drawing and neon pixel style, a
-  usage column: the 5-hour and weekly windows (LED bars, with the time each
+- At the drawing's left, three switches, each its icon alone: 🔊 mutes the
+  pane's sounds (🔇 while muted), 🔔 turns off its system notifications
+  (🔕 while off; toasts still show) and 🎞 turns the drawing's animations off
+  (⏸ while off: every figure holds its still pose and nothing in the drawing
+  moves). The desktop app draws a button's label and nothing else, so the
+  label is the icon: a longer one would squeeze the drawing. All three are
+  kept in the store (`soundOn`, `notifyOn`, `motionOn`) and start on: the
+  hooks are not told the viewer's reduce-motion setting (only a `Client`
+  surface is), so turn the animations off by hand if you prefer less motion.
+  On the terminal they sit on the title's line.
+- Above the team, in the drawing's header under the title and in its neon
+  pixel style, the usage gauges side by side: the 5-hour and weekly windows (LED bars, with the time each
   resets) and the context as tokens over its limit (30K/400K, 62K/1M). The
   limit is where auto-compaction runs when it is on and comes before the
   model's window, else your compaction window when it is smaller than the
   model's, else the model's window; the gauge's tip says which, with the
   model's window. The
-  column sits beside the team rather than under it so the drawing is wide
-  and low and fills the pane's width. Limits turn amber at 80 % and red at
+  header is wide and low, so it fills the pane's width. Limits turn amber at 80 % and red at
   95 %, where the bar blinks; the context bar turns amber at 85 % and red at
   95 %, where it blinks too. While the context is amber or red, every prompt
   you type carries one line for Claude: at amber, finish the current topic
@@ -74,8 +90,15 @@ What you see:
   (`Equipo ●2`, `Skills ✦3`, `Procesos ⟳1`, `GitHub ✗`), and the tab shown
   is kept in the store, so the next session opens on it. The card is titled
   like the drawing (its name in neon pixel letters) and framed in its colour.
-  - **Equipo**: two sections, each folded or unfolded with its header's
-    arrow (both start unfolded). **Team** holds the Delegate switch and the
+  - **Equipo**: a row of sub-tabs under the tab row (Todo, Claude,
+    Explorer, Implementer, Tester, Reviewer), kept in the store like the tab;
+    each role's button carries ● while one of its agents runs, `?N` while
+    some ask, otherwise its runs this session. A role's sub-tab shows one
+    line with its model, effort, runs, tokens and rounds, then only its rows
+    (Claude's: its turns and tokens, then its own row). **Todo** ends with
+    "Notas recientes del tablero", the last 5 board notes, author and text
+    one line each, and above them has two sections, each folded or unfolded
+    with its header's arrow (both start unfolded). **Team** holds the Delegate switch and the
     Models block (see The team, below). **Team actions** has one line per
     member: Claude, then the recent agents, the
     whole history of 16. A working one reads "working…" with
@@ -200,15 +223,25 @@ What you see:
     0.01 assumed, for input / output / cache read, Haiku's long-context tier
     left out; cache write is 1.25 × input; an unknown model is priced as Opus). The tab shows the method in
     one dim line.
-  - **Proyecto**: the files that set Claude up, each marked there or missing,
-    with a link (a `file:` URL) and the plain path under it, which stays
-    copyable where the link does not open: your `CLAUDE.md`, `settings.json`
+  - **Proyecto**: four sub-tabs (Resumen, Archivos, Plugins, Sesión), kept
+    in the store like the tab. **Resumen**:
+    the setup on top, where it stands, with "Set up again", then how many
+    of the files are there and how many skill plugins are on and off.
+    **Plugins**: one skill plugin per line, its skills (an on plugin's
+    counted from the session's list) and on or off; an off one also names
+    the skills of your packs it costs. **Sesión**: the context's percentage
+    and tokens over its limit, the compactions this session, whether
+    auto-compaction is on (the `autoCompact` option), when this project's
+    last handover was written and whether a new session received it, and
+    the strip's Compact and "New session with handover" controls.
+    **Archivos**: the files that set Claude up, one line each with its mark
+    (there or missing) and name; its arrow unfolds a link (a `file:` URL) and
+    the plain path, which stays copyable where the link does not open: your `CLAUDE.md`, `settings.json`
     and this project's memory folder (`projects/<path with - for every other
     character>/memory`); the project's `CLAUDE.md`, `CLAUDE.local.md`,
     `AGENTS.md`, `.claude/settings.json` and `.claude/settings.local.json`;
     and the plugin's store file (`plugins/store/agent-team_*.json`, backups
-    left out). Under them, the skill plugins on and off here, and where the
-    project's setup stands, with "Set up again".
+    left out).
   - **Inactive pack**: "Inactive" beside "Loose skills" opens a read-only
     list of the skills of installed plugins that are off for this session,
     grouped by plugin, each plugin with Enable. It is not one of the
@@ -329,7 +362,9 @@ tells Claude which fix round that starts, out of 5, and to stop and ask the
 user at 5 or when the same failure repeats twice. When two team agents were
 spawned with the same name, the name means the newest. A message to a running
 agent, to an agent waiting on its `QUESTIONS:`, to an agent outside the team,
-or sent by a subagent carries nothing.
+or sent by a subagent carries nothing. A message to an ended team agent that
+starts with "New step" (any case, after spaces or `**`) opens a new step, not
+a fix: its wake counts no round and the tool's result carries no note.
 
 Reports without command output: when an implementer or tester ends with a
 report that has no fenced code block and no test or build summary line
@@ -366,7 +401,8 @@ your last prompt. Handover: the pane registers
 `mcp__agent-team__handover`, behind ToolSearch, which Claude calls when the
 context is red or you change topic, with a `text` (decisions, current state,
 what is pending; up to 4000 characters, longer is refused) and a `reason`
-(`red` or `topic`). Only the main session may call it. Like the board, it
+(`red` or `topic`); its description tells Claude to write every file outside
+the project with its full absolute path. Only the main session may call it. Like the board, it
 obeys a permission rule that denies it, and one that would ask lets it
 through. The pane adds the date, folder, branch, uncommitted files and the
 team's lines, and writes `agent-team/handover/<project>-<hash>.md` in the
@@ -418,10 +454,16 @@ loaded only once its load went through (not refused, not an error); a call
 with arguments always goes through. A compaction, a `/clear`
 or a resume lets it load again; subagents are not limited.
 
-Token mark: a team agent whose fresh tokens (input, output and cache writes,
-over all its rounds) pass 150k shows "Used <n>k tokens" on its row, and the
-next prompt you type tells Claude once to give it narrower briefs or split
-the task.
+Cost mark: a team agent whose estimated cost over all its rounds reaches $3
+(input, output, cache writes and cache reads at the list prices of its own
+model, Opus when unknown; about 150k fresh tokens on Opus) shows "Cost ≈ $x
+est." on its row, with the share of it from cache reads and, once it was
+continued, its last round's cost beside the total; the next prompt you type
+tells Claude once. The advice depends on the cause: continued twice or more
+with its last round alone under $3, a fresh agent with a narrow brief costs
+less for a new step; cache reads at least half of the cost, its long context
+was re-read on every call, so split the work into steps with fresh agents;
+otherwise, give narrower briefs.
 
 Reports: each agent file ends with a report format: lead with the result,
 about 200 words for the explorer (its `path:line` list aside), 250 for the
@@ -471,6 +513,17 @@ and `web/src` covers the whole folder. When a team agent's brief names a path
 inside a picked pack's zone (absolute paths inside the project count; a path
 with a `..` segment does not), its `<team-context>` asks it to load first those
 of that pack's skills that fit its task.
+
+A brief's paths, for zones and for the clash warnings below: a file name with
+an extension, or an absolute path inside the project (the project folder is
+found in the brief before it is split on spaces, in any case and either slash
+style, so a folder with a space in its path still matches). A relative token
+with a slash counts only when its first segment is at the project root, with
+a file extension or not (`src/hooks` where `src` exists; `and/or`, `EN/ES`
+and the `Projects/app2/src/x.ts` left of an outside `C:\My Projects\app2\…`
+do not), the root listed once per spawn; when it cannot be listed, such a
+token counts when it has a file extension, ends in `/`, starts with `./` or
+`../`, or has three segments or more.
 
 Pack purpose: a pack can also keep one line saying what it is for, up to 80
 characters, set or cleared (empty text) with the pack tool's `about` action
@@ -559,20 +612,48 @@ check finds the release again, until the plugins are reloaded. A step that fails
 stops the update and says why; while it runs, the chip says so and a second
 press does nothing. The mod calls no model and costs no tokens.
 
-Resources: the drawing, usage band included, is a plain SVG image, not an
-interactive frame: a frame keeps the wheel to itself and the pane would not
-scroll with the pointer over it. Its SMIL animation still runs, and what
-its gauges' tooltips said shows in a card under the pointer; its stars, title shimmer and bar glints move only
-while something is working. The band shows wall-clock reset times, never a
-countdown, so the drawing's markup does not change every minute. The cards
+Resources: the drawing is a few plain SVG images, not interactive frames: a
+frame keeps the wheel to itself and the pane would not scroll with the
+pointer over it. A header (the title and the usage gauges), Claude with a
+clock beside it (local HH:MM and the date in pixel lettering, redrawn alone
+once a minute, also at rest), the wires, and one image per slot, which wrap onto a second row in a narrow pane
+(the wires then no longer meet them). Each image's markup depends only on
+its own part of the team, so a change to one agent redraws that agent's
+image alone and the others' SMIL animations run on instead of restarting.
+What the gauges' tooltips said shows in a card under the pointer; the stars,
+title shimmer and bar glints move only while something is working. The
+gauges show wall-clock reset times, never a countdown, so the header's
+markup does not change every minute. The cards
 are text elements; their four pixel titles are plain images built once and
 reused, so they add no frames. A one-second ticker redraws only while
 something is alive, and a redraw in the same state yields the same markup,
-so the animations are never restarted by the ticker. Every move (bobbing,
-sweeps, the pulses along the wires, the bar glides, the confetti) is eased
-in and out with SMIL splines and fades swell softly; a shake is a small
-wobble that dies down rather than whole-pixel jumps. The sprites stay crisp
-pixel art.
+so the animations are never restarted by the ticker. An image's markup
+changes only at a change of its own state or at a window's edge (a stand-up,
+a message's flight, an afterglow, the rest), and every loop and one-shot in
+it is phase-locked to the real moment its state changed (a negative
+`begin`), so a redraw continues in phase instead of replaying; a finished
+one-shot is held at its frozen end. Claude's tool picture is stamped with
+`main.toolSince`, its API-error shake with `main.apiErrorAt` (the turn's end
+in a state stored before that field), and the team's rest and wake with
+`rest` in the team state. The header's loops (stars, title shimmer, bar
+glints and blinks) are phase-locked to the clock as of the header's last
+change: a new reading (`at` of the usage figures), a compaction clearing the
+context (`forgotAt`), the pane opening, liveness flipping (the start of the
+team's current live or quiet stretch), an agent of another type coming or
+going (the header's width) or midnight (a reset's day); an agent's own change
+leaves the header alone. An edge timer (one pending `$.clock.after`, armed
+for `nextEdgeOf`) redraws at the exact moment a window closes, not at the
+ticker's next second; it is armed by the ticker, as the session starts,
+resumes or is cleared, and as the pane opens, each arming replacing the
+pending timer or keeping it. Each loop's first frame is the still pose: at rest, a short eased
+one-shot takes every loop from where it stood to that frame, after which
+the images carry no SMIL; waking, the loops start from that frame again.
+Every move (bobbing, sweeps, the envelopes and paper planes along the
+wires, the bar glides, the confetti) is eased in and out with SMIL splines
+and fades swell softly, and only transforms and opacity move; a shake is a
+small wobble that dies down rather than whole-pixel jumps. With the
+animations off, every image is drawn without SMIL and without the one-shot
+pieces (confetti, the messages) that would stand frozen.
 
 Code, in `hooks/`:
 
@@ -581,7 +662,8 @@ Code, in `hooks/`:
 | `register.tsx` | The hooks, wired to the engine's events; nothing else |
 | `../agents/*.md` | The four team agents |
 | `pane.tsx` | The pane's render: the drawing, the line under it and the cards |
-| `drawing.ts` | The team drawing and its usage column, as SVG |
+| `clock.ts` | The clock image beside Claude's |
+| `drawing.ts` | The team drawing as SVG images: the figures and their poses, the header with the usage gauges, the slots and the wires |
 | `actions.ts` | Everything that acts through `$`: state writes, git and gh, sounds, notices, skill slots and packs |
 | `state.ts` | Limits, timings, store keys, atoms' starts and shapes, and the pure logic over the team, the picks, the briefs and the waste warnings |
 | `look.ts` | Colours, the pixel font, small SVG pieces and text helpers |

@@ -1,12 +1,11 @@
 import { expect } from 'claude-code/testing'
 import { test } from './support'
-import type { Engine } from 'claude-code/testing'
 
-import { drawTeam, FAILED_RESTING, SHAKE, toolKindOf } from '../hooks/drawing'
+import { drawTeam, FAILED_RESTING, SHAKE, teamDrawing, toolKindOf } from '../hooks/drawing'
 import { setLanguage } from '../hooks/i18n'
 import { AFTERGLOW_MS, EMPTY, isAlive, isStill, MAIN_END_MS, STILL_MS } from '../hooks/state'
 import type { AgentRow, MainLoop, Team, Usage } from '../types'
-import { PANE, boot, spawn, start } from './support'
+import { boot, drawing, spawn, start } from './support'
 
 setLanguage('es')
 
@@ -14,7 +13,6 @@ const AT = 1_000_000
 const USAGE: Usage = { at: 0, windows: [] }
 
 const animations = (svg: string): number => (svg.match(/<animate(?:Transform|Motion)? /g) ?? []).length
-const zs = (svg: string): number => (svg.match(/>z<animate /g) ?? []).length
 
 /** A team whose last activity was `ago` ms before AT, with Claude's loop changed as asked. */
 const team = (main: Partial<MainLoop> = {}, agents: AgentRow[] = [], ago = 5_000): Team => ({
@@ -30,26 +28,27 @@ const agent = (extra: Partial<AgentRow> = {}): AgentRow => ({
 
 // ------------------------------------------------------------------ idle
 
-test('an idle Claude breathes and blinks twice now and then, instead of bobbing', async () => {
-  const svg = drawTeam(team(), AT, USAGE)
+/** One image of the drawing by its key. */
+const leafOf = (squad: Team, key: string, isMotionOn = true): string => {
+  const d = teamDrawing(squad, AT, USAGE, isMotionOn)
 
-  expect(svg).toContain('type="scale"')
-  expect(svg).toContain('dur="4.4s"')
-  expect(svg).toContain('keyTimes="0;0.82;0.855;0.89;0.925;0.96;1"')
-  expect(svg).not.toMatch(/values="0 0;0 -3;0 0" [^>]*dur="2.4s"/)
+  return [d.header, d.lead, ...d.slots, d.wires].find(leaf => leaf.key === key)?.source ?? ''
+}
+
+test('an idle Claude sits with its headset on and its eyes shut; a working one stands with its mic', async () => {
+  const idle = leafOf(team(), 'drawing-claude')
+  expect(idle).toContain('>♪</text>')
+  expect(idle).not.toContain('M 49 26 Q 48 35 37 36.5')
+
+  const busy = leafOf(working(), 'drawing-claude')
+  expect(busy).toContain('M 49 26 Q 48 35 37 36.5')
+  expect(busy).not.toContain('>♪</text>')
 })
 
-test('a working Claude keeps its quick bob and does not breathe', async () => {
-  const svg = drawTeam(working(), AT, USAGE)
-
-  expect(svg).toMatch(/values="0 0;0 -3;0 0" [^>]*dur="0.6s"/)
-  expect(svg).not.toContain('type="scale" values="1 1;1.02')
-})
-
-test('each sleeping slot snores one z', async () => {
-  expect(zs(drawTeam(team(), AT, USAGE))).toBe(4)
-  // a slot with an agent running does not snore
-  expect(zs(drawTeam(team({}, [agent()]), AT, USAGE))).toBe(3)
+test('the figures hold still: no SMIL in an agent nobody sent work to', async () => {
+  for (const key of ['drawing-explorer', 'drawing-implementer', 'drawing-tester', 'drawing-reviewer']) {
+    expect(animations(leafOf(team(), key))).toBe(0)
+  }
 })
 
 test('the idle pane animates fewer elements than before the change (32)', async () => {
@@ -60,7 +59,7 @@ test('the idle pane animates fewer elements than before the change (32)', async 
 
 /** The explorer's slot of a drawing: its frame's stroke and whether its bar is only the track. */
 const explorerSlot = (svg: string): { border: string | undefined; bar: string } => {
-  const slot = svg.split('<g><title>').find(part => part.startsWith('explorer:')) ?? ''
+  const slot = svg.split('<g><title>').find(part => part.startsWith('Explorer:')) ?? ''
 
   return { border: /<rect [^>]*rx="12" fill="[^"]+" stroke="([^"]+)"/.exec(slot)?.[1], bar: slot.slice(slot.lastIndexOf('fill="#26222f"')) }
 }
@@ -97,20 +96,17 @@ test('a stopped agent rests too; a failed one keeps a dimmed red border and its 
 
 // ------------------------------------------------------------ a minute at rest
 
-test('after a quiet minute the sprites hold a still pose, and move again when something happens', async () => {
+test('after a quiet minute nothing moves, and the drawing moves again when something happens', async () => {
   const resting = team({}, [], STILL_MS + 1000)
   const svg = drawTeam(resting, AT, USAGE)
 
   expect(isStill(resting, AT)).toBe(true)
-  expect(svg).not.toContain('type="scale"')
-  expect(svg).not.toContain('attributeName="height"')
-  expect(svg).not.toContain('>z<animate ')
   // nothing moves at rest: the title has no twinkling stars since 0.9.1
   expect(animations(svg)).toBe(0)
 
   const woken: Team = { ...resting, main: { ...resting.main, status: 'working' } }
   expect(isStill(woken, AT)).toBe(false)
-  expect(drawTeam(woken, AT, USAGE)).toContain('attributeName="height"')
+  expect(animations(drawTeam(woken, AT, USAGE))).toBeGreaterThan(0)
 })
 
 test('a team that did something less than a minute ago is not at rest, and a fresh session waits its minute', async () => {
@@ -274,25 +270,10 @@ test('a working pane animates fewer elements than before the change (54)', async
 
 // ------------------------------------------------------------ through the hooks
 
-/** The drawing's markup on the desktop. */
-const sourceOf = async ($: Engine): Promise<string> => {
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const svg = await ui.find({ type: 'Svg' })
-  await ui.unmount()
-  const source = svg?.props?.source
-  if (typeof source !== 'string') throw new Error('the Svg carries no source')
+/** The drawing's markup on the desktop: its images one after another. */
+const sourceOf = drawing
 
-  return source
-}
-
-test('a fresh session breathes: it does not draw the still pose before its first prompt', async ($, on) => {
-  boot(on)
-  await start($)
-
-  expect(await sourceOf($)).toContain('type="scale"')
-})
-
-test("the pane's first frame, drawn as it opens, already breathes", async ($, on) => {
+test("the pane's first frame, drawn as it opens, already holds the team: Claude seated, its four slots", async ($, on) => {
   const world = boot(on)
   // A frame asked for as the pane opens, drawn while the start still waits on the engine's agent list.
   let frame: Promise<string> | undefined
@@ -307,7 +288,8 @@ test("the pane's first frame, drawn as it opens, already breathes", async ($, on
   await world.clock.settle()
 
   expect(first).toBeDefined()
-  expect(first).toContain('type="scale"')
+  expect(first).toContain('>♪</text>')
+  for (const role of ['explorer', 'implementer', 'tester', 'reviewer']) expect(first).toContain(`id="drawing-${role}"`)
 })
 
 test('a turn of tools redraws only when the kind of tool changes, and checks off at the end', async ($, on) => {
@@ -332,8 +314,10 @@ test('a turn of tools redraws only when the kind of tool changes, and checks off
     await world.clock.advance(1500)
     seen.push(await sourceOf($))
   }
-  const changes = seen.filter((source, i) => i > 0 && source !== seen[i - 1]).length
-  expect(changes).toBe(3)
+  // changes at each new kind of tool (1, 3, 5) and once as the stand-up's window ends (2, at 3 s), never between two tools of a kind
+  const changes = seen.flatMap((source, i) => (i > 0 && source !== seen[i - 1] ? [i] : []))
+  expect(changes).toEqual([1, 2, 3, 5])
+  expect(seen[1]).toContain('fill="freeze"')
   expect(seen[1]).toContain('id="dx-tool-read"')
   expect(seen[3]).toContain('id="dx-tool-search"')
   expect(seen.slice(1).every(source => !source.includes('dx-thinking'))).toBe(true)
