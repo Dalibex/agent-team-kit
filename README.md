@@ -207,7 +207,7 @@ the desktop app:
 | `teamName` | Any name: "Ana" titles the pane "ANA TEAM" | empty: "AGENT TEAM" |
 | `language` | `auto`, `en`, `es` | `auto`: Spanish when your system is in Spanish, English otherwise |
 | `updateCheck` | `true`, `false` | `true`: once a day, ask GitHub for the latest release |
-| `sessionLog` | `true`, `false` | `true`: when a session that used the team ends, write a summary of its agents to a file of its own in `agent-team/runs/` in the Claude config folder |
+| `sessionLog` | `true`, `false` | `true`: each time a team agent ends, add a summary of it to the session's file in `agent-team/runs/` in the Claude config folder |
 
 ## 🔄 Update and uninstall
 

@@ -108,7 +108,7 @@ const en = {
   'warn.review.other': 'Opus review of a {n}-line change: not needed for something this small',
   'warn.rounds': '{n} rounds: Claude should stop and ask you',
   'warn.bareReport': 'Report without command output',
-  'warn.tokens': 'Used {n}k tokens: give it narrower briefs or split the task',
+  'warn.tokens': 'Used {n}k fresh tokens: narrow the brief',
   'tab.project': 'Project',
   'card.project': 'Project',
   'plate.project': 'PROJECT',
@@ -159,7 +159,7 @@ const en = {
   'runs.status': 'status: {status}',
   'runs.time': 'time: {time}',
   'runs.rounds': 'rounds: {n}',
-  'runs.tokens': 'tokens: {input} in / {output} out',
+  'runs.tokens': 'tokens: {line}',
   'runs.warn': 'warning: {warn}',
 
   // git and GitHub
@@ -480,7 +480,7 @@ const es: Record<Key, string> = {
   'warn.review.other': 'revisión con Opus de un cambio de {n} líneas: para algo así no hacía falta',
   'warn.rounds': '{n} rondas: Claude debería parar y preguntarte',
   'warn.bareReport': 'Informe sin salida de comandos',
-  'warn.tokens': 'Ha usado {n}k tokens: dale encargos más acotados o divide la tarea',
+  'warn.tokens': 'Usó {n}k tokens nuevos: acota el encargo',
   'tab.project': 'Proyecto',
   'card.project': 'Proyecto',
   'plate.project': 'PROYECTO',
@@ -531,7 +531,7 @@ const es: Record<Key, string> = {
   'runs.status': 'estado: {status}',
   'runs.time': 'tiempo: {time}',
   'runs.rounds': 'rondas: {n}',
-  'runs.tokens': 'tokens: {input} entrada / {output} salida',
+  'runs.tokens': 'tokens: {line}',
   'runs.warn': 'aviso: {warn}',
 
   'git.detached': 'HEAD suelto',

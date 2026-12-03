@@ -258,20 +258,22 @@ ran on. The team's paragraph in the Agent tool names each role's chosen model
 described; on the defaults it is the text earlier versions sent. A change
 drops the cached text, so it reaches the next conversation.
 
-Session log: when a session that used at least one team agent ends, the
-`session.end` hook writes an entry to a file of its own,
+Session log: each time a team agent ends, and at the session's end for what
+is left, the pane appends an entry to the session's one file,
 `agent-team/runs/<YYYY-MM-DD>-<HHMM>-<session id start>.md`, in the Claude
 config folder (`CLAUDE_CONFIG_DIR`, else `.claude` under the home folder),
-creating the folders if missing. No other file is read, so two sessions
-ending at the same moment write two files, and none is ever written over: a
-name already taken gets a suffix (`-2`, `-3`...). The entry has the date,
-folder and branch, one item per team agent (role, model, task, status, time,
-rounds, tokens, warning) and the session's spend. An agent's time and tokens
-add up all its rounds. The pane writes it itself, no model is involved. The
+creating the folders if missing. The file's path is kept in the pane's state
+(it survives a reload) and writes are queued, so entries never interleave. Two
+sessions write two files, and none is ever written over: a name already taken
+by another session gets a suffix (`-2`, `-3`...). Each entry has the date,
+folder and branch, one item per team agent that ended (role, model, task,
+status, time, rounds, input, output, cache written and cache read tokens,
+warning) and the spend since the previous entry; an agent still running waits
+for its own end, or the session's. An agent's time and tokens add up all its
+rounds. The pane writes it itself, no model is involved. The
 `sessionLog` option set to `false` writes nothing. A `runs.md` left by 0.8.6
 or before is left as it is. Limits: the pane keeps the last 16 agents, so the
-oldest agents of a very long session may be missing; after a `/clear` or a
-resume the next entry holds only the agents that ran since the last one, and
+oldest agents of a very long session may be missing; an entry holds only the agents that ended since the last one, and
 an agent seen again (still running then, or woken since) shows its totals so
 far, while the spend line counts only what is new; an end with too little of
 its time left (the engine gives the whole end 1.5 s by default) writes nothing, and on a

@@ -71,6 +71,8 @@ export type LoggedMark = {
   totals: Partial<Record<Role, RoleTotal>>
   /** A key of each agent row as it was written: its rounds, status and end. */
   rows: Record<string, string>
+  /** The session's log file, once written: later entries are appended to it, also after a reload. */
+  file?: { sessionId: string; path: string }
 }
 
 /** What a long command is: a package install, a build or test run, or a download. */

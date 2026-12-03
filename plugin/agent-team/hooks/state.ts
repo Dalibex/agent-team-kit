@@ -7,7 +7,7 @@ import { t, tn } from './i18n'
 import type { Key } from './i18n'
 import { classify, kindText, looksFailed, outputPathOf } from './jobs'
 import { contextLevelOf, kilo, percentText } from './usage'
-import { FAIL_SOUND, LOOK, nameOf, seconds, statusText, WARN } from './look'
+import { FAIL_SOUND, LOOK, nameOf, seconds, statusText, tokenLine, WARN } from './look'
 
 export const PANE = 'agent-team'
 export const COMMAND = 'agent-team'
@@ -338,6 +338,9 @@ export const addRun = (totals: Team['totals'], role: Role, tokens: Tokens | unde
   return { ...totals, [role]: { runs: before.runs + runs, tokens: before.tokens + (tokens === undefined ? 0 : freshOf(tokens)) } }
 }
 
+/** Whether a woken agent had asked questions: its round answers them and is not a fix round. */
+export const isAnswering = (a: AgentRow): boolean => a.questions !== undefined && a.questions.length > 0
+
 /**
  * Records an agent's own end. A running row closes as usual; a row the
  * engine's list closed first gets the turn's real status, tokens and report,
@@ -361,7 +364,7 @@ export const endRow = (
       ...row,
       ...end,
       startedAt: end.endedAt - Math.max(0, tookMs),
-      rounds: TEAM_TYPES.has(row.type) ? (row.rounds ?? 0) + 1 : row.rounds,
+      rounds: TEAM_TYPES.has(row.type) && !isAnswering(row) ? (row.rounds ?? 0) + 1 : row.rounds,
       workedMs: workedOf(row, row.endedAt ?? end.endedAt),
       spent: plusTokens(row.spent, row.tokens),
     }
@@ -1430,8 +1433,9 @@ export const contextNote = (percent: number | undefined): string | undefined => 
   return level === 'warm' ? `Context at ${n}% (amber): finish the current topic before starting another.` : undefined
 }
 
-/** An agent as a line the model reads names it: its role and the start of its id. */
-const agentTag = (a: Pick<AgentRow, 'id' | 'role'>): string => `${a.role} ${a.id.slice(0, 8)}`
+/** An agent as a line the model reads names it: its role, its full id and the name it was spawned with, all that SendMessage accepts. */
+const agentTag = (a: Pick<AgentRow, 'id' | 'role' | 'name'>): string =>
+  `${a.role} ${a.id}${a.name === undefined || a.name === '' ? '' : ` (name "${a.name}")`}`
 
 /** The team agent row a SendMessage `to` addresses (its id or the name it was spawned with); none for anyone else. */
 export const teamRowAddressed = (agents: readonly AgentRow[], to: unknown): AgentRow | undefined => {
@@ -1451,7 +1455,7 @@ export const teamRowAddressed = (agents: readonly AgentRow[], to: unknown): Agen
  * answers are not a fix round.
  */
 export const roundNote = (a: AgentRow): string | undefined =>
-  a.questions !== undefined && a.questions.length > 0
+  isAnswering(a)
     ? undefined
     : `agent-team: ${agentTag(a)} starts fix round ${(a.rounds ?? 0) + 1} of ${ROUNDS_LIMIT}; ` +
       `stop and ask the user at ${ROUNDS_LIMIT} or when the same failure repeats twice.`
@@ -1515,7 +1519,7 @@ export const plusTokens = (a: Tokens | undefined, b: Tokens | undefined): Tokens
 export const workedOf = (a: AgentRow, at: number): number => (a.workedMs ?? 0) + Math.max(0, (a.endedAt ?? at) - a.startedAt)
 
 /** How a row stood when it was logged: another key means it moved since. */
-const rowKey = (a: AgentRow): string => `${a.rounds ?? 0}|${a.status}|${a.endedAt ?? 0}`
+const rowKey = (a: AgentRow): string => `${a.rounds ?? 0}|${a.status}|${a.endedAt ?? 0}|${a.closedByList === true ? 'list' : ''}`
 
 /** What an entry written now would leave in the log. */
 export const markOf = (squad: Team): LoggedMark => ({
@@ -1562,17 +1566,25 @@ export const runsFileName = (at: number, sessionId: string): string => {
 /**
  * The Markdown entry the session log gets when a session that used the team
  * ends: a heading with the time, folder and branch, a bullet per team agent
- * and the session's spend. Empty when no team agent ran.
+ * and the spend since the last entry. Empty when no team agent ran. Before the
+ * session's end (`isEnd` false) agents still running are left out.
  */
-export const runsEntry = (squad: Team, where: { folder: string; branch?: string }, at: number, since: LoggedMark = NO_LOGGED): string => {
-  const rows = teamRows(squad.agents).filter(a => since.rows[a.id] !== rowKey(a))
+export const runsEntry = (
+  squad: Team,
+  where: { folder: string; branch?: string },
+  at: number,
+  since: LoggedMark = NO_LOGGED,
+  isEnd = true,
+): string => {
+  // Before the session's end an agent still running is left for its own end.
+  const rows = teamRows(squad.agents).filter(a => since.rows[a.id] !== rowKey(a) && (isEnd || a.status !== 'running'))
   if (rows.length === 0) return ''
   squad = { ...squad, totals: spentSince(squad.totals, since.totals) }
   const place = where.branch === undefined ? where.folder : `${where.folder} (${t('runs.branch', { branch: where.branch })})`
   const lines = [`## ${t('runs.heading', { date: stampOf(at), folder: place })}`, '']
   for (const a of rows) {
     const sum = plusTokens(a.spent, a.tokens)
-    const used = sum === undefined ? undefined : t('runs.tokens', { input: kilo(sum.input), output: kilo(sum.output) })
+    const used = sum === undefined ? undefined : t('runs.tokens', { line: tokenLine(sum) })
     const details = [
       t('runs.status', { status: isAsking(a) ? t('status.asking') : statusText(a.status) }),
       t('runs.time', { time: seconds(workedOf(a, at)) }),
@@ -1868,7 +1880,8 @@ export const isOverTokens = (a: AgentRow): boolean => TEAM_TYPES.has(a.type) && 
 
 /** The model's note for an agent past the token mark. */
 export const tokensNote = (a: AgentRow): string =>
-  `${a.name ?? a.id} (${a.role}) used ${Math.round(agentTokens(a) / 1000)}k tokens: give narrower briefs or split the task.`
+  `${a.role}${a.description === '' ? '' : ` "${a.description}"`} (${a.name ?? a.id}) used ${Math.round(agentTokens(a) / 1000)}k tokens ` +
+  '(cache reads not counted): give narrower briefs or split the task.'
 
 /** The rule on rerunning tests the lead's context carries. */
 export const TESTS_RULE =

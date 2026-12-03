@@ -29,7 +29,7 @@
     "sessionLog": {
       "type": "boolean",
       "title": "Session log",
-      "description": "When a session that used the team ends, write a summary of its agents to a file of its own in agent-team/runs/ in the Claude config folder. Turn off to write nothing.",
+      "description": "Each time a team agent ends, add a summary of it to the session's file in agent-team/runs/ in the Claude config folder. Turn off to write nothing.",
       "default": true
     }
   }
