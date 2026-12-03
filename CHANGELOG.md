@@ -95,6 +95,9 @@ All notable changes to agent-team-kit. The format follows
 
 ### Changed
 
+- The kit needs Claude Code 2.1.334 or later: auto-compaction listens to the
+  engine's `session.state` event, which older releases do not have. CI tests
+  with 2.1.334.
 - The README's pictures are redrawn with the 0.10.2 figures, and new ones show
   a task landing, an envelope and a paper plane, an agent asking and the team
   at rest.

@@ -2,7 +2,8 @@
 
 A side pane for Claude Code Desktop. It shows the main Claude and its agents
 (explorer, implementer, tester, reviewer, plus any other agent while it runs)
-as vector figures under a pixel-letter title.
+as vector figures under a pixel-letter title. It needs Claude Code 2.1.334 or
+later.
 
 The title reads "AGENT TEAM" until you give the team a name. The `teamName`
 option in `.claude-plugin/plugin.json` sets it: "Ana" turns the title into

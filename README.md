@@ -32,7 +32,8 @@ Watch your agents work, tune each one's model and effort, and keep token use lea
 
 ## 🚀 Install
 
-In Claude Code (the CLI, or the Code tab of the desktop app):
+It needs Claude Code 2.1.334 or later. In Claude Code (the CLI, or the Code
+tab of the desktop app):
 
 ```
 /plugin marketplace add Dalibex/agent-team-kit
