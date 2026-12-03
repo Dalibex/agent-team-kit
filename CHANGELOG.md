@@ -6,6 +6,8 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-03
+
 ### Changed
 
 - With animations on, Claude and every slot holding an agent keep playing
