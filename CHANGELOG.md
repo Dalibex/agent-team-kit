@@ -154,17 +154,6 @@ All notable changes to agent-team-kit. The format follows
 
 ### Fixed
 
-- The fix-round note names the agent by its full id (and its name), the
-  spelling SendMessage accepts, instead of a cut id it rejected.
-- Answering an agent's questions no longer counts as a fix round.
-- The session log shows input, output, cache written and cache read tokens,
-  not only the uncached input.
-- The token warning names the agent's task and says it does not count cache
-  reads in the note Claude reads; the pane's one is shorter.
-- Waking an agent to continue it keeps its task name instead of `Job <id>`.
-- The session log is written as soon as a team agent ends, not only when the
-  session ends, added to the session's one file, so sessions still open or
-  launched from another have entries.
 - A `skill_packs` change that could not be saved is answered as an error
   instead of a success, and the pane keeps showing what is saved.
 - A report headed `QUESTIONS (…):` with a parenthetical before the colon, or
@@ -195,6 +184,22 @@ All notable changes to agent-team-kit. The format follows
   after the time.
 - After a `/cd`, a team agent's context lists the root of the project it
   follows, not the folder the session started in.
+
+## [0.10.1] - 2026-12-03
+
+### Fixed
+
+- The fix-round note names the agent by its full id (and its name), the
+  spelling SendMessage accepts, instead of a cut id it rejected.
+- Answering an agent's questions no longer counts as a fix round.
+- The session log shows input, output, cache written and cache read tokens,
+  not only the uncached input.
+- The token warning names the agent's task and says it does not count cache
+  reads in the note Claude reads; the pane's one is shorter.
+- Waking an agent to continue it keeps its task name instead of `Job <id>`.
+- The session log is written as soon as a team agent ends, not only when the
+  session ends, added to the session's one file, so sessions still open or
+  launched from another have entries.
 
 ## [0.10.0] - 2026-12-02
 
