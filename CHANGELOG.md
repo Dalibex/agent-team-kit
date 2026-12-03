@@ -6,6 +6,8 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-03
+
 ### Added
 
 - The note a prompt carries for picked skill packs now tells Claude to load
