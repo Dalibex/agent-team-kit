@@ -2,14 +2,15 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRow, MainLoop } from '../types'
 import { ciPollMs } from './github'
-import { zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { agentCallNotes, mainCallNotes, runBoardTool, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverTokens, NO_PLUGINS, offPluginsNote, offSkillsNote, skillLoadedText, tokensNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, isStill, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
-import { noteCompaction, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
+import { NO_STATS, STATS_SHAPE } from './stats'
+import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -35,6 +36,15 @@ const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGI
 const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, NO_IDS)
 const offSent = atom({ plugin: 'agent-team', key: 'offSent' } as const, '')
 const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
+const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
+
+/** A tool's result with the kit's notes added: the one place those notes are counted as coordination. */
+async function withNotes<R extends { context?: readonly string[] }>($: EngineInterface, ran: R, lines: readonly string[]): Promise<R> {
+  if (lines.length === 0) return ran
+  await quietly(noteCoordination($, lines))
+
+  return { ...ran, context: [...(ran.context ?? []), ...lines] }
+}
 
 /** Reads the context breakdown again when the usage tab is the one shown: a hidden tab reads it when it opens. */
 const refreshIfShown = ($: EngineInterface): Promise<void> =>
@@ -65,7 +75,7 @@ function logRuns($: EngineInterface, language: Parameters<typeof settleLanguage>
         const where = whereOf(undefined, await read($, cwd), await read($, git))
         const at = await $.clock.now()
         const since = await read($, logged)
-        const entry = runsEntry(squad, where, at, since, isEnd)
+        const entry = runsEntry(squad, where, at, since, isEnd, await read($, stats))
         if (entry === '') return
         const id = sessionId ?? (await $.session.id().catch(() => ''))
         // Only what reached the log counts as logged: a skipped entry is tried again at a later end of
@@ -105,6 +115,8 @@ export const register: Register = (on, options) => {
     })
     // The packs the model can list and edit itself, the pane's own; behind ToolSearch, so it costs no prompt until used.
     await quietly($.tool.register(PACK_TOOL_SPEC))
+    // The team board: short notes between Claude and its running agents, served below like the packs.
+    await quietly($.tool.register(BOARD_TOOL_SPEC))
     // Open unless the person hid it with /agent-team, a choice kept across sessions.
     const wasHidden = await $.store.get(OPEN_KEY).then(
       v => v === false,
@@ -205,6 +217,11 @@ export const register: Register = (on, options) => {
     // After a /clear nobody waits for answers in the new conversation.
     // ...and the skills it had loaded are gone with the old one.
     if (e.reason === 'clear') await quietly(update($, team, t => ({ ...t, agents: withoutQuestions(t.agents) })))
+    // ...and the old topic's board notes and reports stay with it: the board is emptied and the handoff starts over.
+    if (e.reason === 'clear') {
+      const at = await $.clock.now()
+      await quietly(update($, team, t => clearedBoard(t, at)))
+    }
     if (e.reason === 'clear' || e.reason === 'resume') {
       await quietly(update($, team, t => ({ ...t, loaded: undefined })))
       await quietly(update($, packsSent, () => ''))
@@ -266,6 +283,7 @@ export const register: Register = (on, options) => {
     if ((offText === '' ? '' : textHash(offText)) !== offWas) await quietly(update($, offSent, () => (offText === '' ? '' : textHash(offText))))
     const lines = [...notes, ...(picked.load.length > 0 ? [skillContext(picked.load)] : []), ...packLine, ...offLine]
     if (lines.length === 0) return next(e)
+    await quietly(noteCoordination($, lines))
 
     return next({ ...e, context: [...(e.context ?? []), ...lines] })
   }).catch(($, e, next) => next(e))
@@ -340,16 +358,31 @@ export const register: Register = (on, options) => {
     await settleLanguage($, options.language)
     let brief = e
     const isTeam = isTeamBrief(e)
+    const isNew = e.resume === undefined && !e.fork
+    // A new spawn keeps the paths its brief names, for the overlap checks and the board.
+    const folder = whereOf(e.cwd, await read($, cwd), await read($, git)).folder
+    const paths = isNew ? briefPaths(e.prompt, folder).map(path => path.toLowerCase()).slice(0, AGENT_PATHS_MAX) : []
+    // The board as it starts: the recent notes that concern a team agent go in its brief, and every note counts as received.
+    const board = spawnBoard((await read($, team)).board ?? [], paths)
+    // The team context the brief gets: counted as coordination once the spawn went through.
+    let added = ''
     if (isTeam) {
       await quietly(followProject($))
       await quietly(ensureChoices($, namesPicked(await read($, armed), await read($, packs), await read($, armedPacks))))
       const picked = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices))
       const where = whereOf(e.cwd, await read($, cwd), await read($, git))
       const zones = await zonesFor($, where.folder).catch(() => ({}))
-      brief = { ...e, prompt: `${e.prompt}${teamContext(where, picked, await read($, choices), zones, e.prompt)}` }
+      // What the other roles reported this session goes with the brief, so Claude need not retell it.
+      const squadNow = await read($, team)
+      const reports = handoffLines(squadNow.agents, roleOf(e.subagentType), squadNow.handoffSince)
+      added = teamContext(where, picked, await read($, choices), zones, e.prompt, [...board.lines, ...reports])
+      brief = { ...e, prompt: `${e.prompt}${added}` }
     }
+    // The main session's context as last measured: what the agent's calls did not carry, for the savings estimate.
+    const mainContext = isNew ? (await read($, usage)).context?.tokens : undefined
     const started = await next(brief)
     if (started.deny !== undefined || started.agentId === undefined) return started
+    await quietly(noteCoordination($, [added]))
 
     const at = await $.clock.now()
     const row: AgentRow = {
@@ -368,10 +401,11 @@ export const register: Register = (on, options) => {
       ...(e.name === undefined ? {} : { name: e.name }),
     }
     const isFromClaude = e.parentAgentId === undefined
-    // Waste the pane can see at the spawn: a brief sent again, or one without its Goal and Why.
-    const isNew = e.resume === undefined && !e.fork
-    const warn = isNew ? spawnWarning((await read($, team)).agents, row, isTeam, e.prompt) : undefined
-    const marked: AgentRow = warn === undefined ? row : { ...row, warn }
+    const squad = await read($, team)
+    const placed: AgentRow = isNew ? { ...row, paths, boardSeen: board.seen, ...(mainContext === undefined ? {} : { mainContext }) } : row
+    // Waste the pane can see at the spawn: a brief sent again, one without its Goal and Why, or one on a running agent's files.
+    const warn = isNew ? spawnWarning(squad.agents, placed, isTeam, e.prompt) : undefined
+    const marked: AgentRow = warn === undefined ? placed : { ...placed, warn }
     await quietly(
       update($, team, t => ({
         ...t,
@@ -404,6 +438,17 @@ export const register: Register = (on, options) => {
               : { ...t, agents: t.agents.map(a => (a.id === loop ? { ...a, skills: withSkill(a.skills, skill) } : a)) },
           ),
         )
+      }
+      // A subagent's edit is kept on its row; its result carries a clash with another running agent's edit
+      // and the board notes meant for it.
+      if (e.agentId !== undefined && ran.deny === undefined) {
+        const lines = await agentCallNotes($, e.agentId, ran.isError === true ? undefined : editPathOf(e)).catch(() => [])
+        if (lines.length > 0) return withNotes($, ran, lines)
+      }
+      // Claude's own successful call carries the notes its agents posted since.
+      if (e.agentId === undefined && ran.deny === undefined && ran.isError !== true) {
+        const lines = await mainCallNotes($).catch(() => [])
+        if (lines.length > 0) return withNotes($, ran, lines)
       }
 
       return ran
@@ -487,7 +532,7 @@ export const register: Register = (on, options) => {
         if (ran.deny !== undefined || ran.isError === true) return ran
         await quietly(update($, team, t => ({ ...t, main: { ...t.main, readsTold: true } })))
 
-        return { ...ran, context: [...(ran.context ?? []), overReadNote((await read($, team)).main.reads.length)] }
+        return withNotes($, ran, [overReadNote((await read($, team)).main.reads.length)])
       }
       if (edit !== undefined && (await read($, team)).main.skillsTold !== true) {
         const offer = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices)).offer
@@ -497,7 +542,7 @@ export const register: Register = (on, options) => {
           if (ran.deny !== undefined || ran.isError === true) return ran
           await quietly(update($, team, t => ({ ...t, main: { ...t.main, skillsTold: true } })))
 
-          return { ...ran, context: [...(ran.context ?? []), editSkillsNote(edit)] }
+          return withNotes($, ran, [editSkillsNote(edit)])
         }
       }
     }
@@ -520,7 +565,7 @@ export const register: Register = (on, options) => {
 
       const note = roundNote(row)
 
-      return note === undefined ? ran : { ...ran, context: [...(ran.context ?? []), note] }
+      return note === undefined ? ran : withNotes($, ran, [note])
     }
     // A shell stopped with TaskStop gets no task notification: its answer closes the row.
     if (e.tool === 'TaskStop') {
@@ -557,6 +602,21 @@ export const register: Register = (on, options) => {
 
     return done.isError ? { deny: done.text } : { result: done.text }
   }).catch(() => ({ deny: 'The skill packs could not be changed.' }))
+
+  // The team board, served here like the packs: Claude and its subagents alike may post and read.
+  on('tool.call', { tool: 'mcp__agent-team__team_board' }, async ($, e) => {
+    await settleLanguage($, options.language)
+    const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
+    // Served ahead of the permission check: a rule that denies the tool is still obeyed.
+    if (input.action === 'post') {
+      const verdict = await $.tool.check({ tool: String(tool), input }).catch(() => ({ decision: 'ask' as const, reason: undefined }))
+      if (verdict.decision === 'deny') return { deny: verdict.reason ?? 'A permission rule refuses posting on the team board.' }
+    }
+    // A post is its author's own output: its text counts as coordination only where it is delivered, as a note.
+    const done = await runBoardTool($, input, typeof agentId === 'string' ? agentId : undefined)
+
+    return done.isError ? { deny: done.text } : { result: done.text }
+  }).catch(() => ({ deny: 'The team board could not be used.' }))
 
   // After a compaction the model may have lost the skills it loaded and where the team's fix rounds stand.
   // What a skill's file declares, as the engine expands it: whether a bare rerun of it does anything new.
@@ -714,7 +774,9 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     await settleLanguage($, options.language)
     const tokens = tokensOf(e.usage)
-    await quietly(noteTurnEnd($, { isMain: e.agentId === undefined, durationMs: e.durationMs, tokens }))
+    await quietly(
+      noteTurnEnd($, { isMain: e.agentId === undefined, durationMs: e.durationMs, tokens, ...(e.usage?.model === undefined ? {} : { model: e.usage.model }) }),
+    )
     if (e.agentId === undefined) {
       const at = await $.clock.now()
       const failure = t('end.error')
@@ -777,6 +839,10 @@ export const register: Register = (on, options) => {
           jobs: stopLeftovers(t.jobs, id, at),
         })),
       )
+      // A team agent's figures so far, all its rounds, go to the savings estimate.
+      const ended = (await read($, team)).agents.find(a => a.id === id)
+      const worked = ended === undefined ? undefined : plusTokens(ended.spent, ended.tokens)
+      if (ended !== undefined && worked !== undefined && TEAM_TYPES.has(ended.type)) await quietly(noteTeamRun($, ended, worked))
       await quietly(update($, now, () => at))
       await quietly(refreshStatus($))
       // A session still open, or one launched from another, has its entry as soon as an agent ends.

@@ -1,7 +1,7 @@
 ---
 name: explorer
 description: Cheap read-only search (Haiku). Send it instead of reading files yourself when an answer needs more than five files, or a search in code you have not seen. It finds where things live, lists usages, maps a folder or summarises files and reports with path:line. Never edits. It has no shell: not for anything that needs git, gh or a command (comparing with main, history, blame). Brief it with the goal (the question), why it matters and where to look.
-tools: Read, Grep, Glob, Skill
+tools: Read, Grep, Glob, Skill, mcp__agent-team__team_board
 model: haiku
 effort: low
 ---

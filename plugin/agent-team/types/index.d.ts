@@ -63,6 +63,31 @@ export type AgentRow = {
   bareReport?: 'pending' | 'told'
   /** Set once the main session's prompt said this agent passed the token mark. */
   tokensTold?: true
+  /** The paths its brief named, relative to the project root and in lower case; set at a new spawn. */
+  paths?: string[]
+  /** The files it edited or wrote, relative to the project root and in lower case, the newest last; bounded. */
+  edited?: string[]
+  /** The clashes it was already told of, as `<other agent id>|<path>`: each pair is said once. */
+  clashTold?: string[]
+  /** The ids of the board notes it already received, or that were on the board when it was spawned. */
+  boardSeen?: number[]
+  /** The main session's context, in tokens, as last measured when it was spawned: what the savings estimate's isolation term reads. */
+  mainContext?: number
+}
+
+/** One note on the team board: what Claude or a team agent posted for the agents working on the same paths. */
+export type BoardNote = {
+  /** Counts up through the session: what an agent's `boardSeen` holds. */
+  id: number
+  at: number
+  /** Who posted it, as the model reads it: `claude`, or the agent's role and id. */
+  author: string
+  /** The posting agent's id; absent for Claude. A note never goes back to its author. */
+  authorId?: string
+  /** One line, up to the board's limit. */
+  text: string
+  /** Relative to the project root, in lower case; empty for every running agent. */
+  paths: string[]
 }
 
 /** What the session log already holds, so a later entry (after /clear or a resume, the process living on) repeats nothing. */
@@ -174,6 +199,14 @@ export type Team = {
   totals: Partial<Record<Role, RoleTotal>>
   /** The skills the main session loaded in this conversation, each once, the newest last; kept across turns, cleared by /clear. */
   loaded?: string[]
+  /** The team board's notes, the newest last; bounded. */
+  board?: BoardNote[]
+  /** The ids of the agents' board notes the main session already received; kept here, as a turn's start resets `main`. */
+  mainBoardSeen?: number[]
+  /** The last note id a /clear swept off the board: new notes count on from it, so no agent's `boardSeen` mistakes one for an old one. */
+  boardLastId?: number
+  /** When the last /clear ran: the handoff only quotes agents that started after it. */
+  handoffSince?: number
 }
 
 /** One rate-limit window: five_hour, seven_day or a gateway's spend_limit. */
@@ -468,4 +501,32 @@ export type Stats = {
   tools: Record<string, { tokens: number; calls: number }>
   /** The three most expensive main turns, biggest first. */
   top: TurnStat[]
+  /** Every turn's tokens by the model that ran it, agents' included: what the session's cost is priced from. */
+  byModel?: Record<string, Tokens>
+  /** The model of Claude's own last turn. */
+  mainModel?: string
+  /** Tokens the kit itself injected (briefs' team context, notes on tool results and prompts, board posts), estimated: length / 4. */
+  coordination?: number
+  /** The team agents' work so far, by agent id; bounded. */
+  team?: Record<string, TeamRun>
+}
+
+/** One team agent's work across its rounds, as the savings estimate reads it. */
+export type TeamRun = {
+  model?: string
+  tokens: Tokens
+  /** Its tool calls, all rounds. */
+  calls: number
+  /** The main session's context, in tokens, when it was spawned. */
+  mainContext?: number
+}
+
+/** What the team saved against the main loop doing it all on Opus, estimated; negative when the kit cost more. */
+export type Savings = {
+  /** Share of what the session would have cost without the team, as a whole or one-decimal percentage; null when that cost is not above zero, so no share can be said. */
+  percent: number | null
+  tokens: number
+  usd: number
+  /** When the price table was taken, `YYYY-MM`. */
+  priceTableDate: string
 }

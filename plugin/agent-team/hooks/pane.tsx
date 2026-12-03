@@ -9,7 +9,7 @@ import { barCells, cacheShare, contextPercent, inTokens, NO_STATS, STATS_SHAPE, 
 import { declineEnable, dismissSetup, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
 import { drawTeam, gaugesOf, overReadTitle, slotsOf, usageAlt } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, nameOf, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
-import { NO_ZONES, agentTokens, fileUrlOf, isOverTokens, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { NO_ZONES, savingsOf, savingsTexts, agentTokens, fileUrlOf, isOverTokens, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
@@ -1447,6 +1447,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       rows.push(
         <Box key="usage-spend" flexDirection="column" rowGap="xs">
           {spendRows}
+        </Box>,
+      )
+    }
+
+    // 4. What the kit cost and what the team saved, both estimates, with the method said in one line.
+    const coordination = counted.coordination ?? 0
+    const hasTeam = Object.keys(counted.team ?? {}).length > 0
+    if (coordination > 0 || hasTeam) {
+      const savings = savingsOf(counted)
+      rows.push(
+        <Box key="usage-savings" flexDirection="column">
+          {heading('usage-savings-h', t('usage.savings'))}
+          {hasTeam && <Text wrap="wrap">{t('usage.savings.line', savingsTexts(savings))}</Text>}
+          {coordination > 0 && stat('usage-coordination', t('usage.coordination'), `≈ ${kilo(coordination)}`)}
+          {hasTeam && <Text dimColor wrap="wrap">{t('usage.savings.method', { date: savings.priceTableDate })}</Text>}
         </Box>,
       )
     }

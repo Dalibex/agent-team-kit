@@ -253,7 +253,7 @@ for (const [lang, env, words] of [
   ['English', ENGLISH, { tokens: 'Tokens', size: 'breakdown: 36k of 200k', context: 'Context now · 18%', more: '+3 more', free: 'Free space', turn: 'Turn 2', deferred: '1 more not loaded yet', cache: '70% read from cache' }],
 ] as const) {
   for (const surface of SURFACES) {
-    test(`the usage tab in ${lang} on ${surface}: session, context, groups and where it goes, with no money`, async ($, on) => {
+    test(`the usage tab in ${lang} on ${surface}: session, context, groups and where it goes, money only in the savings estimate`, async ($, on) => {
       const world = boot(on, env === undefined ? {} : { env })
       answerBreakdown(on, world)
       await play($, world)
@@ -280,8 +280,8 @@ for (const [lang, env, words] of [
         if (lang === 'English' && piece.includes('entrada')) continue
         expect(all, `${lang} ${surface}: ${piece}`).toContain(piece)
       }
-      // no cost, no prices, in the card or in its plate
-      expect(all).not.toMatch(/\$|USD|usd/)
+      // no cost, no prices, in the card or in its plate, but for the team savings' estimate line
+      expect(texts.filter(text => !text.startsWith('≈ ')).join('\n')).not.toMatch(/\$|USD|usd/)
     })
   }
 }

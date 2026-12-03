@@ -32,6 +32,32 @@ All notable changes to agent-team-kit. The format follows
   under the pack. Beside each pack's name in the prompt note, the reminder and a
   team agent's `<team-context>`, Claude reads that line; the reminder and the
   packs listed by name only get one made from their skills when none is set.
+- Report handoff: a new team agent's `<team-context>` ends with the latest
+  finished report of each other team role this session, each clipped to 500
+  characters and the section to 2000, so Claude need not retell them. After
+  a `/clear` only agents started since are quoted.
+- File clashes: each subagent's edits are tracked. A subagent that edits a
+  file another running agent edited is told once, and a new implementer or
+  tester whose brief names files a running implementer or tester works on
+  gets a row warning naming it.
+- Team board: a new `mcp__agent-team__team_board` tool, for Claude and the
+  four team agents, posts notes of up to 200 characters (`post`, with
+  optional `paths`) and lists the latest ones (`read`). A note reaches each
+  running team agent whose brief or edits touch its paths (every one when it
+  names none) once, after one of its tool calls, and never goes back to its
+  author. A new team agent's `<team-context>` carries up to the last 5 notes
+  already posted that concern it, and the agents' notes reach Claude after
+  its next successful tool call. The tool is listed in front of ToolSearch,
+  so the agents can call it without loading it. Notes a `read` shows are not
+  sent again, and a `/clear` empties the board. Quoted notes and reports are
+  framed as a teammate's information, with `<` and `>` replaced, so they
+  cannot close or forge a block.
+- The Usage tab estimates the kit's own coordination tokens (team context,
+  notes, delivered board notes; length / 4) and the team's conservative net
+  savings against the main
+  loop doing it all on Opus, as a percent, tokens and dollars at a dated
+  list-price table, with the method in one line. The session log entry adds
+  both, also as JSON (`coordinationTokens`, `savings`).
 
 ### Changed
 

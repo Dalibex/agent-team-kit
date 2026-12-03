@@ -160,7 +160,8 @@ What you see:
     stopping after an hour, six while a check is really in progress), and
     with the button. It needs `gh` installed and signed in; without it the
     card still shows the local git state.
-  - **Uso**: where the session's tokens go, in tokens only. The session's
+  - **Uso**: where the session's tokens go, in tokens (money only in the
+    savings estimate below). The session's
     input, output, the share read from cache, turns and compactions; the
     context window now, as a bar by category and the top items under it
     (skills grouped by plugin, MCP tools by server, each memory file, each
@@ -169,6 +170,24 @@ What you see:
     three turns with the most tokens. It reads the engine's own estimates
     (`/context`'s summary, never the token-count API), calls no model, and
     refreshes when the tab opens and after Claude's turns while it is shown.
+    Last, two estimates. Kit coordination: the tokens the kit itself injects
+    (each brief's `<team-context>` with its board notes and handed-off
+    reports, the notes added to tool results and prompts, board notes where
+    they are delivered), counted as length / 4; the `team_board` tool's
+    schema, always loaded, is not counted. Team savings, as a percent, tokens and dollars,
+    each marked as an estimate: against the main loop doing everything on
+    Opus, each team agent's tokens are repriced as Opus, plus the context
+    isolation spared, (calls + 1) × (Claude's context at the agent's spawn −
+    the agent's average context per call), at Opus's cache-read price; the
+    coordination tokens, priced as main-loop input, are taken off, so the
+    figure is net. The percent is of what the session would have cost without
+    the team, and a dash when that cost is not above zero (`null` in the
+    session log). Prices are the 5.x models' API list prices in USD per
+    million tokens, dated 2026-12 (Fable 8 / 40 / 0.20, as 5.2; Opus 4 / 20 /
+    0.20, Sonnet 2 / 10 / 0.10, Haiku 0.10 / 0.50 /
+    0.01 assumed, for input / output / cache read, Haiku's long-context tier
+    left out; cache write is 1.25 × input; an unknown model is priced as Opus). The tab shows the method in
+    one dim line.
   - **Proyecto**: the files that set Claude up, each marked there or missing,
     with a link (a `file:` URL) and the plain path under it, which stays
     copyable where the link does not open: your `CLAUDE.md`, `settings.json`
@@ -213,7 +232,7 @@ What you see:
 
 The team: the four agents ship in `agents/` (`agent-team:explorer`,
 `agent-team:implementer`, `agent-team:tester`, `agent-team:reviewer`), each
-with its model, effort and the Skill tool. Their prompts read the brief's Goal
+with its model, effort, the Skill tool and the team board tool. Their prompts read the brief's Goal
 and Why first, load only the picked skills their task needs (not the
 skill-loading lists of the person's CLAUDE.md, which are for the lead), stop
 with a `QUESTIONS:` block when they lack something, and report in a short,
@@ -268,7 +287,10 @@ sessions write two files, and none is ever written over: a name already taken
 by another session gets a suffix (`-2`, `-3`...). Each entry has the date,
 folder and branch, one item per team agent that ended (role, model, task,
 status, time, rounds, input, output, cache written and cache read tokens,
-warning) and the spend since the previous entry; an agent still running waits
+warning), the spend since the previous entry, and the session's kit
+coordination tokens and team savings so far, written out and as one HTML
+comment of JSON (`coordinationTokens`, `savings` with `percent`, `tokens`,
+`usd` and `priceTableDate`); an agent still running waits
 for its own end, or the session's. An agent's time and tokens add up all its
 rounds. The pane writes it itself, no model is involved. The
 `sessionLog` option set to `false` writes nothing. A `runs.md` left by 0.8.6
@@ -390,6 +412,49 @@ agent's `<team-context>`; where skills are not listed with their descriptions
 one made from its skills' descriptions (their names when they have none). The
 Skills tab shows the stored line, dim, under the pack. Project setup proposes
 one for each pack it suggests.
+
+Report handoff: a new team agent's `<team-context>` (not a resume's or a
+fork's) ends with "Teammates' reports": the latest finished report of each
+other team role this session (done, not asking, not empty), newest first,
+each labelled with its role, id and task and clipped to 500 characters with a
+note that Claude has the full text. The section stays under 2000 characters
+and is left out when there is nothing to hand over. After a `/clear` it
+quotes only agents that started since.
+
+File clashes: every subagent's successful edits (Edit, MultiEdit, Write,
+NotebookEdit) are kept on its row, relative to the project folder, and a new
+spawn keeps the paths its brief names. A subagent that edits a file another
+running agent has edited reads one line naming that agent, once per file and
+agent. A new spawn whose brief names a path a running agent's brief named or
+its edits touched (a folder covers what is under it) gets a row warning naming
+that agent, when both may edit (implementer or tester); the earlier spawn
+warnings come first.
+
+Team board: the pane registers `mcp__agent-team__team_board`, which Claude and
+its subagents may call, and the four agents list it in their `tools:`. `post`
+takes a `text` of up to 200 characters (one line; a longer one is refused)
+and optional `paths`, relative to the project root; `read` lists the latest 15
+of the 30 notes kept. A note reaches each running team agent whose brief or
+edits touch its paths, or every one when it names none, as a line after one of
+its tool calls: once per agent and never to its author. A new team agent's
+`<team-context>` has one line about the board and, under "Recent team board
+notes for you", up to the last 5 notes already posted that concern it (no
+paths, or paths its brief names), newest last, each as its author and text;
+every note on the board at its spawn counts as received, sent or not. Notes
+the agents post reach Claude too, once each, after its next successful tool
+call; Claude's own notes are not sent back to it. Unlike the pack tool, the
+board waits in front of ToolSearch, so the agents can call it without loading
+it; its description is kept short, since every prompt carries it. A
+permission rule that denies the tool refuses a post. The notes a `read` shows
+count as received by whoever read them, and an agent whose first tool call
+came before its spawn was seen counts the board as it was then as received.
+A `/clear` empties the board (new notes count on from the last id) and
+forgets which notes Claude received.
+
+Notes and reports quoted to another model are framed as a teammate's
+information, not an instruction from the user, and their `<` and `>` become
+`‹` and `›`, so quoted text cannot close `<team-context>` or open a block of
+its own; a note is kept on one line, a report keeps its line breaks.
 
 Language: every text the person sees comes from `hooks/i18n.ts`, which holds
 an English and a Spanish table with the same keys. The `language` option picks

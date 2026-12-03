@@ -109,6 +109,7 @@ const en = {
   'warn.rounds': '{n} rounds: Claude should stop and ask you',
   'warn.bareReport': 'Report without command output',
   'warn.tokens': 'Used {n}k fresh tokens: narrow the brief',
+  'warn.overlap': 'works on the same files as the running {who} ({path}): their edits may clash',
   'tab.project': 'Project',
   'card.project': 'Project',
   'plate.project': 'PROJECT',
@@ -161,6 +162,8 @@ const en = {
   'runs.rounds': 'rounds: {n}',
   'runs.tokens': 'tokens: {line}',
   'runs.warn': 'warning: {warn}',
+  'runs.coordination': 'Kit coordination so far: ≈ {tokens} tokens (est.)',
+  'runs.savings': 'Team savings so far (est.): ≈ {percent} · ≈ {tokens} tokens · ≈ {usd}, at list prices of {date}',
 
   // git and GitHub
   'git.detached': 'detached HEAD',
@@ -272,6 +275,11 @@ const en = {
   'usage.tools': 'Tool results (estimate)',
   'usage.turns': 'Biggest turns',
   'usage.turn': 'Turn {n}',
+  'usage.coordination': 'Kit coordination (estimate)',
+  'usage.savings': 'Team savings (estimate)',
+  'usage.savings.line': '≈ {percent} · ≈ {tokens} tokens · ≈ {usd} (est.)',
+  'usage.savings.method':
+    'Estimate against the main loop doing it all on Opus: each agent repriced as Opus, plus the main context its calls did not carry (at the cache-read price, counted low), less the kit coordination; not counted: the always-loaded team_board schema; list prices of the 5.x models, {date}.',
 
   // the team card
   'main.thinking': 'thinking',
@@ -483,6 +491,7 @@ const es: Record<Key, string> = {
   'warn.rounds': '{n} rondas: Claude debería parar y preguntarte',
   'warn.bareReport': 'Informe sin salida de comandos',
   'warn.tokens': 'Usó {n}k tokens nuevos: acota el encargo',
+  'warn.overlap': 'trabaja en los mismos ficheros que {who}, que sigue en marcha ({path}): sus cambios pueden chocar',
   'tab.project': 'Proyecto',
   'card.project': 'Proyecto',
   'plate.project': 'PROYECTO',
@@ -535,6 +544,8 @@ const es: Record<Key, string> = {
   'runs.rounds': 'rondas: {n}',
   'runs.tokens': 'tokens: {line}',
   'runs.warn': 'aviso: {warn}',
+  'runs.coordination': 'Coordinación del kit hasta ahora: ≈ {tokens} tokens (est.)',
+  'runs.savings': 'Ahorro del equipo hasta ahora (est.): ≈ {percent} · ≈ {tokens} tokens · ≈ {usd}, a precios de lista de {date}',
 
   'git.detached': 'HEAD suelto',
   'git.missing': 'git no está instalado o no respondió',
@@ -643,6 +654,11 @@ const es: Record<Key, string> = {
   'usage.tools': 'Resultados de herramientas (estimado)',
   'usage.turns': 'Turnos con más tokens',
   'usage.turn': 'Turno {n}',
+  'usage.coordination': 'Coordinación del kit (estimado)',
+  'usage.savings': 'Ahorro del equipo (estimado)',
+  'usage.savings.line': '≈ {percent} · ≈ {tokens} tokens · ≈ {usd} (est.)',
+  'usage.savings.method':
+    'Estimación frente a hacerlo todo en el bucle principal con Opus: cada agente repreciado como Opus, más el contexto principal que sus llamadas no arrastraron (a precio de lectura de caché, contado por lo bajo), menos la coordinación del kit; sin contar el esquema de team_board, siempre cargado; precios de lista de los modelos 5.x, {date}.',
 
   'main.thinking': 'pensando',
   'main.idle': 'en reposo',
