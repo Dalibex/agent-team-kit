@@ -1,6 +1,6 @@
 {
   "name": "agent-team",
-  "version": "0.10.3",
+  "version": "0.10.4",
   "engines": {
     "claude-code": ">=2.1.334"
   },

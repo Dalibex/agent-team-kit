@@ -6,6 +6,8 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.4] - 2026-12-05
+
 ### Added
 
 - A plugin icon (`.claude-plugin/icon.png`): Claude's figure at rest, drawn
