@@ -177,6 +177,18 @@ test('continuing an ended team agent with SendMessage tells the model the fix ro
   expect((second as { context?: string[] }).context?.[0]).toContain('starts fix round 2 of 5')
 })
 
+test('a resume that resolves to another type (its definition gone after a reload) keeps the known role', async ($, on) => {
+  boot(on)
+  await start($)
+  await spawn($, 'implementer-1', 'agent-team:implementer')
+  await report($, 'implementer-1', 'Done.\n```\n3 pass\n```')
+  await $.tool.call({ tool: 'SendMessage', to: 'implementer-1', message: 'Fix the null case.' } as never)
+  await wake($, 'implementer-1', 'general-purpose')
+  await report($, 'implementer-1', 'Done.\n```\n4 pass\n```')
+  const second = await $.tool.call({ tool: 'SendMessage', to: 'implementer-1', message: 'Again.' } as never)
+  expect((second as { context?: string[] }).context?.[0]).toContain('implementer implementer-1 starts fix round 2 of 5')
+})
+
 test('SendMessage to an agent outside the team, to a running one or from a subagent adds nothing', async ($, on) => {
   boot(on)
   await start($)

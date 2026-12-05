@@ -430,12 +430,16 @@ export const register: Register = (on, options) => {
     await quietly(noteCoordination($, [added]))
 
     const at = await $.clock.now()
+    const before = e.resume !== undefined ? (await read($, team)).agents.find(a => a.id === started.agentId) : undefined
+    // A resume after a plugin reload may resolve to another type (its definition gone): a known role is kept.
+    const eventRole = roleOf(e.subagentType)
+    const keepsType = before !== undefined && eventRole === 'other'
     const row: AgentRow = {
       id: started.agentId,
-      type: e.subagentType,
-      role: roleOf(e.subagentType),
+      type: keepsType ? before.type : e.subagentType,
+      role: keepsType ? before.role : eventRole,
       // A resume names no task of its own: the row keeps the one it had.
-      description: e.resume !== undefined ? ((await read($, team)).agents.find(a => a.id === started.agentId)?.description ?? e.description) : e.description,
+      description: e.resume !== undefined ? (before?.description ?? e.description) : e.description,
       // A resume's prompt is the message that woke it, not its brief: keep the brief.
       prompt: e.resume !== undefined ? '' : e.prompt.slice(0, 1200),
       startedAt: at,
