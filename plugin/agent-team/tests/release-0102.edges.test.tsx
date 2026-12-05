@@ -343,6 +343,16 @@ const BACK = { id: 'p2', name: 'Backend', skills: ['java-a'] }
 const DOCS = { id: 'p3', name: 'Docs', skills: ['doc-a'] }
 const COMMANDS = ['web-a', 'java-a', 'doc-a'].map(name => ({ name, description: `${name} does things.`, source: 'plugin' }))
 
+/** The model's delete, then the person's Delete on the card it raised in the pane. */
+const deleteByCard = async ($: Engine, id: string, pack = id) => {
+  const ran = await packTool($, { action: 'delete', pack })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: `pack-delete-yes-${id}` })
+  await ui.unmount()
+
+  return ran
+}
+
 const bootBook = (on: Parameters<typeof boot>[0], book: Record<string, Record<string, string[]>>) => {
   const world = boot(on, { store: { skillPacks2: [WEB, BACK, DOCS], packZones: book } })
   world.commands = COMMANDS as never
@@ -358,7 +368,7 @@ test('deleting a pack removes its zones from every project of the book and drops
     '/d/with space': { p1: ['x/**'], p3: ['docs/**'] },
   })
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
-  expect(answered(await packTool($, { action: 'delete', pack: 'p1' }))).toContain('Deleted')
+  expect(answered(await deleteByCard($, 'p1'))).toContain('Asked the person to delete')
   expect(world.stored.packZones).toEqual({ '/a': { p2: ['api/**'] }, '/c': { p2: ['svc/**'] }, '/d/with space': { p3: ['docs/**'] } })
   expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
   expect(answered(await packTool($, { action: 'list' }))).toContain('zone here: api/**')
@@ -367,8 +377,8 @@ test('deleting a pack removes its zones from every project of the book and drops
 test('deleting every pack that has zones empties the book', async ($, on) => {
   const world = bootBook(on, { '/a': { p1: ['web/**'] }, '/b': { p1: ['site/**'], p2: ['api/**'] } })
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
-  await packTool($, { action: 'delete', pack: 'p1' })
-  await packTool($, { action: 'delete', pack: 'Backend' })
+  await deleteByCard($, 'p1')
+  await deleteByCard($, 'p2', 'Backend')
   expect(world.stored.packZones).toEqual({})
 })
 
@@ -381,7 +391,8 @@ test('deleting a pack with no zones anywhere writes nothing to the zone book', a
     return false
   }
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
-  expect(answered(await packTool($, { action: 'delete', pack: 'p3' }))).toContain('Deleted')
+  expect(answered(await deleteByCard($, 'p3'))).toContain('Asked the person to delete')
+  expect((world.stored.skillPacks2 as unknown[])[2]).toBeNull()
   expect(writes).toBe(0)
   expect(world.stored.packZones).toEqual({ '/a': { p1: ['web/**'] }, '/b': { p2: ['api/**'] } })
 })
@@ -391,8 +402,8 @@ test('a zone book write that fails leaves the book as it was and the delete done
   const world = bootBook(on, book)
   world.failStoreSet = key => key === 'packZones'
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
-  const ran = (await packTool($, { action: 'delete', pack: 'p1' })) as { isError?: boolean }
-  expect(answered(ran)).toContain('Deleted')
+  const ran = (await deleteByCard($, 'p1')) as { isError?: boolean }
+  expect(answered(ran)).toContain('Asked the person to delete')
   expect(ran.isError).not.toBe(true)
   expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
   expect(world.stored.packZones).toEqual(book)
@@ -404,8 +415,8 @@ test('a zone book the store cannot read leaves the delete working', async ($, on
   const world = bootBook(on, { '/a': { p1: ['web/**'] } })
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
   world.stored.packZones = 'garbage'
-  const ran = (await packTool($, { action: 'delete', pack: 'p1' })) as { isError?: boolean }
-  expect(answered(ran)).toContain('Deleted')
+  const ran = (await deleteByCard($, 'p1')) as { isError?: boolean }
+  expect(answered(ran)).toContain('Asked the person to delete')
   expect(ran.isError).not.toBe(true)
   expect(world.stored.packZones).toBe('garbage')
 })

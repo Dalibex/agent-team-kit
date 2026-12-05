@@ -126,6 +126,21 @@ test('a skill the session no longer has is left out of the prompt', async ($, on
   expect(context[0]).not.toContain('"gone"')
 })
 
+test('a skill that ships with Claude Code counts as installed: a picked pack offers it', async ($, on) => {
+  const store = {
+    skillPacks: [{ id: 'p1', name: 'Bundled', skills: ['simplify', 'gone'] }],
+    armedByProject: { '/work': { skills: [], packs: ['p1'], at: 5 } },
+  }
+  const world = boot(on, { store })
+  world.commands = [{ name: 'simplify', description: 'Simplifies', source: 'builtin' }] as never
+  await startIn($, '/work')
+  await ask($, 'hola')
+  const context = world.submitted.at(-1)?.context ?? []
+  expect(context).toHaveLength(1)
+  expect(context[0]).toContain('"simplify"')
+  expect(context[0]).not.toContain('"gone"')
+})
+
 // ------------------------------------------------------------ the pure logic
 
 test('packs read back from anything the store held', () => {
@@ -146,7 +161,7 @@ test('a skill in two picked packs is offered once, by the first', () => {
 })
 
 test('an unpicked pack offers nothing', () => {
-  expect(pickedSkills([], [PACK], [], []).offer).toEqual([])
+  expect(pickedSkills([], packsFrom([PACK]), [], []).offer).toEqual([])
 })
 
 test('only off and user-invocable-only hide a skill, by bare name; plugin skills are not covered by skillOverrides', () => {
@@ -420,8 +435,8 @@ test('a pack keeps at most 99 skills', () => {
   expect(kept?.skills).toHaveLength(99)
   expect(kept?.skills.at(-1)).toBe('s98')
   const full = many.slice(0, 99)
-  expect(withPackSkill(full, 99, 'extra')).toEqual(full)
-  expect(withPackSkill(full.slice(0, 98), 98, 'extra')).toHaveLength(99)
+  expect(withPackSkill(full, null, 'extra')).toEqual(full)
+  expect(withPackSkill(full.slice(0, 98), null, 'extra')).toHaveLength(99)
 })
 
 test('a pack skill is changed by name: added from the empty slot, replaced, taken out, never twice', () => {

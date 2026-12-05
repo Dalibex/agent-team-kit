@@ -6,6 +6,77 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A plugin icon (`.claude-plugin/icon.png`): Claude's figure at rest, drawn
+  from the pane's own drawing.
+- The manifest declares the Claude Code it needs, 2.1.334 or later
+  (`engines`, honoured from Claude Code 2.1.323): an older Claude Code holds
+  the automatic update instead of installing a version that would not run,
+  and does not load a copy that needs a newer one. Copies of 0.10.3 or
+  earlier do not carry it.
+- A **Compact at** row in the Usage tab: buttons for 200k to 1M and a Custom
+  field set where Claude Code compacts the conversation. A press runs Claude
+  Code's own `/autocompact <tokens>`, which saves the window for the current
+  model in every session and applies it at once; under 100k is refused, and
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set leaves the row read-only. A
+  `/autocompact` you type yourself is followed too.
+- The setup card opens a list of the prompt's steps, each with a box, kept
+  per project: project docs, packs, local plugins and installs,
+  project-only skills, and the skills table in `CLAUDE.local.md`. Fill puts
+  the prompt in your prompt box (Fill again while it waits unsent), Copy
+  prompt copies it.
+- A new setup step, **Use project docs**, on by default: the explorer reads
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, README and CONTRIBUTING, and
+  only the index and ADR titles of `docs/`, checks them against the code and
+  says where they disagree, using only what holds to pick packs, zones and
+  skills.
+- "Never here" on the setup card hides it in that project until the
+  Summary's "Turn on"; "Mark as set up" in the Summary keeps the project as
+  set up with no prompt. The `setupOffer` option set to `false` offers the
+  card in no project.
+- Options `worktreeSetup` (`shared`, the default, or `separate` to give each
+  linked worktree its own setup) and `projectMarkers` (extra file names or
+  simple globs that make a folder a project, such as `*.csproj, Gemfile`).
+- The Project tab's Summary shows the packs picked here with their zones and
+  purpose, the packs zoned here but not picked (with Pick), the plugins this
+  project turns on or off (Turn on / Turn off at local scope), the skills
+  the session loaded, with a button per copy of a name loaded twice, and,
+  without a skills table in `CLAUDE.local.md`, "Propose a table".
+- `skill_packs delete` asks you on a pane card (Delete / Keep) instead of
+  deleting, even in auto or bypass mode.
+- The README says the desktop pane appears with a new session's first
+  message, when its Claude Code process starts.
+
+### Changed
+
+- The team rules gain a Test runs section: while a change is built only the
+  test files of its area run; the tester runs the whole suite once when the
+  change is finished; the reviewer works from that run and runs a single test
+  only to prove a finding; before commits or a release the whole suite runs
+  again only if the code changed since its last green run. After a fix only
+  the tests of the area it touched run again. A rules block holding the 0.10.2
+  text is updated without a warning.
+- The tester, reviewer and implementer prompts follow the same test runs.
+- The team rules send a new step to a fresh agent with a narrow brief, and
+  keep continuing an agent for fixes to its own work: a continuation carries
+  the agent's whole context, and the pane counts it as a fix round.
+- The Usage tab comes before GitHub, so GitHub sits next to Project.
+- The Project tab's files open with the system's opener only when they are
+  text (`.md`, `.json`, `.jsonc`, `.txt`, `.yaml`, `.yml`, `.toml`); anything
+  else is revealed in its folder, so nothing is launched.
+
+### Fixed
+
+- skill_packs changes now go through Claude Code's permission prompt instead
+  of being refused when no rule allows them.
+- Skills that ship with Claude Code (`simplify`, `plugin-authoring`,
+  `security-review`…) count as installed: packs accept them, they are no
+  longer marked missing, and briefs send them. The pickers still leave them
+  out.
+- An agent resumed after a plugin reload keeps its role and type instead of
+  turning into an "other" agent.
+
 ## [0.10.3] - 2026-12-03
 
 ### Changed

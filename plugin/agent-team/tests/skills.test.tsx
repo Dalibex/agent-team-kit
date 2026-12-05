@@ -216,6 +216,24 @@ test('emptying a slot drops its skill from the picks', async ($, on) => {
   expect(world.submitted[0]?.context).toEqual([])
 })
 
+test('a built-in skill in a slot is not flagged as missing, and the picker does not list it', async ($, on) => {
+  const world = boot(on, { store: { skillSlots: ['simplify', 'gone', null, null, null, null, null, null] } })
+  world.commands = [
+    { name: 'simplify', description: 'Simplifies', source: 'builtin' },
+    { name: 'code-review', description: 'Reviews', source: 'user' },
+  ] as never
+  await start($)
+  await world.clock.advance(2100)
+
+  expect(await labelOf($, 'slot-btn-0')).toBe('simplify')
+  expect(await labelOf($, 'slot-btn-1')).toBe('⚠ gone')
+  await press($, 'slot-btn-2')
+  expect(await labelOf($, 'skills-group-0')).toBe('sin plugin (1)')
+  await press($, 'skills-group-0')
+  expect(await labelOf($, 'skills-choice-0')).toBe('code-review')
+  expect(await labelOf($, 'skills-choice-1')).toBeUndefined()
+})
+
 const LONG = 'react-native-best-practices:react-native-best-practices'
 
 test('a slot is wide enough for its name, and the pointer on it shows the whole name and what it does', async ($, on) => {

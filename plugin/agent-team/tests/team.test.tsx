@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { AGENT_TEAM_COMMAND, PANE, SURFACES, boot, finish, shows, spawn, start, unfold, usage } from './support'
+import { AGENT_TEAM_COMMAND, PANE, SURFACES, agentInfo, boot, finish, shows, spawn, start, unfold, usage } from './support'
 
 // ------------------------------------------------------- how an agent ends
 
@@ -40,7 +40,7 @@ for (const [listed, mark] of [
     const world = boot(on)
     await start($)
     await spawn($, 'a1', 'implementer', { description: 'Build it' })
-    world.listed = [{ id: 'a1', type: 'implementer', description: 'Build it', status: listed }]
+    world.listed = [agentInfo({ id: 'a1', type: 'implementer', description: 'Build it', status: listed })]
 
     // the ticker checks every 15 s
     await world.clock.advance(16_000)
@@ -56,7 +56,7 @@ test('a running row the list still names as running stays running', async ($, on
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'implementer', { description: 'Build it' })
-  world.listed = [{ id: 'a1', type: 'implementer', description: 'Build it', status: 'running' }]
+  world.listed = [agentInfo({ id: 'a1', type: 'implementer', description: 'Build it', status: 'running' })]
 
   await world.clock.advance(11 * 60 * 1000)
 
@@ -553,7 +553,7 @@ test('two endings 400 ms apart play two clips', async ($, on) => {
 test("an agent's turn.start before its spawn resolves keeps the spawn's warning on the row", async ($, on) => {
   const world = boot(on)
   await start($)
-  world.listed = [{ id: 'a1', type: 'agent-team:implementer', description: 'Job a1', status: 'running' }]
+  world.listed = [agentInfo({ id: 'a1', type: 'agent-team:implementer', description: 'Job a1', status: 'running' })]
   world.onSpawn = async () => {
     world.onSpawn = undefined
     await $.turn.start({ text: 'Fix the login bug', turnId: 't-a1', agentId: 'a1' } as never)
@@ -590,7 +590,7 @@ test('an agent row closed by the list ends its foreground job too', async ($, on
     })
   const call = $.tool.call({ tool: 'Bash', command: 'mvn package', agentId: 'a1' })
   await world.clock.advance(1000)
-  world.listed = [{ id: 'a1', type: 'agent-team:implementer', description: 'Job a1', status: 'completed' }]
+  world.listed = [agentInfo({ id: 'a1', type: 'agent-team:implementer', description: 'Job a1', status: 'completed' })]
   await world.clock.advance(16_000)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -705,4 +705,26 @@ test("an unfolded agent offers to open its conversation only on the terminal, wh
   }
   expect(await hasView('desktop')).toBe(false)
   expect(await hasView('terminal')).toBe(true)
+})
+
+test('a surface attaching after a start with none opens the pane again', { options: { teamName: 'Nova' } }, async ($, on) => {
+  const world = boot(on)
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
+  await start($)
+  await world.clock.settle()
+  expect(world.opened).toEqual(['Nova team'])
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
+  await world.clock.settle()
+
+  expect(world.opened).toEqual(['Nova team', 'Nova team'])
+})
+
+test('a pane the person hid stays hidden when a surface attaches',{ options: { teamName: 'Nova' } }, async ($, on) => {
+  const world = boot(on, { store: { isOpen: false } })
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
+  await start($)
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
+  await world.clock.settle()
+
+  expect(world.opened).toEqual([])
 })

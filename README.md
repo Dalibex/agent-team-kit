@@ -32,8 +32,12 @@ Watch your agents work, tune each one's model and effort, and keep token use lea
 
 ## 🚀 Install
 
-It needs Claude Code 2.1.334 or later. In Claude Code (the CLI, or the Code
-tab of the desktop app):
+It needs Claude Code 2.1.334 or later. From 0.10.4 the plugin declares it
+(`engines` in its manifest), which Claude Code 2.1.323 and later honour: an
+older Claude Code holds the automatic update and does not load a copy that
+needs a newer one; update Claude Code and it loads again. Before 2.1.323 the
+field is ignored and the update goes through. In Claude Code (the CLI, or the Code tab of the desktop
+app):
 
 ```
 /plugin marketplace add Dalibex/agent-team-kit
@@ -253,6 +257,9 @@ the desktop app:
 | `language` | `auto`, `en`, `es` | `auto`: Spanish when your system is in Spanish, English otherwise |
 | `updateCheck` | `true`, `false` | `true`: once a day, ask GitHub for the latest release |
 | `autoCompact` | `true`, `false` | `true`: compact the context by itself at amber |
+| `setupOffer` | `true`, `false` | `true`: offer the setup card in a project never set up, or changed since |
+| `worktreeSetup` | `shared`, `separate` | `shared`: a linked git worktree uses its main checkout's setup; `separate` sets each worktree up on its own. Any other value reads as `shared` |
+| `projectMarkers` | Comma-separated file names or simple globs: `*.csproj, Gemfile, CMakeLists.txt` | empty: only the built-in manifests and `.git` make a folder a project |
 | `sessionLog` | `true`, `false` | `true`: each time a team agent ends, add a summary of it to the session's file in `agent-team/runs/` in the Claude config folder |
 
 ## 🔄 Update and uninstall

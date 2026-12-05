@@ -9,11 +9,14 @@ import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
 import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, overReadNote, isOverReading, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
-import { NO_STATS, STATS_SHAPE } from './stats'
+import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
+import { forgetLimit } from './actions'
 import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
 import { noteHandoverSaved } from './actions'
 import { rootNamesOf } from './actions'
 import { armEdge } from './actions'
+import { noteSetupPrompt } from './actions'
+import { isPaneClosed, notePaneClosed, openPane, requestPackDelete, setSetupFolders, setSetupOffer } from './actions'
 import { stampTool } from './state'
 import { NO_PENDING } from './state'
 import { autoCompact, dropRedProposal, noteMeasured, noteTypedPrompt, propose, takeHandover, writeHandover } from './actions'
@@ -47,6 +50,7 @@ const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, 
 const offSent = atom({ plugin: 'agent-team', key: 'offSent' } as const, '')
 const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
+const compact = atom({ plugin: 'agent-team', key: 'compact' } as const, NO_COMPACT)
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 
@@ -141,7 +145,11 @@ export const register: Register = (on, options) => {
     await quietly(update($, team, t => ({ ...t, main: { ...t.main, openedAt } })))
     // The drawing's next edge is timed now, not at the ticker's first second: a reload or a resume may be close to one.
     await quietly(armEdge($))
-    if (!wasHidden) void quietly($.ui.open({ id: PANE, title: branding.title }))
+    // Opened straight away, before the agent list is read, so the first frame already holds the team; not when the
+    // person closed it this session, as a reload of the plugins runs this start again. The open is asked before
+    // `adopt` reads the list: through `openPane` it would wait on the store first and land after it.
+    const isClosed = await isPaneClosed($).catch(() => false)
+    if (!wasHidden && !isClosed) void quietly($.ui.open({ id: PANE, title: branding.title }))
     await quietly(adopt($))
     // The team's models are the person's, the same in every project; a missing or older value reads as the defaults.
     const storedModels = await $.store.get(MODELS_KEY).then(modelsFrom, () => DEFAULT_MODELS)
@@ -173,10 +181,15 @@ export const register: Register = (on, options) => {
     await quietly(update($, packs, list => storedPacks ?? packsFrom(list)))
     // The picks are this project's: what was picked here last time, still held by a slot or a pack.
     await quietly(loadProject($, e.cwd))
-    // The slots' tooltips describe their skills: the list is read once the session is up.
-    $.clock.after(2000, () => void quietly(loadChoices($).then(() => readPlugins($))))
-    // Where this project's setup stands; a person at the prompt is offered it when it is new or changed.
-    await quietly(checkSetup($, e.cwd, e.isInteractive))
+    // The slots' tooltips describe their skills, and the Project tab's loaded skills: read once the session is up.
+    $.clock.after(2000, () => void quietly(loadChoices($).then(() => readPlugins($)).then(() => (storedTab === 'project' ? readConfigPaths($) : undefined))))
+    // Where this project's setup stands; the pane offers it when it is new or changed, wherever a pane draws
+    // (under the SDK, as in the desktop app, nothing draws yet at the start; a -p run never draws).
+    // The setupOffer option off: no project is offered the card; the Summary's "Set up again" still works.
+    await quietly(setSetupOffer($, options.setupOffer !== false))
+    // How a worktree keeps its setup, and the extra names that make a folder a project.
+    await quietly(setSetupFolders($, options.worktreeSetup, options.projectMarkers))
+    await quietly(checkSetup($, e.cwd))
     if (storedTab === 'project') void quietly(readConfigPaths($))
     // The figures the status line already has: the pane need not wait for the next turn.
     await quietly($.session.usage().then(figures => takeUsage($, figures)))
@@ -195,6 +208,8 @@ export const register: Register = (on, options) => {
     let wasAlive = false
     let updatedAt = await $.clock.now()
     let wasMinute = Math.floor((await $.clock.now()) / 60_000)
+    // From the start's folder, so a move made while the start was still awaiting is seen too.
+    let rootSeen = e.cwd
     $.clock.every(1000, async () => {
       try {
         const t = await read($, team)
@@ -206,6 +221,12 @@ export const register: Register = (on, options) => {
         wasAlive = alive
         wasMinute = minute
         await quietly(armEdge($))
+        // A session that started in a spare folder reaches its project later: follow it, which asks for its setup.
+        const root = (await $.session.root().catch(() => '')) ?? ''
+        if (root !== '' && root !== rootSeen) {
+          rootSeen = root
+          await quietly(followProject($))
+        }
         if (at - checkedAt >= RECONCILE_MS && t.agents.some(a => a.status === 'running')) {
           checkedAt = at
           await quietly(reconcile($, at))
@@ -231,6 +252,21 @@ export const register: Register = (on, options) => {
 
     return next(e)
   })
+
+  // The desktop app may start a session before any surface is attached, where the pane's open waits undrawn:
+  // a surface joining the roster asks again, unless the person hid the pane.
+  on('session.attach', async ($, e, next) => {
+    await quietly(openPane($))
+
+    return next(e)
+  })
+
+  // The person closing the pane with its close mark or key keeps it closed for the session: an attach does not reopen it.
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    if (e.origin.kind === 'person') await quietly(notePaneClosed($, true))
+
+    return next(e)
+ }).catch(($, e, next) => next(e))
 
   // A session that used the team leaves its entries in the session log; the end writes what is still missing.
   on('session.end', async ($, e, next) => {
@@ -263,7 +299,20 @@ export const register: Register = (on, options) => {
   // person's text stays as typed. The line under the drawing shows them.
   on('prompt.submit', async ($, e, next) => {
     await settleLanguage($, options.language)
-    if (e.command !== undefined || e.isMeta === true || !PERSON_ORIGINS.has(e.origin.kind)) return next(e)
+    // This plugin's own send of the setup prompt (no prompt box) is recorded, though it is not the person's origin.
+    const isOwnSend = e.origin.kind === 'plugin' && ((e.origin as { asUser?: boolean }).asUser === true || (e as { asUser?: boolean }).asUser === true)
+    // The setup prompt reaching the conversation is what marks the project set up: a prompt dropped beneath
+    // (a settings hook's block, a Stop, a host's limit) never reached it.
+    const isPersonSend = e.command === undefined && e.isMeta !== true && PERSON_ORIGINS.has(e.origin.kind)
+    const mayBeSetup = (isOwnSend && e.command === undefined) || isPersonSend
+    const pass = async (forward: typeof e) => {
+      const passed = await next(forward)
+      if (mayBeSetup && passed.drop === undefined) await quietly(noteSetupPrompt($, e.text))
+
+      return passed
+    }
+    if (isOwnSend && e.command === undefined) await quietly(followProject($))
+    if (!isPersonSend) return pass(e)
     // A prompt the person typed lets the kit compact once more at a turn's end.
     await quietly(noteTypedPrompt($))
     // After `/cd` the picks are the new project's.
@@ -318,10 +367,10 @@ export const register: Register = (on, options) => {
     const offLine = offText === '' || textHash(offText) === offWas ? [] : [offText]
     if ((offText === '' ? '' : textHash(offText)) !== offWas) await quietly(update($, offSent, () => (offText === '' ? '' : textHash(offText))))
     const lines = [...notes, ...(picked.load.length > 0 ? [skillContext(picked.load)] : []), ...packLine, ...offLine]
-    if (lines.length === 0) return next(e)
+    if (lines.length === 0) return pass(e)
     await quietly(noteCoordination($, lines))
 
-    return next({ ...e, context: [...(e.context ?? []), ...lines] })
+    return pass({ ...e, context: [...(e.context ?? []), ...lines] })
   }).catch(($, e, next) => next(e))
 
   // The engine's own measurements: after each main turn, and when a limit
@@ -334,6 +383,24 @@ export const register: Register = (on, options) => {
     await quietly(noteMeasured($, before))
 
     return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // A change of the compaction window made through the config (the pane's own runs `/autocompact`, which forgets the
+  // limit itself): the context limit is read again.
+  on('config.set', { key: COMPACT_KEY }, async ($, e, next) => {
+    const done = await next(e)
+    if (done.deny === undefined) forgetLimit()
+
+    return done
+  }).catch(($, e, next) => next(e))
+
+  // `/autocompact` typed by the person writes the setting without a config.set: the limit is read again unless it
+  // answered that it could not save. The pane's own run skips this hook and forgets the limit itself.
+  on('command.run', { command: 'autocompact' }, async ($, e, next) => {
+    const done = await next(e)
+    if (!done.text?.startsWith("Couldn't")) forgetLimit()
+
+    return done
   }).catch(($, e, next) => next(e))
 
   // The engine's Agent tool advises against delegating unasked; the person
@@ -389,6 +456,7 @@ export const register: Register = (on, options) => {
     // the drawing it shows is redrawn at its next edge from the start (one timer: a pending one is kept or replaced)
     await quietly(armEdge($))
     await $.store.set(OPEN_KEY, true)
+    await quietly(notePaneClosed($, false))
 
     return { text: t('command.shown', { title: branding.title }) }
   }).catch(() => ({ text: t('command.failed') }))
@@ -645,26 +713,39 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // The model's pack tool, served here, ahead of the permission check (it touches only the pane's own packs): nothing below answers it.
-  on('tool.call', { tool: 'mcp__agent-team__skill_packs' }, async ($, e) => {
+  // The model's pack tool. Listing, enabling and deleting are served here, ahead of the permission check: the first changes
+  // nothing, the other two only raise the pane's card, whose press is the person's OK (the person's deny rules are still obeyed).
+  // Every other change passes on to be served at `tool.run`, once Claude Code's own permission check has allowed it.
+  on('tool.call', { tool: 'mcp__agent-team__skill_packs' }, async ($, e, next) => {
     await settleLanguage($, options.language)
     const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
     // The packs are the person's: a subagent works from the brief it was given, not on them.
     if (agentId !== undefined) return { deny: 'Only the main session can use skill_packs; a subagent works with the skills its brief names.' }
-    // Served ahead of the permission check, so the person's rules are asked here; listing changes nothing.
-    if (input.action !== 'list') {
-      const verdict = await $.tool.check({ tool: String(tool), input }).catch(() => ({ decision: 'ask' as const, reason: undefined }))
-      if (verdict.decision === 'deny') return { deny: verdict.reason ?? 'A permission rule refuses this change to the skill packs.' }
-      if (verdict.decision === 'ask' && input.action !== 'enable') {
-        return { deny: "This change needs the user's approval: they can make it in the agent-team pane's Skills tab, or allow skill_packs." }
-      }
+    if (input.action === 'list') {
+      const done = await runPackTool($, input)
+
+      return done.isError ? { deny: done.text } : { result: done.text }
     }
-    // Enabling a plugin is the person's: the tool only raises the pane's card, whose press is their OK.
-    if (input.action === 'enable') {
-      const asked = await requestEnable($, input)
+    if (input.action !== 'enable' && input.action !== 'delete') return next(e)
+    const verdict = await $.tool.check({ tool: String(tool), input }).catch(() => ({ decision: 'ask' as const, reason: undefined }))
+    if (verdict.decision === 'deny') return { deny: verdict.reason ?? 'A permission rule refuses this change to the skill packs.' }
+    // Packs are shared by every project: deleting one is the person's, on the pane's card.
+    if (input.action === 'delete') {
+      const asked = await requestPackDelete($, input)
 
       return asked.isError === true ? { deny: asked.text } : { result: asked.text }
     }
+    // Enabling a plugin is the person's: the tool only raises the pane's card, whose press is their OK.
+    const asked = await requestEnable($, input)
+
+    return asked.isError === true ? { deny: asked.text } : { result: asked.text }
+  }).catch(($, e, next) => next(e))
+
+  // A pack change, served once the permission check has allowed it (a rule that asks shows the person a dialog).
+  on('tool.run', { tool: 'mcp__agent-team__skill_packs' }, async ($, e) => {
+    await settleLanguage($, options.language)
+    const { tool: _tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
+    if (agentId !== undefined) return { deny: 'Only the main session can use skill_packs; a subagent works with the skills its brief names.' }
     const done = await runPackTool($, input)
 
     return done.isError ? { deny: done.text } : { result: done.text }

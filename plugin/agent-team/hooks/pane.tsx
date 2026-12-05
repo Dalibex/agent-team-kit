@@ -4,13 +4,19 @@ import type { SlotPicker, StatItem, TeamModel } from '../types'
 import { reviewText } from './github'
 import { jobTitle } from './jobs'
 import { t, tn } from './i18n'
+import type { Key } from './i18n'
 import { kilo, levelOf, percentText, projectionOf, refreshContext, resetClock, roundTokens, windowShort } from './usage'
-import { barCells, cacheShare, contextPercent, inTokens, NO_STATS, STATS_SHAPE, toolItems, topRest } from './stats'
-import { declineEnable, dismissSetup, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
+import { barCells, cacheShare, COMPACT_ENV, contextPercent, inTokens, NO_COMPACT, NO_STATS, STATS_SHAPE, toolItems, topRest } from './stats'
+import { COMPACT_PRESETS, COMPACT_SOURCE_KEYS, compactLabel, compactMax } from './state'
+import { pickCompact, submitCompact, toggleCompactInput, typeCompact } from './actions'
+import { proposeSkillsTable, setLocalPlugin } from './actions'
+import { closeSetupSteps, copySetupPrompt, markSetUp, neverSetup, offerSetupAgain, openSetupSteps, toggleSetupStep } from './actions'
+import { answerPackDelete, declineEnable, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
 import { gaugesOf, overReadTitle, slotsOf, teamDrawing } from './drawing'
 import type { Leaf } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
-import { NO_ZONES, savingsOf, savingsTexts, agentCost, fileUrlOf, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { SETUP_STEPS } from './state'
+import { NO_PACK_DELETES, NO_ZONES, savingsOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId, Picture } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
@@ -18,7 +24,9 @@ import { dismissProposal, pressNewSession } from './actions'
 import { NO_PENDING, NO_PROPOSAL } from './state'
 import { framesOf, lastHandover, showSubTab } from './actions'
 import { FIRST_SUB_TABS, agentCacheShare, costCauseOf, lastRoundCost, usdText, PROJECT_SUBS, TEAM_SUBS } from './state'
-import type { AgentRow, BoardNote, TeamSub } from '../types'
+import { NO_LOCAL } from './state'
+import { isOwnPlugin } from './state'
+import type { AgentRow, BoardNote, ProjectLocal, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -38,6 +46,7 @@ const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOIC
 const picker = atom({ plugin: 'agent-team', key: 'picker' } as const, NO_PICKER)
 const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_UPDATE)
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
+const compact = atom({ plugin: 'agent-team', key: 'compact' } as const, NO_COMPACT)
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
@@ -45,9 +54,15 @@ const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
+const setupStepsAt = atom({ plugin: 'agent-team', key: 'setupStepsAt' } as const, '' as '' | 'card' | 'summary')
+const setupSteps = atom({ plugin: 'agent-team', key: 'setupSteps' } as const, [...SETUP_STEPS])
+const localPluginErrors = atom({ plugin: 'agent-team', key: 'localPluginErrors' } as const, {} as Record<string, string>)
+const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as const, NO_PACK_DELETES)
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
+const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
+const projectLocal = atom({ plugin: 'agent-team', key: 'projectLocal' } as const, NO_LOCAL)
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
@@ -84,9 +99,18 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   // The Inactive button counts the plugins off here and the skills skillOverrides hides.
   const inactiveCount = seenPlugins.off.length + hiddenSkills.length
   const asks = await read($, enableAsks)
+  const deleteAsks = await read($, packDeleteAsks)
+  const pluginErrors = await read($, localPluginErrors)
   const setupState = await read($, setup)
   const isSetupOffered = await read($, setupCard)
+  const stepsAt = await read($, setupStepsAt)
+  const stepsChosen = await read($, setupSteps)
+  // A fill not sent yet: the step list offers Fill again rather than Fill.
+  const isSetupWaiting = await read($, setupFilled)
+  // The card and the tab's mark: a project new or changed whose offer is on.
+  const isSetupDue = (setupState.kind === 'new' || setupState.kind === 'changed') && setupState.isOff === undefined
   const paths = await read($, configPaths)
+  const local = await read($, projectLocal)
   const setupFailure = await read($, setupError)
   const at = tick === 0 ? await $.clock.now() : tick
   const u = await read($, usage)
@@ -114,6 +138,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   // The usage tab's figures are read only while it or the Project card's Session sub-tab is shown: a hidden one is not redrawn by every tool call.
   const isSessionShown = shown === 'project' && subs.project === 'session'
   const counted = shown === 'usage' || isSessionShown ? await read($, stats) : NO_STATS
+  const comp = shown === 'usage' ? await read($, compact) : NO_COMPACT
   const handover = isSessionShown ? await lastHandover($).catch(() => undefined) : undefined
   const cols = meterCols(e.props.bodyColumns)
 
@@ -762,9 +787,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const isEditingSkills = open.includes(SKILLS_EDIT)
   const openPick = await read($, picker)
   // The pickers list them; the slots' tooltips take their descriptions.
-  const choiceList = await read($, choices)
+  const allChoices = await read($, choices)
+  // Built-ins count as installed (describe, isMissing) but are not offered.
+  const choiceList = allChoices.filter(c => c.isBuiltin !== true)
   const describe = (name: string): string | undefined => {
-    const said = choiceList.find(c => c.name === name)?.description
+    const said = allChoices.find(c => c.name === name)?.description
 
     return said === undefined || said === '' ? undefined : said
   }
@@ -915,7 +942,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     return t('pick.packSlot', { name: name === '' ? t('pack.unnamed') : name, n: p.slot + 1 })
   }
   /** A slot's skill the session no longer has, once its list is known. */
-  const isMissing = (name: string): boolean => choiceList.length > 0 && !choiceList.some(c => c.name === name)
+  const isMissing = (name: string): boolean => allChoices.length > 0 && !allChoices.some(c => c.name === name)
   /** The pointer card of a skill slot: its whole name and what it does, or that it is gone. */
   const skillTip = (name: string | null): Omit<Cell, 'cell'> => {
     if (name === null) return {}
@@ -1023,46 +1050,27 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       const name = pack.name === '' ? t('pack.unnamed') : pack.name
       const held = pack.skills
       const missing = held.filter(isMissing).length
+      const skillsTip =
+        held.length === 0 ? t('pack.emptyTip') : `${held.map(slotLabel).join(', ')}${missing > 0 ? ` · ${tn(missing, 'pack.missing.one', 'pack.missing.other')}` : ''}`
       const tip = {
         tip: `${name} · ${tn(held.length, 'pack.skills.one', 'pack.skills.other')}`,
-        detail:
-          held.length === 0
-            ? t('pack.emptyTip')
-            : `${held.map(slotLabel).join(', ')}${missing > 0 ? ` · ${tn(missing, 'pack.missing.one', 'pack.missing.other')}` : ''}`,
+        // What the pack is for, when it says, before its skills.
+        detail: pack.about === undefined ? skillsTip : `${pack.about} · ${skillsTip}`,
       }
-      const zone = packZones[pack.id] ?? []
-      const zoneLine =
-        zone.length === 0 ? null : (
-          <Text key={`pack-zone-${i}`} dimColor wrap="truncate-end">
-            {t('pack.zone', { globs: zone.join(', ') })}
-          </Text>
-        )
       if (isEditingSkills) {
-        const edit = (
-          <Button
-            key={`pack-btn-${i}`}
-            {...hotkey}
-            label={`✎ ${name}`}
-            onPress={() => void showSkills($, { kind: 'pack', id: pack.id })}
-          />
-        )
-
         return {
-          // Its zone in this project stays under it while editing.
-          cell:
-            zoneLine === null ? (
-              edit
-            ) : (
-              <Box key={`pack-cell-${i}`} flexDirection="column">
-                {edit}
-                {zoneLine}
-              </Box>
-            ),
+          cell: (
+            <Button
+              key={`pack-btn-${i}`}
+              {...hotkey}
+              label={`✎ ${name}`}
+              onPress={() => void showSkills($, { kind: 'pack', id: pack.id })}
+            />
+          ),
           ...tip,
         }
       }
       const isPicked = packIds.includes(pack.id)
-      const about = pack.about ?? ''
       const button = (
         <Button
           key={`pack-btn-${i}`}
@@ -1073,24 +1081,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         />
       )
 
-      return {
-        // What the pack is for, and its zone in this project, when it has them: one dim line each under it.
-        cell:
-          zone.length === 0 && about === '' ? (
-            button
-          ) : (
-            <Box key={`pack-cell-${i}`} flexDirection="column">
-              {button}
-              {about === '' ? null : (
-                <Text key={`pack-about-${i}`} dimColor wrap="truncate-end">
-                  {t('pack.about', { text: about })}
-                </Text>
-              )}
-              {zoneLine}
-            </Box>
-          ),
-        ...tip,
-      }
+      // Its zone in this project and its about are not drawn here: the Project tab's Summary lists the zones.
+      return { cell: button, ...tip }
     })
     const filledPacks = packList.filter(one => one !== null).length
 
@@ -1324,27 +1316,194 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
   // ------------------------------------------------------ the github
 
+  /** A file or folder as a button that opens it; one that is not there is a dim `✗ name`. */
+  const openButton = (one: { path: string; exists: boolean }, name: string): RenderChildren =>
+    one.exists ? (
+      <Button key={`open-${one.path}`} label={name} onPress={() => void openPath($, one.path)} />
+    ) : (
+      <Text key={`open-${one.path}`} dimColor>{`✗ ${name}`}</Text>
+    )
+
+  /** The Summary's file buttons: this project's, then the person's own Claude files, each in a row that wraps. */
+  const fileButtons = (): RenderChildren[] => {
+    const here = paths.filter(one => one.group === 'project')
+    const mine = paths.filter(one => one.group === 'global')
+    const base = here[0]?.path.replace(/\/CLAUDE\.md$/, '')
+    const nameOf = (path: string): string => (base !== undefined && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : (path.split('/').pop() ?? path))
+    const row = (id: string, title: string, list: typeof paths): RenderChildren[] =>
+      list.length === 0
+        ? []
+        : [
+            <Text key={`files-${id}-title`} bold>{title}</Text>,
+            <Box key={`files-${id}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+              {list.map(one => openButton(one, nameOf(one.path)))}
+            </Box>,
+          ]
+
+    return [...row('here', t('project.files.here'), here), ...row('global', t('project.files.global'), mine)]
+  }
+
+  /** The Summary's packs of this project: each picked pack, its zones on the line under it. */
+  const packRows = (): RenderChildren[] => {
+    const rows = packIds.flatMap(id => {
+      const pack = packList.find(p => p !== null && p.id === id)
+      if (pack === undefined || pack === null) return []
+      const zone = packZones[id] ?? []
+
+      return [
+        <Box key={`packs-${id}`} flexDirection="column">
+          <Text wrap="wrap">{pack.name === '' ? t('pack.unnamed') : pack.name}</Text>
+          {pack.about !== undefined && <Text dimColor wrap="wrap">{pack.about}</Text>}
+          <Text dimColor wrap="wrap">{zone.length === 0 ? t('project.local.noZone') : zone.join(', ')}</Text>
+        </Box>,
+      ]
+    })
+    // Packs given a zone here that are not picked: each can be picked from here.
+    const zonedOnly = packList.filter((p): p is NonNullable<typeof p> => p !== null && !packIds.includes(p.id) && (packZones[p.id] ?? []).length > 0)
+    const unpicked = zonedOnly.map(pack => (
+      <Box key={`packs-zoned-${pack.id}`} flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+        <Text wrap="wrap">{pack.name === '' ? t('pack.unnamed') : pack.name}</Text>
+        <Text dimColor wrap="wrap">{(packZones[pack.id] ?? []).join(', ')}</Text>
+        <Button key={`pack-pick-${pack.id}`} label={t('project.packs.pick')} onPress={() => void togglePack($, pack.id)} />
+      </Box>
+    ))
+
+    return [
+      <Text key="packs-title" bold>{t('project.packs.here')}</Text>,
+      ...(rows.length === 0 ? [<Text key="packs-none" dimColor wrap="wrap">{t('project.local.none')}</Text>] : rows),
+      ...(unpicked.length === 0 ? [] : [<Text key="packs-zoned-title" dimColor wrap="wrap">{t('project.packs.zonedOnly')}</Text>, ...unpicked]),
+    ]
+  }
+
+  /** The setup's step list: a box per step, all on until the person changes them, then Fill (Fill again while a fill waits unsent), Copy prompt and Back. */
+  const stepList = (where: 'card' | 'summary'): RenderChildren => (
+    <Box key={`setup-steps-${where}`} flexDirection="column">
+      <Text dimColor wrap="wrap">{t('setup.stepsHint')}</Text>
+      {SETUP_STEPS.map(step => (
+        <Button key={`setup-step-${step}`} plain label={`${stepsChosen.includes(step) ? '☑' : '☐'} ${t(`setup.step.${step}`)}`} onPress={() => void toggleSetupStep($, step)} />
+      ))}
+      {isSetupWaiting && <Text wrap="wrap">{t('setup.inBox')}</Text>}
+      <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+        {isSetupWaiting ? (
+          <Button key="setup-fill-again" variant="primary" label={t('setup.fillAgain')} onPress={() => void runSetup($, true)} />
+        ) : (
+          <Button key="setup-fill" variant="primary" label={t('setup.fill')} onPress={() => void runSetup($)} />
+        )}
+        <Button key="setup-copy" label={t('setup.copy')} onPress={press => void copySetupPrompt($, press)} />
+        <Button key="setup-back" label={t('setup.back')} onPress={() => void closeSetupSteps($)} />
+      </Box>
+    </Box>
+  )
+
   /** The Project card's Summary: the setup on top, then where the files and plugins stand. */
   const summaryRows = (): RenderChildren[] => [
     <Text key="setup-title" bold>{t('project.setupTitle')}</Text>,
     <Box key="setup-row" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
       <Text dimColor wrap="wrap">{t(`project.setup.${setupState.kind}`)}</Text>
-      <Button key="setup-again" label={t('project.setupAgain')} onPress={() => void runSetup($)} />
+      <Button key="setup-again" label={t('project.setupAgain')} onPress={() => void openSetupSteps($, 'summary')} />
+      {(setupState.kind === 'new' || setupState.kind === 'changed' || setupState.kind === 'dismissed') && (
+        <Button key="setup-mark" label={t('project.setupMark')} onPress={() => void markSetUp($)} />
+      )}
     </Box>,
-    ...(setupFailure === '' ? [] : [<Text key="setup-failed" color={WARN} wrap="wrap">{setupFailure}</Text>]),
-    ...(paths.length === 0
-      ? []
-      : [
-          <Text key="summary-files" dimColor wrap="wrap">
-            {t('project.summary.files', { there: paths.filter(one => one.exists).length, all: paths.length })}
-          </Text>,
-        ]),
+    ...('isOff' in setupState && setupState.isOff === 'here'
+      ? [
+          <Box key="setup-off-row" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+            <Text dimColor wrap="wrap">{t('project.setupOff')}</Text>
+            <Button key="setup-offer-on" label={t('project.setupOn')} onPress={() => void offerSetupAgain($)} />
+          </Box>,
+        ]
+      : []),
+    ...(stepsAt === 'summary' ? [stepList('summary')] : []),
+    ...(setupFailure === '' || isSetupDue ? [] : [<Text key="setup-failed" color={WARN} wrap="wrap">{setupFailure}</Text>]),
+    ...fileButtons(),
+    ...packRows(),
     <Text key="summary-plugins" dimColor wrap="wrap">
       {seenPlugins.isRead ? t('project.summary.plugins', { on: seenPlugins.on.length, off: seenPlugins.off.length }) : t('project.pluginsUnread')}
     </Text>,
+    ...localRows(),
   ]
 
-  /** The Project card's Files: one line each, its mark and name; unfolded, its link and plain path. */
+  /** The Summary's "This project": the plugins and skills set here, and the skills table (the packs have their own heading). */
+  const localRows = (): RenderChildren[] => {
+    const listed = (items: readonly string[]): string => (items.length === 0 ? t('project.local.none') : items.join(', '))
+    const head = <Text key="local-title" bold>{t('project.local.title')}</Text>
+    if (!local.isRead) return [head, <Text key="local-unread" dimColor wrap="wrap">{t('project.local.unread')}</Text>]
+    // One row per plugin set here, with its On or Off; a project-scope row's tooltip says where the change is written.
+    const pluginCells = local.plugins.map(p => ({
+      cell: (
+        <Box key={`local-plugin-row-${p.id}`} flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+            <Text dimColor wrap="wrap">{t('project.local.plugin', { id: p.id, state: t(p.isOn ? 'project.plugin.on' : 'project.plugin.off'), scope: t(`project.local.scope.${p.scope}`) })}</Text>
+            {/* this plugin's own row has no On/Off: turning it off would unload the pane */}
+            {!isOwnPlugin(p.id) && <Button key={`local-plugin-${p.id}`} label={t(p.isOn ? 'project.local.turnOff' : 'project.local.turnOn')} onPress={() => void setLocalPlugin($, p.id, !p.isOn)} />}
+          </Box>
+          {pluginErrors[p.id] !== undefined && <Text color={WARN} wrap="wrap">{t('project.local.pluginFailed', { id: p.id, reason: pluginErrors[p.id] ?? '' })}</Text>}
+        </Box>
+      ),
+      ...(p.scope === 'project' ? { tip: t('project.local.projectTip') } : {}),
+    }))
+
+    return [
+      head,
+      ...(local.plugins.length === 0
+        ? [<Text key="local-plugins" dimColor wrap="wrap">{t('project.local.plugins', { plugins: listed([]) })}</Text>]
+        : [<Text key="local-plugins" dimColor wrap="wrap">{t('project.local.pluginsTitle')}</Text>, grid('local-plugin-rows', pluginCells, '100%')]),
+      ...loadedRows(local.skills, listed),
+      local.hasSkillsTable ? (
+        <Text key="local-table" dimColor wrap="wrap">{t('project.local.table.yes')}</Text>
+      ) : (
+        <Box key="local-table" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+          <Text dimColor wrap="wrap">{t('project.local.table.no')}</Text>
+          <Button key="local-table-propose" label={t('project.local.table.propose')} onPress={press => void proposeSkillsTable($, press)} />
+        </Box>
+      ),
+    ]
+  }
+
+  /** The skills the session has loaded: this project's by name, each origin's count and tokens, and the names loaded twice. */
+  const loadedRows = (skills: ProjectLocal['skills'], listed: (items: readonly string[]) => string): RenderChildren[] => {
+    if (skills === undefined) return [<Text key="local-skills-unread" dimColor wrap="wrap">{t('project.local.skills.unread')}</Text>]
+    const count = (n: number): string => tn(n, 'project.local.skill.one', 'project.local.skill.other')
+    const origin = (key: Key, id: string, part: { count: number; tokens: number }, more: Record<string, string> = {}): RenderChildren[] =>
+      part.count === 0
+        ? []
+        : [<Text key={`local-${id}`} dimColor wrap="wrap">{t(key, { count: count(part.count), tokens: kilo(part.tokens), ...more })}</Text>]
+    const source = (from: string): string => (from.startsWith('plugin:') ? t('project.local.from.plugin', { name: from.slice(7) }) : t(`project.local.from.${from}` as Key))
+    const loaded = t('project.local.loaded', { count: count(skills.total), shown: skills.included, tokens: kilo(skills.tokens) })
+
+    return [
+      <Text key="local-skills" dimColor wrap="wrap">{t('project.local.skills', { skills: listed(skills.project) })}</Text>,
+      <Text key="local-loaded" dimColor wrap="wrap">{loaded}</Text>,
+      ...(skills.included < skills.total ? [<Text key="local-partial" dimColor wrap="wrap">{t('project.local.partial')}</Text>] : []),
+      ...origin('project.local.user', 'user', skills.user),
+      ...origin('project.local.account', 'account', skills.account, { names: skills.account.names.join(', ') }),
+      ...origin('project.local.fromPlugins', 'plugins', skills.plugins, { plugins: tn(skills.plugins.plugins, 'project.local.plugin.one', 'project.local.plugin.other') }),
+      ...origin('project.local.others', 'others', skills.others),
+      ...skills.twice.flatMap(one => {
+        // A button per copy that has a folder on disk: the account's skills have none.
+        const copies = one.from.flatMap(from => {
+          const folder = local.folders?.[from]
+
+          return folder === undefined ? [] : [<Button key={`twice-${one.name}-${from}`} label={source(from)} onPress={() => void openPath($, folder)} />]
+        })
+
+        return [
+          <Text key={`local-twice-${one.name}`} color={WARN} wrap="wrap">
+            {`⚠ ${t('project.local.twice', { name: one.name, from: one.from.map(source).join(', ') })}`}
+          </Text>,
+          ...(copies.length === 0
+            ? []
+            : [
+                <Box key={`local-twice-${one.name}-open`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+                  {copies}
+                </Box>,
+              ]),
+        ]
+      }),
+    ]
+  }
+
+  /** The Project card's Files: one line each, its mark and name; unfolded, its plain path and, for a file that is there, its open button. */
   const filesRows = (): RenderChildren[] => {
     const group = (id: 'global' | 'project' | 'store', title: string): RenderChildren[] => {
       const rows = paths.filter(one => one.group === id)
@@ -1370,7 +1529,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
               </Box>
               {isOpen && (
                 <Box flexDirection="column" paddingLeft={2}>
-                  <Link href={fileUrlOf(one.path)} label={name} />
+                  <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                    {one.exists && openButton(one, t('project.file.open'))}
+                    {one.exists && <Button key={`reveal-${one.path}`} label={t('project.file.reveal')} onPress={() => void openPath($, one.path, { isReveal: true })} />}
+                    <Button key={`copy-path-${one.path}`} label={t('project.file.copy')} onPress={press => void copyText($, one.path, press)} />
+                  </Box>
                   <Text dimColor wrap="wrap">{one.path}</Text>
                 </Box>
               )}
@@ -1669,6 +1832,83 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       )
     }
 
+    /** "Compact at": the window buttons (they run `/autocompact`), then what the window is now and where it comes from. */
+    const compactRow = () => {
+      const max = compactMax(comp.modelWindow)
+      const isFixed = comp.env !== undefined
+      const isPreset = COMPACT_PRESETS.includes(comp.window)
+      const sourceKey = comp.source === undefined ? undefined : COMPACT_SOURCE_KEYS[comp.source]
+
+      return (
+        <Box key="usage-compact" flexDirection="column" rowGap="xs">
+          {heading('usage-compact-h', t('compact.title'))}
+          {comp.hasCommand && (
+          <Box key="compact-row" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">
+            {COMPACT_PRESETS.map(v => {
+              const isOff = isFixed || v > max
+
+              return (
+                <Box key={`compact-cell-${v}`}>
+                  <Button
+                    key={`compact-${v}`}
+                    label={compactLabel(v)}
+                    {...(comp.window === v ? { variant: 'primary' as const } : {})}
+                    {...(isOff ? { dimColor: true } : {})}
+                    onPress={() => pickCompact($, v)}
+                  />
+                  {v > max && (
+                    <Box
+                      position="absolute"
+                      top={-3}
+                      left={0}
+                      width={tipWidth}
+                      display="none"
+                      hover={{ display: 'flex' }}
+                      flexDirection="column"
+                      borderStyle="round"
+                      borderColor={USAGE_COLOR}
+                      backgroundColor="#1b1726"
+                      paddingX={1}
+                    >
+                      <Text wrap="wrap">{t('compact.tooBig', { window: compactLabel(max) })}</Text>
+                    </Box>
+                  )}
+                </Box>
+              )
+            })}
+            <Button
+              key="compact-custom"
+              label={isPreset || comp.window <= 0 ? t('compact.custom') : t('compact.custom.value', { value: compactLabel(comp.window) })}
+              {...(!isPreset && comp.window > 0 ? { variant: 'primary' as const } : {})}
+              {...(isFixed ? { dimColor: true } : {})}
+              onPress={() => toggleCompactInput($)}
+            />
+          </Box>
+          )}
+          {comp.hasCommand && comp.draft !== undefined && (
+            <Box key="compact-field">
+              <Input
+                key="compact-input"
+                label={t('compact.input.label')}
+                placeholder={t('compact.input.placeholder')}
+                value={comp.draft}
+                submitLabel={t('compact.input.save')}
+                onInput={typed => void typeCompact($, typed)}
+                onSubmit={typed => void submitCompact($, typed)}
+              />
+            </Box>
+          )}
+          {isFixed && <Text dimColor wrap="wrap">{t('compact.env', { name: COMPACT_ENV })}</Text>}
+          {comp.window > 0 && sourceKey !== undefined && (
+            <Text dimColor wrap="wrap">
+              {t('compact.now', { value: compactLabel(comp.window), source: t(sourceKey, { name: COMPACT_ENV }) })}
+            </Text>
+          )}
+          {comp.hasCommand && comp.model !== undefined && <Text dimColor wrap="wrap">{t('compact.scope', { model: comp.model })}</Text>}
+        </Box>
+      )
+    }
+
     const hasTokens = counted.turns > 0 || inTokens(counted) + counted.output > 0
     const spend = spendParts(squad)
     const tools = toolItems(counted.tools)
@@ -1759,6 +1999,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       }
     }
 
+    // The compaction window: where the context is compacted, set from here.
+    if (ctx !== undefined && comp.modelWindow > 0) rows.push(compactRow())
+
     // 3. Where it goes: each role (the line moved here from the team tab), the tools whose results weigh most, the costliest turns.
     if (hasSpend) {
       const spendRows: RenderChildren[] = [heading('usage-spend-h', t('usage.spend'))]
@@ -1830,7 +2073,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     // Only a context nearly full speaks from a hidden tab.
     usage: { label: t('tab.usage'), accent: USAGE_COLOR, badge: ctxPercent >= COMPACT_AT ? percentText(ctxPercent) : '' },
     // A project not set up, or changed since, speaks from a hidden tab.
-    project: { label: t('tab.project'), accent: BRAND[3], badge: setupState.kind === 'new' || setupState.kind === 'changed' ? '!' : '' },
+    project: { label: t('tab.project'), accent: BRAND[3], badge: isSetupDue ? '!' : '' },
   }
   const tabRow = (
     <Box key="tabs" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">
@@ -1864,16 +2107,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const showing = BODIES[shown]
   // What waits for the person's press, above the tabs so it shows from every one.
   const offers = [
-    ...(isSetupOffered && (setupState.kind === 'new' || setupState.kind === 'changed')
+    ...(isSetupOffered && isSetupDue
       ? [
           <Box key="setup-offer" flexDirection="column" borderStyle="round" borderColor={BRAND[3]} paddingX={1}>
             <Text bold wrap="wrap">{setupState.kind === 'new' ? t('setup.cardNew') : t('setup.cardChanged')}</Text>
             <Text dimColor wrap="wrap">{t('setup.hint')}</Text>
             {setupFailure !== '' && <Text color={WARN} wrap="wrap">{setupFailure}</Text>}
-            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-              <Button key="setup-run" variant="primary" label={setupState.kind === 'new' ? t('setup.button') : t('setup.update')} onPress={() => void runSetup($)} />
-              <Button key="setup-later" label={t('setup.notNow')} onPress={() => void dismissSetup($)} />
-            </Box>
+            {stepsAt === 'card' ? (
+              stepList('card')
+            ) : (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                <Button key="setup-run" variant="primary" label={setupState.kind === 'new' ? t('setup.button') : t('setup.update')} onPress={() => void openSetupSteps($, 'card')} />
+                <Button key="setup-later" label={t('setup.notNow')} onPress={() => void dismissSetup($)} />
+                <Button key="setup-never" label={t('setup.never')} onPress={() => void neverSetup($)} />
+              </Box>
+            )}
           </Box>,
         ]
       : []),
@@ -1891,6 +2139,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         )}
       </Box>
     )),
+    ...deleteAsks.map(ask => {
+      // the pack's name as it is now: a rename since the card was raised shows
+      const name = packList.find(p => p !== null && p.id === ask.id)?.name ?? ask.name
+
+      return (
+        <Box key={`pack-delete-ask-${ask.id}`} flexDirection="column" borderStyle="round" borderColor={WARN} paddingX={1}>
+          <Text bold wrap="wrap">{t('packDelete.ask', { name: name === '' ? t('pack.unnamed') : name })}</Text>
+          <Text dimColor wrap="wrap">{t('packDelete.detail', { skills: ask.skills, projects: ask.projects })}</Text>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+            <Button key={`pack-delete-yes-${ask.id}`} variant="primary" label={t('packDelete.yes')} onPress={() => void answerPackDelete($, ask.id, true)} />
+            <Button key={`pack-delete-no-${ask.id}`} label={t('packDelete.no')} onPress={() => void answerPackDelete($, ask.id, false)} />
+          </Box>
+        </Box>
+      )
+    }),
   ]
   const cards = (
     <Box key="cards" flexDirection="column" rowGap="sm">

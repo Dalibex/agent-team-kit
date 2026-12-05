@@ -156,7 +156,7 @@ test('All ends with the last five board notes, author and text one line each', {
 
 // ------------------------------------------------------------ the Project card
 
-test('Project Summary shows the setup, then how many files and plugins there are', { options: { language: 'en' } }, async ($, on) => {
+test('Project Summary shows the setup, then its files, its packs and how many plugins there are', { options: { language: 'en' } }, async ($, on) => {
   const world = boot(on, { env: { ...ENGLISH, HOME: '/home/ana' } })
   await startIn($)
   await world.clock.advance(2100)
@@ -164,7 +164,8 @@ test('Project Summary shows the setup, then how many files and plugins there are
   expect((await find($, { type: 'Button', key: 'sub-project-summary' }))?.props.variant).toBe('primary')
   expect(await has($, /^Setup$/)).toBe(true)
   expect(await find($, { type: 'Button', key: 'setup-again' })).toBeDefined()
-  expect(await has($, /^\d+ of \d+ setup files there$/)).toBe(true)
+  expect(await has($, /^Files of this project$/)).toBe(true)
+  expect(await has($, /^Packs of this project$/)).toBe(true)
   expect(await has($, /^0 skill plugins on here, 0 off$/)).toBe(true)
 })
 
