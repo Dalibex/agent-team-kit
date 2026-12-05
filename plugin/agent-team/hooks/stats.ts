@@ -1,11 +1,17 @@
 import type { SessionContextBreakdown } from 'claude-code'
 
-import type { ContextRow, ContextView, StatItem, Stats, TeamRun, Tokens, TurnStat } from '../types'
+import type { CompactState, ContextRow, ContextView, StatItem, Stats, TeamRun, Tokens, TurnStat } from '../types'
 
 // The pure part of the usage tab: grouping, bounding and counting. Nothing here
 // reads the engine or draws; money is not a figure it knows.
 
 export const STATS_SHAPE = 'stats-2'
+
+/** The engine setting that holds the compaction window. */
+export const COMPACT_KEY = 'autoCompactWindow'
+/** The variable that, when set, decides the window and refuses any other way. */
+export const COMPACT_ENV = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
+export const NO_COMPACT: CompactState = { modelWindow: 0, window: 0, hasCommand: false }
 
 export const NO_STATS: Stats = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, turns: 0, compactions: 0, tools: {}, top: [] }
 

@@ -10,6 +10,9 @@ import { boot as bootEngine, finish as finishAgent, shows, spawn, start, usage }
 
 setLanguage('es')
 
+// The test runtime has no DOM or Node typings; a real timer is how the fake files' microtasks drain.
+declare const setTimeout: (run: () => void, ms: number) => unknown
+
 /** The engine beneath the plugin, with the end of a session answered as the engine does. */
 const boot = (on: Parameters<typeof bootEngine>[0], options?: Parameters<typeof bootEngine>[1]) => {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))

@@ -4,13 +4,26 @@ import type { Engine } from 'claude-code/testing'
 
 import { AGENT_COST_WARN } from '../hooks/state'
 import { RULES_END, RULES_START, SLIM_TEXT, rulesBlock } from '../hooks/rules'
-import { AGENT_TEAM_COMMAND, boot, expandSkills, finish, PANE, spawn, start, usage } from './support'
+import { AGENT_TEAM_COMMAND, boot as bootBase, expandSkills, finish, PANE, spawn, start, usage } from './support'
 import type { World } from './support'
 
 const HOME = '/home/ana'
 const CONFIG = `${HOME}/.claude`
 
 const ask = ($: Engine, text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+
+/** What the pane put in the prompt box. */
+const box: { texts: string[] } = { texts: [] }
+const boot = (on: Parameters<typeof bootBase>[0], options?: Parameters<typeof bootBase>[1]): World => {
+  box.texts = []
+  on('prompt.fill', (_, e) => {
+    box.texts.push(e.text)
+
+    return { isFilled: true } as never
+  })
+
+  return bootBase(on, options)
+}
 const packTool = ($: Engine, input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__agent-team__skill_packs', ...input } as never)
 const answered = (ran: unknown): string => {
   const r = ran as { deny?: string; result?: unknown; text?: string }
@@ -163,25 +176,32 @@ test('a skill not yet loaded passes; a second load in the main session is refuse
 
 // ------------------------------------------------------------ the setup card
 
-test('Set up sends the setup prompt once and records the fingerprint', async ($, on) => {
+test('Set up fills the prompt box once and records the fingerprint when the person sends it', async ($, on) => {
   const world = boot(on, { env: { HOME } })
   world.files['/package.json'] = '{"name":"game"}'
   await start($)
   expect(await find($, { type: 'Button', key: 'setup-run' })).toBeDefined()
+  // Set up opens the step list; Fill puts the prompt in the box
   await press($, 'setup-run')
-  expect(world.submitted.filter(s => s.text.includes('Configura este proyecto'))).toHaveLength(1)
+  await press($, 'setup-fill')
+  expect(box.texts.filter(text => text.includes('Configura este proyecto'))).toHaveLength(1)
+  // filled, not sent: nothing is kept until the prompt reaches the conversation
+  expect(world.submitted).toHaveLength(0)
+  expect(world.stored.projectSetup).toBeUndefined()
+  await ask($, box.texts.at(-1) ?? '')
   expect(Object.keys(world.stored.projectSetup as object)).toEqual(['/'])
-  // the card is gone, so a second press has nothing to press and sends nothing more
+  // the card is gone, so a second press has nothing to press and fills nothing more
   expect(await find($, { type: 'Button', key: 'setup-run' })).toBeUndefined()
-  expect(world.submitted.filter(s => s.text.includes('Configura este proyecto'))).toHaveLength(1)
+  expect(box.texts.filter(text => text.includes('Configura este proyecto'))).toHaveLength(1)
 })
 
-test('a start with nobody at the prompt shows no setup card, however new the project', async ($, on) => {
+test('a start with nobody at the prompt sends no setup prompt and keeps nothing, however new the project', async ($, on) => {
   const world = boot(on, { env: { HOME } })
   world.files['/package.json'] = '{"name":"game"}'
+  // a -p run: nothing draws, so no pane shows the card; nothing is sent without a press
+  world.surfaces = []
   await $.session.start({ cwd: '/', surface: null, isInteractive: false } as never)
-  expect(await find($, { type: 'Button', key: 'setup-run' })).toBeUndefined()
-  expect(await find($, { type: 'Text', text: /Configurar este proyecto/ })).toBeUndefined()
+  expect(world.submitted.filter(s => s.text.includes('Configura este proyecto'))).toHaveLength(0)
   expect(world.stored.projectSetup).toBeUndefined()
 })
 

@@ -365,6 +365,8 @@ declare module 'claude-code' {
       logged: LoggedMark
       /** Where the session's tokens go: the context breakdown and what the hooks counted; no money, no model call. */
       stats: Shaped<Stats>
+      /** The usage tab's "Compact at" row: the compaction window, how it was settled and where a change applies. */
+      compact: CompactState
       /** The model and effort each team role runs on; mirrored in `$.store`, so global. */
       models: TeamModels
       /** Whether the pane plays its sounds; kept in `$.store` across sessions. */
@@ -379,20 +381,40 @@ declare module 'claude-code' {
       plugins: PluginsSeen
       /** Plugins the model asked to enable, each waiting on the pane's card. */
       enableAsks: EnableAsk[]
-      /** Notes for the model's next person prompt: plugins enabled since. */
+      /** Notes for the model's next person prompt: plugins enabled since, and packs the person deleted or kept. */
       enableNotes: string[]
+      /** Packs the model asked to delete, each waiting on the pane's card for the person's Delete or Keep. */
+      packDeleteAsks: PackDeleteAsk[]
       /** A hash of the off-plugins line the model last read in this conversation; '' before one. */
       offSent: string
-      /** This project's setup, read at an interactive start; `unknown` until then. */
+      /** This project's setup, read at the start; `unknown` until then. */
       setup: SetupState
-      /** Whether the setup card shows: an interactive start found the project new or changed. */
+      /** Whether the pane's setup card shows: the start found the project new or changed. */
       setupCard: boolean
       /** Why the last "Set up" prompt was refused, shown on the card; '' when it was not. */
       setupError: string
+      /** Whether "Set up" put the setup prompt in the box and it has not reached the conversation yet: an edited send still counts then. */
+      setupFilled: boolean
+      /** Whether the person closed the pane with its close mark or key in this session: an attach then leaves it closed. */
+      paneClosed: boolean
+      /** Where the setup's step list is open: on the card, in the Summary, or nowhere (''). */
+      setupStepsAt: '' | 'card' | 'summary'
+      /** This project's chosen setup steps, read with its setup record; every step until the person changes it. */
+      setupSteps: SetupStep[]
+      /** The `setupOffer` option as the start read it: off, no project is offered the card. */
+      setupOffer: boolean
+      /** The `worktreeSetup` option as the start read it: `separate`, a linked worktree keeps its own setup record. */
+      worktreeSetup: 'shared' | 'separate'
+      /** The `projectMarkers` option as the start read it: root entry names or simple globs that make a folder a project. */
+      projectMarkers: string[]
+      /** Per plugin id, why the Summary's last On or Off for it failed; absent when it did not. */
+      localPluginErrors: Record<string, string>
       /** Per skill, as its frontmatter said when it was expanded: `fork` (acts each run) or `inline` (instructions only). */
       skillKinds: Record<string, 'fork' | 'inline'>
       /** The Project tab's files, read when the tab opens. */
       configPaths: ConfigPath[]
+      /** The Summary's own-setup block of this project, read with the files. */
+      projectLocal: ProjectLocal
       /** The kit's auto-compaction guard: one per person's prompt, and none while the last one left the context amber. */
       autoCompact: AutoCompactGuard
       /** The new session with handover the pane offers; null when none is offered or the person said Not now. */
@@ -459,7 +481,7 @@ export type ArmedEntry = {
 }
 
 /** A slash command or skill a slot can hold. */
-export type SkillChoice = { name: string; description: string }
+export type SkillChoice = { name: string; description: string; isBuiltin?: true }
 
 /**
  * The picker of one slot: first a group (a plugin, or none), then a page of
@@ -484,6 +506,9 @@ export type PluginsSeen = { isRead: boolean; on: string[]; off: OffPlugin[]; hid
 
 /** Where `claude plugin enable` turns a plugin on. */
 export type EnableScope = 'local' | 'user'
+
+/** A pack the model's tool asked to delete: what the card shows, read when it was asked. */
+export type PackDeleteAsk = { id: string; name: string; skills: number; projects: number }
 
 /** A plugin the model asked the person to enable: waiting on the pane's card, being enabled, or failed. */
 export type EnableAsk = { plugin: string; scope: EnableScope; state: 'asked' | 'running' | 'failed'; error?: string }
@@ -512,9 +537,83 @@ export type Proposal = { reason: HandoverReason; at: number }
 /** One project's last handover file: where it is, when it was written and whether a new conversation got it. */
 export type HandoverRecord = { path: string; at: number; delivered: boolean }
 
-/** Where a project's setup stands: not read yet, never set up, changed since, set up, or the change dismissed. */
-export type SetupState = { kind: 'unknown' } | { kind: 'new' | 'changed' | 'done' | 'dismissed'; fingerprint: string; at?: number }
+/**
+ * Where a project's setup stands: not read yet, not a project folder (nothing
+ * is offered there), never set up, changed since, set up, or the change dismissed.
+ */
+/**
+ * Where a project's setup stands. `isOff` when the card is not offered:
+ * `here`, the person chose "Never here" in this project; `everywhere`, the
+ * `setupOffer` option is off.
+ */
+export type SetupState =
+  | { kind: 'unknown' | 'outside' }
+  | { kind: 'new' | 'changed' | 'done' | 'dismissed'; fingerprint: string; at?: number; isOff?: 'here' | 'everywhere' }
 
+/** A step of the setup prompt the person may leave out; reading the project and being idempotent are always in it. */
+export type SetupStep = 'docs' | 'packs' | 'plugins' | 'localSkills' | 'table'
+
+/** A plugin turned on or off in this project's own settings: `.claude/settings.json` (project) or `.claude/settings.local.json` (local). */
+export type ScopedPlugin = { id: string; isOn: boolean; scope: 'project' | 'local' }
+
+/** How many skills come from one origin, and what their listing costs in tokens (an estimate). */
+export type SkillOrigin = { count: number; tokens: number }
+
+/**
+ * The skills the session has loaded, from the engine's context listing: this
+ * project's by name, the count and tokens of each origin, and the names that
+ * are loaded more than once. A `from` entry is `project`, `user`, `account`,
+ * `other` or `plugin:<name>`.
+ */
+export type LoadedSkills = {
+  total: number
+  included: number
+  tokens: number
+  project: string[]
+  user: SkillOrigin
+  account: SkillOrigin & { names: string[] }
+  plugins: SkillOrigin & { plugins: number }
+  others: SkillOrigin
+  twice: { name: string; from: string[] }[]
+}
+
+/**
+ * What the Project tab's Summary shows of this project's own setup: the
+ * plugins its settings turn on or off, the skills the session has loaded (the
+ * engine's context listing; undefined when it could not be read), and whether
+ * `CLAUDE.local.md` has a skills table; `isRead` false until it was read.
+ */
+export type ProjectLocal = {
+  isRead: boolean
+  plugins: ScopedPlugin[]
+  skills: LoadedSkills | undefined
+  hasSkillsTable: boolean
+  /** Where each origin of a loaded skill keeps its skills on disk, by a `LoadedSkills.twice` `from` entry; the account's have none. */
+  folders?: Record<string, string>
+}
+
+
+/**
+ * What the usage tab's "Compact at" row works from: the window the context is
+ * measured against and how it was settled, as the breakdown gave them; whether
+ * the engine's `/autocompact` command is there.
+ */
+export type CompactState = {
+  /** The model's own window; 0 until the breakdown was read. */
+  modelWindow: number
+  /** What the context is measured against now (the breakdown's `rawMaxTokens`); 0 until read. */
+  window: number
+  /** How the window was settled (the breakdown's `autocompactSource`). */
+  source?: string
+  /** The model the breakdown was computed for: the one `/autocompact` sets the window of. */
+  model?: string
+  /** The value of the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` variable, when set: it decides, and the buttons wait. */
+  env?: string
+  /** Whether the engine's `/autocompact` command is available: the buttons run it. */
+  hasCommand: boolean
+  /** The Custom field: undefined while closed, else what was typed. */
+  draft?: string
+}
 
 /** One line of the usage tab's lists: a plugin, a server, a file or an agent, its tokens and how many items it groups. */
 export type StatItem = { name: string; tokens: number; count?: number }

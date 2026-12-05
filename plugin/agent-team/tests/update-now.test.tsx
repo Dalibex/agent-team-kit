@@ -145,13 +145,13 @@ test('after an update the strip no longer offers the release it installed', asyn
   await afterStart(world)
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Link', label: /9\.9\.0 disponible/ })).toBeDefined()
+  expect(await ui.find({ type: 'Link', text: /9\.9\.0 disponible/ })).toBeDefined()
   await ui.unmount()
 
   await run($, 'update')
 
   const after = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await after.find({ type: 'Link', label: /9\.9\.0 disponible/ })).toBeUndefined()
+  expect(await after.find({ type: 'Link', text: /9\.9\.0 disponible/ })).toBeUndefined()
   await after.unmount()
 })
 

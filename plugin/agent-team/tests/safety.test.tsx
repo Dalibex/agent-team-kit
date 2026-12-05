@@ -144,6 +144,8 @@ const RULES_0_8_4_SHA256 = '39647f936bfd5fb300fc0cff5fd5ab29c3b238667969cbcca722
 const RULES_0_8_6_SHA256 = '855783d7ffe4eab7532fcfc6aa50ca80134f1a139afdf95425922deebd4db95f'
 /** SHA-256 of `RULES_TEXT` as 0.10.2 ships it: the 0.8.6 text with the tests-first Briefs rule. */
 const RULES_0_10_2_SHA256 = '4548b798cc3c3a70afe607d54c190c210cef4d60db3d6ab265181d1562859140'
+/** SHA-256 of `RULES_TEXT` as 0.10.4 ships it: the 0.10.2 text with the test-run policy and the fresh-agent rule. */
+const RULES_0_10_4_SHA256 = '9d5d033313e2618dd94d32dd1d9005462278f965cea679fb2b95f7b258db616f'
 
 const sha256 = async (text: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
@@ -170,6 +172,29 @@ test('the rules text 0.10.2 ships is still current, or kept in SHIPPED_BEFORE', 
         'so the blocks it wrote are replaced without a warning; then pin the new RULES_TEXT here.',
     )
   }
+})
+
+test('the rules text 0.10.4 ships is still current, or kept in SHIPPED_BEFORE', async () => {
+  if ((await sha256(RULES_TEXT)) === RULES_0_10_4_SHA256) return
+  const digests = await Promise.all(SHIPPED_BEFORE.map(sha256))
+  if (!digests.includes(RULES_0_10_4_SHA256)) {
+    throw new Error(
+      `RULES_TEXT changed (now ${await sha256(RULES_TEXT)}): add the text 0.10.4 shipped to SHIPPED_BEFORE in hooks/rules.ts, ` +
+        'so the blocks it wrote are replaced without a warning; then pin the new RULES_TEXT here.',
+    )
+  }
+})
+
+test('the rules run the whole suite once per finished change and targeted tests otherwise', () => {
+  const runs = RULES_TEXT.slice(RULES_TEXT.indexOf('### Test runs'), RULES_TEXT.indexOf('### Fix loop'))
+  expect(runs).toContain('once per finished change')
+  expect(runs).toContain('only the test files of the')
+  expect(RULES_TEXT).not.toContain('reruns the suite')
+})
+
+test('the rules send a new step to a fresh agent and keep continuations for fixes', () => {
+  expect(RULES_TEXT).toContain('A new step goes to a fresh agent')
+  expect(RULES_TEXT).not.toContain('To fix or extend')
 })
 
 // ------------------------------------------------- 9. a block the person edited

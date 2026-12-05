@@ -25,7 +25,9 @@ engine), published through the marketplace in `.claude-plugin/`.
 - Rows in the pane must survive a narrow pane: no row with several fixed
   pieces side by side; use two lines or `flexWrap`.
 - Code, comments, commits, PRs, documentation and the changelog in English.
-- Verify before reporting: `claude plugin test plugin/agent-team` and
-  `claude plugin validate plugin/agent-team`.
+- While building, run the test files of the area you touch. The whole suite
+  (`claude plugin test plugin/agent-team`) and `claude plugin validate
+  plugin/agent-team` run once when the change is finished, and again before a
+  commit or release only if the code changed since their last green run.
 - Never commit or push; never touch a real `~/.claude` folder in tests.
 - Follow GitHub Flow and Conventional Commits as CONTRIBUTING.md describes.

@@ -1,7 +1,8 @@
 // The pane's state (atoms and store keys), its limits and timings, and the pure logic over the team.
 
-import type { AgentRow, BoardNote, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PluginsSeen, SetupState, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
+import type { AgentRow, BoardNote, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
 import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, ProjectSub, Proposal, SubTabs, TeamSub } from '../types'
+import type { LoadedSkills, ProjectLocal, ScopedPlugin } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
 import { opsOf } from './github'
 import { t, tn } from './i18n'
@@ -77,7 +78,7 @@ export const packDeleteAsk = (id: string): string => `pack-delete-${id}`
 
 /** The tabs under the drawing, each one card, in the order their buttons are drawn. */
 export type CardId = 'team' | 'skills' | 'jobs' | 'github' | 'usage' | 'project'
-export const TABS: readonly CardId[] = ['team', 'skills', 'jobs', 'github', 'usage', 'project']
+export const TABS: readonly CardId[] = ['team', 'skills', 'jobs', 'usage', 'github', 'project']
 /** Kept in `$.store` across sessions: the tab last shown. */
 export const TAB_KEY = 'tab'
 export const FIRST_TAB: CardId = 'team'
@@ -1321,12 +1322,11 @@ export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', '
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
-    "Skill packs. " +
-    'Actions: list; create {name, skills?}; rename {pack, name}; add, remove, set {pack, skills}; delete {pack}; ' +
-    'enable {plugin, scope?}: asks to turn on a plugin; ' +
-    "zone {pack, globs}: its folders, as root globs (* and ? within a segment, ** across); [] clears. " +
-    `about {pack, text}: what it is for, one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
-    `Pack: its id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
+    'Skill packs. Actions: list; create {name, skills?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
+    'delete {pack}: asks the person in the pane; enable {plugin, scope?}: asks to turn on a plugin; ' +
+    'zone {pack, globs}: root globs (* and ? in a segment, ** across); [] clears. ' +
+    `about {pack, text}: one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
+    `Pack: id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -2687,8 +2687,46 @@ export const enableAskedText = (plugin: string, scope: EnableScope): string =>
 export const enabledNote = (plugin: string, scope: EnableScope, isReloaded: boolean): string =>
   `${plugin} enabled (${scope}); ${isReloaded ? 'reloaded' : 'the person must type /reload-plugins before its skills load'}.`
 
+/** No pack waiting on a delete card. */
+export const NO_PACK_DELETES: PackDeleteAsk[] = []
+
+/** The pack tool's answer to `delete`: the person is asked in the pane, and nothing is deleted until they press Delete. */
+export const packDeleteAskedText = (name: string): string =>
+  `Asked the person to delete the pack "${name}" in the agent-team pane. Nothing is deleted until they press Delete; ` +
+  'a later prompt will say whether they deleted or kept it. Wait for them.'
+
+/** The note the model gets on the person's next prompt once they answered a delete card. */
+export const packDeleteNote = (name: string, isDeleted: boolean): string =>
+  isDeleted ? `The person deleted the pack "${name}" in the agent-team pane.` : `The person kept the pack "${name}": it was not deleted.`
+
+/** How many projects pick a pack or give it a zone, from the stored picks and zone books. */
+export const packProjectsOf = (id: string, armed: Record<string, ArmedEntry>, zoneBook: ZoneBook): number =>
+  new Set([...Object.keys(armed).filter(key => armed[key]?.packs.includes(id)), ...Object.keys(zoneBook).filter(key => id in (zoneBook[key] ?? {}))]).size
+
 /** What a plugin id may hold: `name@marketplace` in letters, digits, `.`, `_` and `-`, so no shell reads more into it. */
 export const PLUGIN_ID = /^[A-Za-z0-9][\w.-]*@[\w.-]+$/
+
+/** Whether a plugin id is this plugin's own (`agent-team@…`), which the Summary never turns off: that would unload the pane. */
+export const isOwnPlugin = (id: string): boolean => id.slice(0, id.indexOf('@')) === 'agent-team'
+
+/** The file types Open hands to the system's opener: text it shows, never a program it runs. */
+const TEXT_EXTENSIONS = new Set(['.md', '.json', '.jsonc', '.txt', '.yaml', '.yml', '.toml'])
+
+/**
+ * Whether Open may open a file rather than reveal it: both the name pressed and
+ * the file a link leads to must be text types, as Explorer and `xdg-open` run
+ * `.exe`, `.bat`, `.js`, `.lnk` or `.url` files they are handed.
+ */
+export const opensAsText = (path: string, resolved: string): boolean => {
+  const extensionOf = (one: string): string => {
+    const name = one.replace(/[\\/]+$/, '').replace(/^.*[\\/]/, '')
+    const dot = name.lastIndexOf('.')
+
+    return dot <= 0 ? '' : name.slice(dot).toLowerCase()
+  }
+
+  return TEXT_EXTENSIONS.has(extensionOf(path)) && TEXT_EXTENSIONS.has(extensionOf(resolved))
+}
 
 /**
  * The plugin a pack tool call asks to enable, checked against the installed
@@ -2720,23 +2758,172 @@ export const configPathsOf = (config: string | undefined, root: string): Omit<Co
           { group: 'global' as const, path: `${config}/settings.json` },
           { group: 'global' as const, path: memoryDirOf(config, root) },
         ]),
-    ...['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/settings.json', '.claude/settings.local.json'].map(name => ({
+    ...['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/settings.json', '.claude/settings.local.json', '.claude/skills'].map(name => ({
       group: 'project' as const,
       path: `${base}/${name}`,
     })),
   ]
 }
 
-/** A `file:` URL for a path, for the tab's links: forward slashes, a drive path with three. */
-export const fileUrlOf = (path: string): string => {
-  const plain = path.replace(/\\/g, '/')
+/** The Project tab's own-setup block before it is first read. */
+export const NO_LOCAL: ProjectLocal = { isRead: false, plugins: [], skills: undefined, hasSkillsTable: false }
 
-  return `file://${/^[a-z]:\//i.test(plain) ? '/' : ''}${encodeURI(plain)}`
+/**
+ * The engine's context listing of skills (`ContextSkills`) grouped for the
+ * Summary: this project's by name, count and tokens per origin, and the bare
+ * names (after the last `:`) that more than one entry carries.
+ */
+export const loadedSkillsOf = (raw: {
+  totalSkills: number
+  includedSkills: number
+  tokens: number
+  skillFrontmatter: readonly { name: string; source: string; pluginName?: string; tokens: number }[]
+}): LoadedSkills => {
+  const loaded: LoadedSkills = {
+    total: raw.totalSkills,
+    included: raw.includedSkills,
+    tokens: raw.tokens,
+    project: [],
+    user: { count: 0, tokens: 0 },
+    account: { count: 0, tokens: 0, names: [] },
+    plugins: { count: 0, tokens: 0, plugins: 0 },
+    others: { count: 0, tokens: 0 },
+    twice: [],
+  }
+  const pluginNames = new Set<string>()
+  const byBare = new Map<string, string[]>()
+  for (const skill of raw.skillFrontmatter) {
+    const tokens = skill.tokens ?? 0
+    let from: string
+    if (skill.source === 'projectSettings') {
+      loaded.project.push(skill.name)
+      from = 'project'
+    } else if (skill.source === 'userSettings') {
+      loaded.user.count += 1
+      loaded.user.tokens += tokens
+      from = 'user'
+    } else if (skill.source === 'syncedSkills') {
+      loaded.account.count += 1
+      loaded.account.tokens += tokens
+      loaded.account.names.push(skill.name)
+      from = 'account'
+    } else if (skill.source === 'plugin') {
+      loaded.plugins.count += 1
+      loaded.plugins.tokens += tokens
+      if (skill.pluginName !== undefined) pluginNames.add(skill.pluginName)
+      from = `plugin:${skill.pluginName ?? skill.name.split(':')[0] ?? ''}`
+    } else {
+      loaded.others.count += 1
+      loaded.others.tokens += tokens
+      from = 'other'
+    }
+    const bare = skill.name.slice(skill.name.lastIndexOf(':') + 1)
+    byBare.set(bare, [...(byBare.get(bare) ?? []), from])
+  }
+  loaded.project.sort()
+  loaded.account.names.sort()
+  loaded.plugins.plugins = pluginNames.size
+  // A copy is the person's own (project, user or account) beside another: plugins and built-ins may share a bare name.
+  const isOwnCopy = (one: string): boolean => one === 'project' || one === 'user' || one === 'account'
+  for (const [name, from] of byBare) if (from.length > 1 && from.some(isOwnCopy)) loaded.twice.push({ name, from })
+  loaded.twice.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+
+  return loaded
 }
+
+/**
+ * The plugins this project's settings turn on or off, from the project and
+ * the local layers' `enabledPlugins`, by id; an id in both shows the local
+ * setting, which wins.
+ */
+export const scopedPluginsOf = (projectLayer: unknown, localLayer: unknown): ScopedPlugin[] => {
+  const byId = new Map<string, ScopedPlugin>()
+  for (const [scope, layer] of [['project', projectLayer], ['local', localLayer]] as const) {
+    const enabled = layer !== null && typeof layer === 'object' ? (layer as { enabledPlugins?: unknown }).enabledPlugins : undefined
+    if (enabled === null || typeof enabled !== 'object' || Array.isArray(enabled)) continue
+    for (const [id, value] of Object.entries(enabled as Record<string, unknown>)) {
+      if (typeof value === 'boolean') byId.set(id, { id, isOn: value, scope })
+    }
+  }
+
+  return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+/** Whether a `CLAUDE.local.md` holds a skills table: a line starting with `|` that names a skill, any case. */
+export const hasSkillsTable = (text: string): boolean => text.split(/\r?\n/).some(line => line.trimStart().startsWith('|') && /skill/i.test(line))
+
+/** An absolute path with forward slashes and its `.` and `..` segments folded; a relative one is read from `base`. */
+const resolvedPath = (base: string, path: string): string => {
+  const plain = path.replace(/\\/g, '/')
+  const isAbsolute = plain.startsWith('/') || /^[a-z]:(\/|$)/i.test(plain)
+  const joined = isAbsolute ? plain : `${base.replace(/\\/g, '/').replace(/\/+$/, '')}/${plain}`
+  // The first part is the root: '' for `/`, the drive for `C:`, `//server/share` for a network share; `..` never climbs past it.
+  const share = /^\/\/[^/]+(\/[^/]+)?/.exec(joined)?.[0]
+  const parts: string[] = share === undefined ? [] : [share]
+  for (const part of (share === undefined ? joined : joined.slice(share.length)).split('/')) {
+    if (parts.length > 0 && (part === '' || part === '.')) continue
+    if (part === '..') {
+      if (parts.length > 1) parts.pop()
+      continue
+    }
+    parts.push(part)
+  }
+  const out = parts.join('/')
+
+  return out === '' ? '/' : out
+}
+
+/**
+ * The folder a project's setup is kept under: its main checkout when `root`
+ * is a linked git worktree, whose `.git` is a file `gitdir: <main>/.git/worktrees/<name>`
+ * (absolute or relative, either slash style); otherwise `root` itself.
+ */
+export const setupRootOf = (root: string, gitFileText: string | undefined): string => {
+  const pointer = gitFileText === undefined ? undefined : /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(gitFileText)?.[1]
+  if (pointer === undefined || pointer === '') return root
+  const main = /^(.*)\/\.git\/worktrees\/[^/]+\/?$/.exec(resolvedPath(root, pointer))?.[1]
+
+  return main === undefined ? root : main === '' ? '/' : main
+}
+
+/** How a linked worktree keeps its setup: `separate` only when the option says so exactly, `shared` (its main checkout's) otherwise. */
+export const worktreeSetupOf = (value: unknown): 'shared' | 'separate' => (value === 'separate' ? 'separate' : 'shared')
+
+/** The `projectMarkers` option as a list: comma-separated names or simple globs, trimmed, blanks left out. */
+export const projectMarkersFrom = (value: unknown): string[] =>
+  typeof value === 'string' ? value.split(',').map(marker => marker.trim()).filter(marker => marker !== '') : []
+
+/** Whether a name matches a marker: `*` any run of characters, `?` one; everything else is literal, so no marker is malformed. */
+const matchesMarker = (name: string, marker: string, isCaseless: boolean): boolean => {
+  const pattern = marker
+    .split('')
+    .map(char => (char === '*' ? '.*' : char === '?' ? '.' : char.replace(/[.+^${}()|[\]\\]/g, '\\$&')))
+    .join('')
+
+  return new RegExp(`^${pattern}$`, isCaseless ? 'is' : 's').test(name)
+}
+
+/**
+ * Whether a folder is a project the setup is offered in: a manifest or a
+ * `.sln` found there, a `.git` file or folder at its root, or a root entry
+ * matching one of the `projectMarkers` (case-insensitive where the file
+ * system is). README, AGENTS and CLAUDE alone do not count: any folder may
+ * hold them.
+ */
+export const isProjectRoot = (found: readonly { name: string }[], rootNames: readonly string[], markers: readonly string[] = [], isCaseless = false): boolean =>
+  found.some(file => !(PRESENCE_ONLY as readonly string[]).includes(file.name)) ||
+  rootNames.includes('.git') ||
+  rootNames.some(name => markers.some(marker => matchesMarker(name, marker, isCaseless)))
 
 /** Kept in `$.store`: each project's setup, by `projectKeyOf`. */
 export const SETUP_KEY = 'projectSetup'
-export type SetupRecord = { fingerprint: string; at: number; dismissedFingerprint?: string }
+export type SetupRecord = { fingerprint: string; at: number; dismissedFingerprint?: string; never?: true; steps?: SetupStep[] }
+
+/** Every step of the setup prompt, in the order the prompt names them. */
+export const SETUP_STEPS: readonly SetupStep[] = ['docs', 'packs', 'plugins', 'localSkills', 'table']
+
+/** The steps a record keeps, in the prompt's order; every step when it keeps none. */
+export const stepsOf = (record: SetupRecord | undefined): SetupStep[] => (record?.steps === undefined ? [...SETUP_STEPS] : SETUP_STEPS.filter(step => record.steps?.includes(step)))
 
 /** The setup book read back from the store, whatever it held. */
 export const setupBookFrom = (value: unknown): Record<string, SetupRecord> => {
@@ -2744,12 +2931,14 @@ export const setupBookFrom = (value: unknown): Record<string, SetupRecord> => {
   const book: Record<string, SetupRecord> = {}
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (entry === null || typeof entry !== 'object') continue
-    const { fingerprint, at, dismissedFingerprint } = entry as Record<string, unknown>
+    const { fingerprint, at, dismissedFingerprint, never, steps } = entry as Record<string, unknown>
     if (typeof fingerprint !== 'string') continue
     book[key] = {
       fingerprint,
       at: typeof at === 'number' && Number.isFinite(at) ? at : 0,
       ...(typeof dismissedFingerprint === 'string' ? { dismissedFingerprint } : {}),
+      ...(never === true ? { never: true as const } : {}),
+      ...(Array.isArray(steps) ? { steps: SETUP_STEPS.filter(step => steps.includes(step)) } : {}),
     }
   }
 
@@ -2787,35 +2976,85 @@ export const NO_SETUP: SetupState = { kind: 'unknown' }
 export const setupStateOf = (fingerprint: string, record: SetupRecord | undefined): SetupState => {
   if (record === undefined) return { kind: 'new', fingerprint }
   if (record.fingerprint === fingerprint) return { kind: 'done', fingerprint, at: record.at }
+  if (record.dismissedFingerprint === fingerprint) return { kind: 'dismissed', fingerprint, at: record.at }
 
-  return { kind: record.dismissedFingerprint === fingerprint ? 'dismissed' : 'changed', fingerprint, at: record.at }
+  // A record holding only a "Not now" was never a setup: nothing it says can have changed.
+  return record.fingerprint === '' ? { kind: 'new', fingerprint } : { kind: 'changed', fingerprint, at: record.at }
 }
 
-/** The prompt "Set up" sends, in the pane's language: the lead maps the project and proposes, the person decides. */
-export const setupPrompt = (language: 'en' | 'es'): string =>
-  language === 'es'
-    ? [
-        'Configura este proyecto para el equipo de agentes, sin cambiar nada hasta que yo diga que sí:',
-        '1. Manda al explorer a mapear el proyecto: stack, motores, herramientas y comandos de test.',
-        '2. Compáralo con mis packs de skills y las skills instaladas, también las del pack Inactivas (usa skill_packs list).',
-        '3. Propónme, y espera mi OK: qué pack(s) elegir para este proyecto, qué plugins apagados activar con scope local, ' +
-          'qué skills o plugins que faltan merece la pena instalar (búscalos con SearchSkills y SearchPlugins), ' +
-          'y la zona de cada pack que propongas en este proyecto: las carpetas que cubren sus skills, como globs desde la raíz (web/src/**), ' +
-          'que fijarás con skill_packs zone, y para qué sirve (skill_packs about, una línea de hasta 80 caracteres); cada cosa con una línea de por qué.',
-        '4. Si el proyecto no tiene una tabla de skills en CLAUDE.local.md, propón una.',
-        '5. Sé idempotente: conserva lo que ya existe y solo añade o actualiza lo que falte o esté desfasado.',
-      ].join('\n')
-    : [
-        'Set up this project for the agent team, changing nothing until I say yes:',
-        '1. Send the explorer to map the project: stack, engines, tools and test commands.',
-        '2. Compare it with my skill packs and the installed skills, the Inactive ones included (use skill_packs list).',
-        '3. Propose, and wait for my OK on: which pack(s) to pick for this project, which disabled plugins to enable at local scope, ' +
-          'which missing skills or plugins are worth installing (search with SearchSkills and SearchPlugins), ' +
-          "and each suggested pack's zone in this project: the folders its skills cover, as globs from the root (web/src/**), " +
-          'to set with skill_packs zone, and what it is for (skill_packs about, one line up to 80 characters); each with one line of why.',
-        '4. If the project has no skills table in CLAUDE.local.md, propose one.',
-        '5. Be idempotent: keep what already exists and only add or update what is missing or stale.',
-      ].join('\n')
+/**
+ * Where a folder's setup stands, `isWorktree` when its record is its main
+ * checkout's: a worktree is asked only while main was never set up, since its
+ * branch may differ from main's and would flip the shared fingerprint.
+ */
+export const setupStateIn = (fingerprint: string, record: SetupRecord | undefined, isWorktree: boolean): SetupState => {
+  const state = setupStateOf(fingerprint, record)
+
+  if (!isWorktree || record === undefined || (state.kind !== 'changed' && state.kind !== 'new')) return state
+  // Only a real setup counts as done; a record holding a "Not now" stays dismissed, one holding only choices stays new.
+  if (record.fingerprint !== '') return { kind: 'done', fingerprint, at: record.at }
+
+  return record.dismissedFingerprint === undefined ? state : { kind: 'dismissed', fingerprint, at: record.at }
+}
+
+/** The setup prompt's parts, by language: the opening line, the parts every prompt keeps, and each step the person may leave out. */
+const SETUP_TEXT = {
+  en: {
+    head: 'Set up this project for the agent team, changing nothing until I say yes:',
+    map: 'Send the explorer to map the project: stack, engines, tools and test commands.',
+    docs:
+      "Docs: have the explorer also read the project's docs: CLAUDE.md, CLAUDE.local.md, AGENTS.md, README and CONTRIBUTING in full; from docs/ only the index and the ADR titles, opening only what covers the stack, the layout or decisions. Check them against the code instead of taking them as given: tell me where they disagree with the project (commands that no longer exist, folders that moved, a decision the code does not follow, a stack that changed), and use only what holds to pick packs, zones and skills.",
+    compare: 'Compare it with my skill packs and the installed skills, the Inactive ones included (use skill_packs list).',
+    packs:
+      "Packs: propose which pack(s) to pick for this project, each suggested pack's zone in this project (the folders its skills cover, as globs from the root, web/src/**, " +
+      'to set with skill_packs zone) and what it is for (skill_packs about, one line up to 80 characters). ' +
+      'Packs are reusable task groups shared by every project: pick existing packs first, and create a pack only for a reusable task no pack covers.',
+    plugins:
+      'Plugins: propose which disabled plugins to enable at local scope (enabledPlugins in .claude/settings.local.json, the option for a whole plugin installed from a marketplace), ' +
+      'and which missing skills or plugins are worth installing (search with SearchSkills and SearchPlugins).',
+    localSkills:
+      'Project-only skills: a skill that serves only this project (named after it, its guide, its course) never goes in a pack: keep it local to this project and never committed. ' +
+      'Prefer proposing a copy under <repo>/.claude/skills/<name>/, kept out of git (.claude/ already ignored, or add .claude/skills/ to .git/info/exclude; never commit it), ' +
+      'and then turning the global copy off or removing it.',
+    table: 'If the project has no skills table in CLAUDE.local.md, propose one.',
+    wait: 'Propose each item with one line of why, and wait for my OK before changing anything.',
+    idempotent: 'Be idempotent: keep what already exists and only add or update what is missing or stale.',
+  },
+  es: {
+    head: 'Configura este proyecto para el equipo de agentes, sin cambiar nada hasta que yo diga que sí:',
+    map: 'Manda al explorer a mapear el proyecto: stack, motores, herramientas y comandos de test.',
+    docs:
+      'Documentación: que el explorer lea también la documentación del proyecto: CLAUDE.md, CLAUDE.local.md, AGENTS.md, README y CONTRIBUTING enteros; de docs/ solo el índice y los títulos de los ADR, abriendo solo lo que trate de stack, estructura o decisiones. Contrástala con el código en vez de darla por buena: avísame de dónde no cuadra con el proyecto (comandos que ya no existen, carpetas que se movieron, una decisión que el código no sigue, un stack que cambió), y usa solo lo que se sostenga para elegir packs, zonas y skills.',
+    compare: 'Compáralo con mis packs de skills y las skills instaladas, también las del pack Inactivas (usa skill_packs list).',
+    packs:
+      'Packs: propón qué pack(s) elegir para este proyecto, la zona de cada pack que propongas en este proyecto (las carpetas que cubren sus skills, como globs desde la raíz, web/src/**, ' +
+      'que fijarás con skill_packs zone) y para qué sirve (skill_packs about, una línea de hasta 80 caracteres). ' +
+      'Los packs son grupos de tareas reutilizables que comparten todos los proyectos: elige primero packs existentes, y crea un pack solo para una tarea reutilizable que ningún pack cubra.',
+    plugins:
+      'Plugins: propón qué plugins apagados activar con scope local (enabledPlugins en .claude/settings.local.json, la opción para un plugin entero instalado desde un marketplace), ' +
+      'y qué skills o plugins que faltan merece la pena instalar (búscalos con SearchSkills y SearchPlugins).',
+    localSkills:
+      'Skills solo de este proyecto: una skill que solo sirve a este proyecto (con su nombre, su guía, su asignatura) nunca va en un pack: mantenla local a este proyecto y nunca commiteada. ' +
+      'Propón preferiblemente una copia en <repo>/.claude/skills/<nombre>/, fuera de git (.claude/ ya ignorado, o añade .claude/skills/ a .git/info/exclude; nunca la commitees), ' +
+      'y apagar o quitar después la copia global.',
+    table: 'Si el proyecto no tiene una tabla de skills en CLAUDE.local.md, propón una.',
+    wait: 'Propón cada cosa con una línea de por qué, y espera mi OK antes de cambiar nada.',
+    idempotent: 'Sé idempotente: conserva lo que ya existe y solo añade o actualiza lo que falte o esté desfasado.',
+  },
+} as const
+
+/**
+ * The prompt "Set up" sends, in the pane's language, built from the steps
+ * chosen: reading the project, waiting for the OK and being idempotent are
+ * in every prompt; the lines are numbered in order.
+ */
+export const setupPrompt = (language: 'en' | 'es', steps: readonly SetupStep[] = SETUP_STEPS): string => {
+  const text = SETUP_TEXT[language]
+  const chosen = SETUP_STEPS.filter(step => steps.includes(step))
+  const lines = [text.map, ...chosen.filter(step => step === 'docs').map(step => text[step]), text.compare, ...chosen.filter(step => step !== 'docs').map(step => text[step]), text.wait, text.idempotent]
+
+  return [text.head, ...lines.map((line, i) => `${i + 1}. ${line}`)].join('\n')
+}
 
 // ------------------------------------------------------------ the lead's own context
 
@@ -3236,4 +3475,46 @@ export const afterAgentCall = (squad: Team, id: string, path: string | undefined
   if (next === row) return { team: squad, lines }
 
   return { team: { ...squad, agents: squad.agents.map(a => (a === row ? next : a)) }, lines }
+}
+
+// ------------------------------------------------------- the compaction window ("Compact at")
+
+/** The window moves in steps of this many tokens. */
+const COMPACT_STEP = 100_000
+/** The smallest window `/autocompact` takes. */
+export const COMPACT_MIN = COMPACT_STEP
+const COMPACT_CEILING = 1_000_000
+/** The windows the row has a button for. */
+export const COMPACT_PRESETS: readonly number[] = [200_000, 400_000, 600_000, 800_000, 1_000_000]
+
+/** The largest window one can ask for: 1M, or the model's own when it is smaller (0: not known yet). */
+export const compactMax = (modelWindow: number): number => (modelWindow > 0 ? Math.min(COMPACT_CEILING, modelWindow) : COMPACT_CEILING)
+
+/** 300000 as `300k`, 1000000 as `1M`. */
+export const compactLabel = (tokens: number): string =>
+  tokens % 1_000_000 === 0 ? `${tokens / 1_000_000}M` : tokens % 1000 === 0 ? `${tokens / 1000}k` : String(tokens)
+
+/** A typed window as tokens: `300k`, `300000` or `0.3M`, in any case; undefined when it is no size. */
+export const parseCompactWindow = (typed: string): number | undefined => {
+  const m = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(typed.trim())
+  if (m === null) return undefined
+  const times = { '': 1, k: 1000, m: 1_000_000 }[(m[2] ?? '').toLowerCase() as '' | 'k' | 'm']
+  const tokens = Number(m[1]) * times
+
+  return tokens > 0 ? Math.round(tokens) : undefined
+}
+
+/** The window to the nearest 100k, within 100k and the largest one the model allows. */
+export const clampCompactWindow = (tokens: number, modelWindow: number): number =>
+  Math.min(compactMax(modelWindow), Math.max(COMPACT_STEP, Math.round(tokens / COMPACT_STEP) * COMPACT_STEP))
+
+/** The text of each way the engine settles the window (the breakdown's `autocompactSource`), for the line under the row. */
+export const COMPACT_SOURCE_KEYS: Record<string, Key> = {
+  env: 'compact.source.env',
+  settings: 'compact.source.settings',
+  clientdata: 'compact.source.clientdata',
+  experiment: 'compact.source.experiment',
+  'model-default': 'compact.source.model-default',
+  'unknown-model': 'compact.source.unknown-model',
+  auto: 'compact.source.auto',
 }

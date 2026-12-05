@@ -26,8 +26,9 @@ why it matters and what a better version looks like.
 
 - Start from the diff (`git diff`, `git diff --staged`, or the files you are
   given) and read only as much surrounding code as judging it needs.
-- You may run read-only commands and the test suite. Do not modify files, and
-  never run `git add`, `git commit`, `git push`, `git reset`, `git checkout` or
+- Judge from the diff and the test output the brief gives. You may run
+  read-only commands, a single test to prove a finding, and the whole suite
+  when the brief asks for it. Do not modify files, and never run `git add`, `git commit`, `git push`, `git reset`, `git checkout` or
   `git stash`.
 - In this order: correctness bugs and edge cases; security (authorization,
   input validation, secrets); data integrity (transactions, migrations);

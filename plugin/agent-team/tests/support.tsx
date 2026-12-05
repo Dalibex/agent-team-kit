@@ -1,6 +1,6 @@
 import { mock, test as engineTest } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { AgentInfo, AgentSpawnInput, CommandInfo, EngineInterface, HttpInit, HttpResponse, On, ProcessRunInit, ToolCallResult, ToolSpec } from 'claude-code'
+import type { AgentInfo, AgentSpawnInput, CommandInfo, EngineInterface, FsEntry, HttpInit, HttpResponse, On, ProcessRunInit, ToolCallResult, ToolSpec } from 'claude-code'
 
 import { COVER_CLASS } from '../hooks/state'
 
@@ -112,6 +112,8 @@ export type World = {
   clips: (string | undefined)[]
   /** Each `$.ui.toast` text, in order. */
   toasts: string[]
+  /** Each text `$.ui.copy` put on the clipboard, in order. */
+  copied: string[]
   /**
    * What `$.fs.read`, `$.fs.stat` and `$.fs.exists` answer, by path; `$.fs.write` writes here
    * too. It starts with the plugin's own manifest, at the version `MANIFEST_VERSION`.
@@ -123,6 +125,10 @@ export type World = {
   rawBytes: Record<string, number[]>
   /** Symbolic links: the path of a link, and the file it leads to. */
   links: Record<string, string>
+  /** Paths whose resolved look the rules refuse: `$.fs.stat` with `resolve` answers them unknown, with no `realPath`. */
+  refusedLooks: string[]
+  /** What `$.session.info()` names as the platform; left out, the call rejects, as no engine answer gives one. */
+  platform?: 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown'
   /** Makes a `$.fs.write` to this path fail, once the test says. */
   failWrite: ((path: string) => boolean) | undefined
   /** Makes a `$.store.set` of this key fail, once the test says. */
@@ -158,7 +164,7 @@ export type World = {
   /** What `$.command.list` answers. */
   commands: CommandInfo[]
   /** Each prompt that reached the bottom of `prompt.submit`: its text and the context hooks added. */
-  submitted: { text: string; context: readonly string[] }[]
+  submitted: { text: string; context: readonly string[]; asUser?: boolean }[]
   /** What `$.session.root()` answers: the folder the session started in until the test moves it, as `/cd` does. */
   root: string
   /** The input of each spawn that reached the engine, as the plugin's hooks left it. */
@@ -167,6 +173,8 @@ export type World = {
   stored: Record<string, unknown>
   /** Makes `$.prompt.submit` reject, as a refused prompt does. */
   failSubmit: boolean
+  /** When set, the bottom of `prompt.submit` drops each prompt with this reason, as a settings hook's block or a Stop does. */
+  dropSubmit?: string
   /** What `$.session.surfaces()` answers: a person at a desktop, unless the test empties it (a -p run). */
   surfaces: string[]
   /** What `$.settings.read({ source })` answers, by source; a source left out holds nothing. */
@@ -211,10 +219,12 @@ export const boot = (
     logs: [],
     clips: [],
     toasts: [],
+    copied: [],
     files: { '.claude-plugin/plugin.json': JSON.stringify({ name: 'agent-team', version: MANIFEST_VERSION }) },
     written: [],
     rawBytes: {},
     links: {},
+    refusedLooks: [],
     failWrite: undefined,
     failStoreSet: undefined,
     failRead: undefined,
@@ -347,7 +357,8 @@ export const boot = (
   on('prompt.submit', (_, e) => {
     // A failing hook leaves the event unanswered, so the engine rejects the caller: a prompt that could not be sent.
     if (world.failSubmit) throw new Error('the prompt is busy')
-    world.submitted.push({ text: e.text, context: e.context ?? [] })
+    if (world.dropSubmit !== undefined) return { drop: world.dropSubmit }
+    world.submitted.push({ text: e.text, context: e.context ?? [], ...((e as { asUser?: boolean }).asUser === true || (e.origin as { asUser?: boolean } | undefined)?.asUser === true ? { asUser: true } : {}) })
 
     return { text: e.text, ...(e.context === undefined ? {} : { context: e.context }) }
   })
@@ -362,6 +373,11 @@ export const boot = (
     if (world.failCompact) throw new Error('a turn is running')
 
     return world.isCompacting ? { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } : { skip: 'probado desde el test' }
+  })
+  on('ui.copy', (_, e) => {
+    world.copied.push(e.text)
+
+    return { value: { isCopied: true } as never }
   })
   on('ui.toast', (_, e) => {
     world.toasts.push(e.text)
@@ -381,8 +397,19 @@ export const boot = (
 
     return key === undefined ? undefined : world.files[key]
   }
+  on('session.info', () => {
+    if (world.platform === undefined) throw new Error('no platform in this test')
+
+    return { value: { platform: world.platform } as never }
+  })
   on('fs.stat', (_, e) => {
+    if (e.resolve === true && world.refusedLooks.includes(plainPath(e.path))) return { value: { kind: 'other', size: 0, mtimeMs: 0, isLink: true } }
     const text = fileAt(e.path)
+    // A folder is any path some file lies under.
+    const folder = target(e.path).replace(/\/+$/, '')
+    if (text === undefined && Object.keys(world.files).some(k => k.startsWith(`${folder}/`))) {
+      return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: folder } : {}) } }
+    }
     if (text === undefined) throw new Error(`ENOENT: ${e.path}`)
     const isLink = world.links[plainPath(e.path)] !== undefined
 
@@ -409,8 +436,8 @@ export const boot = (
 
     return {
       value: [
-        ...names.map(name => ({ name, kind: 'file', size: 0, mtimeMs: 0, isLink: false })),
-        ...folders.map(name => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })),
+        ...names.map(name => ({ name, kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false })),
+        ...folders.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })),
       ],
     }
   })
@@ -535,8 +562,24 @@ export const start = ($: Engine) => $.session.start({ cwd: '/', surface: 'deskto
 
 export const TAB_IDS = ['team', 'skills', 'jobs', 'github', 'usage'] as const
 
+/** Every tab that can be pressed: the ones TAB_IDS scans, and the project tab, which a test asks for by name. */
+type TabId = (typeof TAB_IDS)[number] | 'project'
+
+/** An agent as the engine lists it, with the fields a test does not care about filled in. */
+export const agentInfo = (one: Pick<AgentInfo, 'id' | 'type' | 'description' | 'status'>): AgentInfo => ({
+  kind: 'local_agent',
+  taskStatus: 'running',
+  label: one.description,
+  startTime: 0,
+  cwd: '/',
+  tokenCount: 0,
+  tokenSamples: [],
+  hasRow: true,
+  ...one,
+})
+
 /** Shows a tab, as a press on its button does. */
-export const onTab = async ($: Engine, id: (typeof TAB_IDS)[number]): Promise<void> => {
+export const onTab = async ($: Engine, id: TabId): Promise<void> => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: `tab-${id}` })
   await ui.unmount()
@@ -565,7 +608,7 @@ export const shows = async (
   surface: (typeof SURFACES)[number],
   text: RegExp,
   type = 'Text',
-  tab?: (typeof TAB_IDS)[number],
+  tab?: TabId,
 ): Promise<boolean> => {
   const was = await shownTab($)
   let found = false

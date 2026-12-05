@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { boot, drawing, finish, PANE, shows, spawn, start, SURFACES, unfold, usage } from './support'
+import { agentInfo, boot, drawing, finish, PANE, shows, spawn, start, SURFACES, unfold, usage } from './support'
 
 /** The drawing's source on the desktop, where the pane carries its images. */
 const svgOf = drawing
@@ -17,7 +17,7 @@ const SHIMMER = 'attributeName="gradientTransform"'
 
 test('a late spawn fills in an adopted row that already ended, without reopening it', async ($, on) => {
   const world = boot(on)
-  world.listed = [{ id: 'late', type: 'implementer', description: 'Adopted', status: 'running' }]
+  world.listed = [agentInfo({ id: 'late', type: 'implementer', description: 'Adopted', status: 'running' })]
   await start($)
   await finish($, 'late')
   await spawn($, 'late', 'implementer', { description: 'Real description', model: 'claude-haiku-5-5' })
@@ -76,7 +76,7 @@ test("a turn.complete after the list closed a row fills in its real end and coun
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'Explore')
-  world.listed = [{ id: 'a1', type: 'Explore', description: 'Job a1', status: 'completed' }]
+  world.listed = [agentInfo({ id: 'a1', type: 'Explore', description: 'Job a1', status: 'completed' })]
   await world.clock.advance(16_000)
 
   for (const surface of SURFACES) {
@@ -98,7 +98,7 @@ test('the reconcile leaves a row alone that was active when the list was taken',
   const world = boot(on)
   await start($)
   await spawn($, 'a1', 'Explore')
-  world.listed = [{ id: 'a1', type: 'Explore', description: 'Job a1', status: 'completed' }]
+  world.listed = [agentInfo({ id: 'a1', type: 'Explore', description: 'Job a1', status: 'completed' })]
   // A tool call lands at the very time of the list: newer than its snapshot.
   world.onList = async () => {
     world.onList = undefined

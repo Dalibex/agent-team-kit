@@ -7,30 +7,40 @@ import type { Frames, Picture } from './state'
 import type { AgentRow, ConfigPath, ContextLimit, EnableAsk, EnableScope, ForegroundJob, Pack, PackZones, Role, ShellTask, SkillView, Team, TeamModels, TeamRole, Trail, ZoneBook } from '../types'
 import { ciFinished, opsOf, readGit } from './github'
 import { classify, progressOf } from './jobs'
-import { contextLimitOf, contextOfUsage, extendTrail, newWarnings, pruneWarned, resetText, trailFrom, usageOf, windowName } from './usage'
+import { contextLimitOf, contextOfUsage, extendTrail, newWarnings, pruneWarned, refreshContext, resetText, trailFrom, usageOf, windowName } from './usage'
+import { COMPACT_ENV, NO_COMPACT } from './stats'
+import { clampCompactWindow, COMPACT_MIN, compactLabel, compactMax, parseCompactWindow } from './state'
 import { lang, t, tn } from './i18n'
 import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT } from './rules'
 import type { UpdateRecord } from './update'
 import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
-import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, setupStateOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { OPEN_KEY, PANE } from './state'
+import { SETUP_STEPS, stepsOf } from './state'
+import type { SetupStep } from '../types'
+import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf } from './state'
+import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import type { HandoverReason, HandoverRecord } from '../types'
 import { handoverRequest, NO_PENDING } from './state'
 import { withoutPackZones } from './state'
+import { loadedSkillsOf } from './state'
 import { handoverBookFrom, handoverContext, handoverFile, handoverFileNameOf, HANDOVER_DIR, HANDOVER_FRESH_MS, HANDOVER_KEY, NO_GUARD, NO_PROPOSAL, withHandover } from './state'
 import { contextLevelOf, percentText } from './usage'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
 import type { SubTabs } from '../types'
 import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
+import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
+import { isOwnPlugin, opensAsText } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
 const now = atom({ plugin: 'agent-team', key: 'now' } as const, 0)
 const expanded = atom({ plugin: 'agent-team', key: 'expanded' } as const, NO_IDS)
 const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { shape: USAGE_SHAPE })
+const compact = atom({ plugin: 'agent-team', key: 'compact' } as const, NO_COMPACT)
 const git = atom({ plugin: 'agent-team', key: 'git' } as const, NO_GIT, { shape: GIT_SHAPE })
 const tab = atom({ plugin: 'agent-team', key: 'tab' } as const, FIRST_TAB)
 const subTabs = atom({ plugin: 'agent-team', key: 'subTabs' } as const, FIRST_SUB_TABS)
@@ -54,11 +64,21 @@ const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
 const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, NO_IDS)
+const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as const, NO_PACK_DELETES)
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
+const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
+const paneClosed = atom({ plugin: 'agent-team', key: 'paneClosed' } as const, false)
+const setupStepsAt = atom({ plugin: 'agent-team', key: 'setupStepsAt' } as const, '' as '' | 'card' | 'summary')
+const setupSteps = atom({ plugin: 'agent-team', key: 'setupSteps' } as const, [...SETUP_STEPS])
+const setupOffer = atom({ plugin: 'agent-team', key: 'setupOffer' } as const, true)
+const worktreeSetup = atom({ plugin: 'agent-team', key: 'worktreeSetup' } as const, 'shared' as 'shared' | 'separate')
+const projectMarkers = atom({ plugin: 'agent-team', key: 'projectMarkers' } as const, [] as string[])
+const localPluginErrors = atom({ plugin: 'agent-team', key: 'localPluginErrors' } as const, {} as Record<string, string>)
 const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
+const projectLocal = atom({ plugin: 'agent-team', key: 'projectLocal' } as const, NO_LOCAL)
 const autoCompactGuard = atom({ plugin: 'agent-team', key: 'autoCompact' } as const, NO_GUARD)
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
@@ -456,13 +476,17 @@ export async function showSubTab<K extends keyof SubTabs>($: EngineInterface, ca
   await quietly($.store.set(SUB_TABS_KEY, await read($, subTabs)))
 }
 
-/** Fills the pickers with the session's slash commands and skills, built-ins and this pane's own left out. */
+/** Fills the pickers with the session's slash commands and skills, this pane's own left out.
+ * Built-ins stay, flagged: bundled skills (`simplify`) count as installed, and
+ * the API cannot tell them from built-in commands (`clear`). The pickers skip them. */
 export async function loadChoices($: EngineInterface): Promise<void> {
   const listed = await $.command.list()
   const own = new Set([COMMAND])
   const picked = listed
-    .filter(c => c.source !== 'builtin' && !own.has(c.name))
-    .map(c => ({ name: c.name, description: c.description }))
+    .filter(c => !own.has(c.name))
+    .map(c => (c.source === 'builtin'
+      ? { name: c.name, description: c.description, isBuiltin: true as const }
+      : { name: c.name, description: c.description }))
     .sort((a, b) => a.name.localeCompare(b.name))
   await update($, choices, () => picked)
 }
@@ -551,6 +575,10 @@ export async function followProject($: EngineInterface): Promise<void> {
   if (folder === undefined || folder === '') return
   if (projectKeyOf(folder) === (await read($, project))) return
   await loadProject($, folder)
+  // A session may start in a spare folder and reach its project later: setup is asked for the new root.
+  await quietly(checkSetup($, folder))
+  // ...and the Project tab, when it is the one shown, lists the new root's files, plugins and skills.
+  if ((await read($, tab)) === 'project') await quietly(readConfigPaths($))
 }
 
 /** One slot changed in a list: a skill another slot already holds does not go in twice, and only a list's first copy of a skill stays. */
@@ -725,9 +753,57 @@ export async function deletePack($: EngineInterface, id: string): Promise<void> 
     return
   }
   await update($, expanded, list => list.filter(one => one !== ask))
-  if (!(await changePacks($, list => list.map(one => (one?.id === id ? null : one))))) return
+  await removePack($, id)
+}
+
+/** The delete itself, the pane's second press and the delete card's alike: the pack, its pick and its zones go. False when the packs could not be saved. */
+async function removePack($: EngineInterface, id: string): Promise<boolean> {
+  if (!(await changePacks($, list => list.map(one => (one?.id === id ? null : one))))) return false
+  // a delete card Claude raised for it goes too: there is nothing left to answer
+  await update($, packDeleteAsks, asks => asks.filter(a => a.id !== id))
   await forgetPack($, id)
-  await showSkills($, PACKS_VIEW)
+  // The pack open in the pane closes with it; another view (a card's press from any tab) stays as it is.
+  const shown = await read($, skillView)
+  if (shown.kind === 'pack' && shown.id === id) await showSkills($, PACKS_VIEW)
+
+  return true
+}
+
+/**
+ * The pack tool's `delete`: never deletes anything itself. It checks the pack
+ * exists and raises the pane's card, with its skills and the projects that
+ * pick it or give it a zone; the person's Delete is the OK. The answer tells
+ * the model to wait.
+ */
+export async function requestPackDelete($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError?: true }> {
+  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  // The same lookup and refusals as every other action, run over the list without keeping its result.
+  const outcome = packToolOn(list, { ...input, action: 'delete' }, [], '')
+  const pack = list.find(one => one !== null && one.id === outcome.deleted)
+  if (outcome.isError === true || pack === undefined || pack === null) return { text: outcome.text, isError: true }
+  const armedBook = await $.store.get(ARMED_KEY).then(armedBookFrom, () => ({}))
+  const zoneBook = (await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)) ?? {}
+  const asked = { id: pack.id, name: pack.name, skills: pack.skills.length, projects: packProjectsOf(pack.id, armedBook, zoneBook) }
+  await update($, packDeleteAsks, asks => [...asks.filter(a => a.id !== pack.id), asked])
+
+  return { text: packDeleteAskedText(pack.name === '' ? pack.id : pack.name) }
+}
+
+/**
+ * The person's answer on a delete card: Delete runs the pane's own delete, Keep
+ * drops the card; the model hears which on the next prompt, by the pack's name
+ * as it is now. A pack gone meanwhile (another window deleted it) drops the
+ * card with no note.
+ */
+export async function answerPackDelete($: EngineInterface, id: string, isDeleting: boolean): Promise<void> {
+  const ask = (await read($, packDeleteAsks)).find(a => a.id === id)
+  await update($, packDeleteAsks, asks => asks.filter(a => a.id !== id))
+  if (ask === undefined) return
+  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const pack = list.find(one => one !== null && one.id === id)
+  if (pack === undefined || pack === null) return
+  const isDeleted = isDeleting && (await removePack($, id))
+  await update($, enableNotes, notes => [...notes, packDeleteNote(pack.name === '' ? pack.id : pack.name, isDeleted)])
 }
 
 /** What goes with a deleted pack: its pick, for this project, and its zones, in every project. */
@@ -772,6 +848,8 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   if (input.action === 'zone') return changeZones($, input)
+  // A pack is deleted only by the person: from whichever path, the tool's delete raises the pane's card.
+  if (input.action === 'delete') return requestPackDelete($, input).then(asked => ({ text: asked.text, isError: asked.isError === true }))
   if (input.action === 'list') {
     const stored = await readPacks($).catch(() => undefined)
     const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)))
@@ -798,11 +876,6 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   // A refused call names its own reason, even when the unchanged list could not be written back.
   if (outcome.isError) return { text: outcome.text, isError: true }
   if (!isSaved) return { text: 'The packs could not be saved; nothing changed.', isError: true }
-  if (outcome.deleted !== undefined) {
-    await forgetPack($, outcome.deleted)
-    const shown = await read($, skillView)
-    if (shown.kind === 'pack' && shown.id === outcome.deleted) await update($, skillView, () => PACKS_VIEW)
-  }
 
   return { text: outcome.text, isError: outcome.isError === true }
 }
@@ -1465,6 +1538,11 @@ async function redrawAtEdge($: EngineInterface): Promise<void> {
 // A module variable: a reload reads it once more, harmlessly.
 let limitReadFor: number | undefined
 
+/** The context limit is read again at the next measurement: the compaction window changed (here, or in /config). */
+export function forgetLimit(): void {
+  limitReadFor = undefined
+}
+
 /**
  * What the context is measured against now (contextLimitOf), read off the
  * engine's own summary breakdown (an estimate: no request is made), once per
@@ -1542,6 +1620,81 @@ export async function takeUsage($: EngineInterface, figures: Pick<SessionMeasure
     const reset = resetText(w?.resetsAt, at)
     $.ui.toast(`⚠ ${line}${reset === undefined ? '' : `: ${reset}`}`, { timeoutMs: 8000 })
   }
+}
+
+// ------------------------------------------------------- the compaction window ("Compact at")
+
+/**
+ * Puts the compaction window at `tokens` by running the engine's own
+ * `/autocompact <tokens>`: it saves the window for the current model, in every
+ * session, and applies it at once. It answers a text starting with `Couldn't`
+ * when it refuses or cannot save, and a rejected call is a failure too.
+ */
+async function applyCompact($: EngineInterface, tokens: number): Promise<void> {
+  const answer = await $.command.run({ command: 'autocompact', args: String(tokens) }).then(
+    r => (r.text ?? '').trim(),
+    (error: unknown) => `Couldn't ${error instanceof Error ? error.message : String(error)}`,
+  )
+  if (answer.startsWith("Couldn't")) {
+    $.ui.toast(t('compact.failed', { reason: answer }), { timeoutMs: 8000 })
+
+    return
+  }
+  $.ui.toast(t('compact.done', { value: compactLabel(tokens) }))
+  forgetLimit()
+  await quietly(refreshContext($))
+}
+
+/** The variable that decides the window leaves nothing to set here: said as a toast. Returns whether it is set. */
+async function isCompactFixed($: EngineInterface): Promise<boolean> {
+  if ((await read($, compact)).env === undefined) return false
+  $.ui.toast(t('compact.env', { name: COMPACT_ENV }))
+
+  return true
+}
+
+/** A press on one of the window buttons: refused with its reason when the model's window is smaller or a variable decides. */
+export async function pickCompact($: EngineInterface, tokens: number): Promise<void> {
+  if (await isCompactFixed($)) return
+  const max = compactMax((await read($, compact)).modelWindow)
+  if (tokens > max) {
+    $.ui.toast(t('compact.tooBig', { window: compactLabel(max) }))
+
+    return
+  }
+  await applyCompact($, tokens)
+}
+
+/** Opens the Custom field, or closes it. */
+export async function toggleCompactInput($: EngineInterface): Promise<void> {
+  await update($, compact, c => {
+    const { draft, ...rest } = c
+
+    return draft === undefined ? { ...rest, draft: '' } : rest
+  })
+}
+
+/** What is typed in the Custom field, kept as typed. */
+export async function typeCompact($: EngineInterface, typed: string): Promise<void> {
+  await update($, compact, c => ({ ...c, draft: typed }))
+}
+
+/** The Custom field's text, as `300k`, `300000` or `0.3M`: refused under 100k, else rounded to 100k and kept within what the model allows. */
+export async function submitCompact($: EngineInterface, typed: string): Promise<void> {
+  await typeCompact($, typed)
+  if (await isCompactFixed($)) return
+  const tokens = parseCompactWindow(typed)
+  if (tokens === undefined) {
+    $.ui.toast(t('compact.badValue'))
+
+    return
+  }
+  if (tokens < COMPACT_MIN) {
+    $.ui.toast(t('compact.tooSmall', { min: compactLabel(COMPACT_MIN) }))
+
+    return
+  }
+  await applyCompact($, clampCompactWindow(tokens, (await read($, compact)).modelWindow))
 }
 
 // ------------------------------------------------------- the team rules in CLAUDE.md
@@ -1993,9 +2146,9 @@ export async function readPlugins($: EngineInterface): Promise<void> {
     () => [],
   )
   const all = [...listed, ...(await syncedPlugins($, config)).filter(p => !listed.some(l => l.id === p.id))]
-  const withSkills = []
+  const withSkills: (InstalledPlugin & { skills: string[] })[] = []
   for (const plugin of all) withSkills.push({ ...plugin, skills: await skillsOnDisk($, plugin.path) })
-  const layers = []
+  const layers: unknown[] = []
   for (const source of ['user', 'project', 'local'] as const) layers.push(await $.settings.read({ source }).catch(() => ({})))
   // skillOverrides as the engine merged it over every source (flag and policy included).
   const merged = (await $.settings.read().catch(() => ({}))) as { skillOverrides?: unknown }
@@ -2024,6 +2177,12 @@ export async function requestEnable($: EngineInterface, input: Record<string, un
 
 // One enable at a time: `claude plugin` writes the same settings files.
 let isEnabling = false
+
+/** The change that kept the rows busy ended: their "another change is running" messages go. */
+async function clearBusy($: EngineInterface): Promise<void> {
+  const busy = t('project.local.busy')
+  await update($, localPluginErrors, errors => (Object.values(errors).includes(busy) ? Object.fromEntries(Object.entries(errors).filter(([, reason]) => reason !== busy)) : errors))
+}
 
 /**
  * Enables a plugin, the person having pressed Enable (on the card, the
@@ -2069,6 +2228,7 @@ export async function enablePlugin($: EngineInterface, plugin: string, scope: En
     })
   } finally {
     isEnabling = false
+    await quietly(clearBusy($))
   }
 }
 
@@ -2094,6 +2254,98 @@ export async function readConfigPaths($: EngineInterface): Promise<void> {
     }
   }
   await update($, configPaths, () => paths)
+  await readProjectLocal($, root)
+}
+
+/**
+ * The Summary's own-setup block: the plugins this project's settings set, the
+ * skills the session has loaded (the engine's summary breakdown, an estimate:
+ * no request is made), and whether `CLAUDE.local.md` has a skills table.
+ */
+async function readProjectLocal($: EngineInterface, root: string): Promise<void> {
+  const base = root.replace(/[\\/]+$/, '')
+  const projectLayer = await $.settings.read({ source: 'project' }).catch(() => ({}))
+  const localLayer = await $.settings.read({ source: 'local' }).catch(() => ({}))
+  const raw = await $.session.usage({ breakdown: 'summary' }).then(
+    figures => figures.context.breakdown,
+    () => undefined,
+  )
+  // The engine leaves `skills` out when the session lists none.
+  const skills = raw === undefined ? undefined : loadedSkillsOf(raw.skills ?? { totalSkills: 0, includedSkills: 0, tokens: 0, skillFrontmatter: [] })
+  const isTabled = await $.fs.read(`${base}/CLAUDE.local.md`).then(hasSkillsTable, () => false)
+  // Where each origin keeps its skills on disk, for the buttons of a skill loaded more than once; the account's have no folder.
+  const config = await configDir($)
+  const installed = config === undefined ? [] : await $.fs.read(`${config}/plugins/installed_plugins.json`).then(text => installedFrom(JSON.parse(text), root), () => [])
+  const folders: Record<string, string> = {
+    project: `${base}/.claude/skills`,
+    ...(config === undefined ? {} : { user: `${config}/skills` }),
+    ...Object.fromEntries(installed.map(p => [`plugin:${p.name}`, p.path])),
+  }
+  await update($, projectLocal, () => ({ isRead: true, plugins: scopedPluginsOf(projectLayer, localLayer), skills, hasSkillsTable: isTabled, folders }))
+}
+
+/**
+ * The Summary's On or Off for a plugin this project's settings set:
+ * `claude plugin enable|disable <id> --scope local` in the project's folder,
+ * one at a time with the pane's Enable, then a reload of the plugins. A
+ * failure stays on the plugin's row, and so does a press that cannot run: an
+ * id that is no plugin id, or another change still running. This plugin's own
+ * id is never changed: turning it off would unload the pane.
+ */
+export async function setLocalPlugin($: EngineInterface, id: string, isOn: boolean): Promise<void> {
+  if (isOwnPlugin(id)) return
+  const refusal = !PLUGIN_ID.test(id) ? t('project.local.invalid') : isEnabling ? t('project.local.busy') : undefined
+  if (refusal !== undefined) {
+    await update($, localPluginErrors, errors => ({ ...errors, [id]: refusal }))
+
+    return
+  }
+  isEnabling = true
+  try {
+    const root = (await read($, cwd)) || undefined
+    const ran = await runClaude($, ['plugin', isOn ? 'enable' : 'disable', id, '--scope', 'local'], root).catch(error => ({
+      exitCode: -1,
+      stdout: '',
+      stderr: error instanceof Error ? error.message : String(error),
+    }))
+    if (ran.exitCode !== 0) {
+      const reason = firstLineOf(ran, t('enable.exit', { code: ran.exitCode }))
+      await update($, localPluginErrors, errors => ({ ...errors, [id]: reason }))
+
+      return
+    }
+    await update($, localPluginErrors, errors => {
+      const { [id]: _gone, ...rest } = errors
+
+      return rest
+    })
+    await quietly(readConfigPaths($))
+    await quietly(readPlugins($))
+    // In a dispatch of its own: the reload may swap this code out. Refused, the person is asked to type it.
+    $.clock.after(0, () => {
+      void $.command.run({ command: 'reload-plugins' }).catch(() => $.ui.toast(t('enable.reload', { plugin: id }), { timeoutMs: 10_000 }))
+    })
+  } finally {
+    isEnabling = false
+    await quietly(clearBusy($))
+  }
+}
+
+/** "Propose a table": a short prompt asking Claude to propose a skills table for CLAUDE.local.md goes in the box, with the setup's fill rules; it is no setup. */
+export async function proposeSkillsTable($: EngineInterface, press?: UiPressArgument): Promise<void> {
+  void press
+  const outcome = await fillPromptBox($, t('table.prompt'))
+  const said =
+    outcome.kind === 'filled'
+      ? t('table.filled')
+      : outcome.kind === 'sent'
+        ? t('table.sent')
+        : outcome.kind === 'draft'
+          ? t('table.draft')
+          : outcome.kind === 'unanswered'
+            ? t('table.unanswered')
+            : t('table.failed', { reason: outcome.reason })
+  $.ui.toast(said, { timeoutMs: 6000 })
 }
 
 /** SHA-256 of a text, in hex. */
@@ -2103,8 +2355,8 @@ async function sha256(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** The project's fingerprint: its root manifests that exist, name and content, and the names of its `.sln` files. */
-export async function projectFingerprint($: EngineInterface, root: string): Promise<string> {
+/** The project's root manifests that exist, name and content, and the names of its `.sln` files. */
+async function projectFiles($: EngineInterface, root: string): Promise<{ name: string; text: string }[]> {
   const base = root.replace(/[\\/]+$/, '')
   const files: { name: string; text: string }[] = []
   for (const name of MANIFESTS) {
@@ -2114,58 +2366,363 @@ export async function projectFingerprint($: EngineInterface, root: string): Prom
   }
   for (const entry of await entriesOf($, base === '' ? '/' : base)) if (entry.kind === 'file' && entry.name.endsWith('.sln')) files.push({ name: entry.name, text: '' })
 
-  return sha256(fingerprintText(files))
+  return files
 }
 
-/** Reads where this project's setup stands; an interactive start shows the card when it is new or changed. */
-export async function checkSetup($: EngineInterface, root: string, isInteractive: boolean): Promise<void> {
-  const fingerprint = await projectFingerprint($, root)
-  const record = await $.store.get(SETUP_KEY).then(book => setupBookFrom(book)[projectKeyOf(root)], () => undefined)
-  const state = setupStateOf(fingerprint, record)
-  await update($, setup, () => state)
-  await update($, setupCard, () => isInteractive && (state.kind === 'new' || state.kind === 'changed'))
+/** The project's fingerprint: its root manifests that exist, name and content, and the names of its `.sln` files. */
+export async function projectFingerprint($: EngineInterface, root: string): Promise<string> {
+  return sha256(fingerprintText(await projectFiles($, root)))
 }
 
-/** Writes this project's setup record, over what the store holds now. */
-async function recordSetup($: EngineInterface, change: (record: SetupRecord | undefined, fingerprint: string, at: number) => SetupRecord): Promise<SetupState> {
-  const root = (await read($, cwd)) || ((await $.session.root().catch(() => '')) ?? '')
-  const fingerprint = await projectFingerprint($, root)
-  const at = await $.clock.now()
-  const key = projectKeyOf(root)
-  const book = await $.store.get(SETUP_KEY).then(setupBookFrom, () => ({}) as Record<string, SetupRecord>)
-  const record = change(book[key], fingerprint, at)
-  await quietly($.store.set(SETUP_KEY, { ...book, [key]: record }))
+/** The folder a folder's setup is kept under: its main checkout when the folder is a linked git worktree, unless `worktreeSetup` is `separate`. */
+async function setupFolderOf($: EngineInterface, root: string): Promise<string> {
+  if ((await read($, worktreeSetup)) === 'separate') return root
+  const base = root.replace(/[\\/]+$/, '')
+  // A `.git` folder cannot be read as a file: only a worktree's (or a submodule's) pointer file is.
+  const gitFile = await $.fs.read(`${base}/.git`).catch(() => undefined)
 
-  return setupStateOf(fingerprint, record)
+  return setupRootOf(root, typeof gitFile === 'string' ? gitFile : undefined)
 }
 
 /**
- * "Set up": the fixed prompt goes to Claude as the person's, and once it is
- * taken the fingerprint is kept (setup's own edits to README, AGENTS and
- * CLAUDE count by presence only). A prompt that is refused keeps nothing and
- * says why on the card.
+ * Reads where this folder's setup stands; the card is raised in a project
+ * that is new or changed. Only the pane shows it, and a pane renders only
+ * where a surface draws (a -p run draws nothing). A folder that is not a
+ * project offers nothing; a linked worktree is asked only while its main
+ * checkout was never set up.
  */
-export async function runSetup($: EngineInterface): Promise<void> {
-  await update($, setupCard, () => false)
+export async function checkSetup($: EngineInterface, root: string): Promise<void> {
+  // A refusal said for another folder does not show on this one's card.
   await update($, setupError, () => '')
-  try {
-    await $.prompt.submit({ text: setupPrompt(lang), asUser: true })
-  } catch (error) {
-    await update($, setupError, () => t('setup.failed', { reason: error instanceof Error ? error.message : String(error) }))
-    await update($, setupCard, () => true)
+  const base = root.replace(/[\\/]+$/, '')
+  const files = await projectFiles($, root)
+  const rootNames = (await entriesOf($, base === '' ? '/' : base)).map(entry => entry.name)
+  const key = projectKeyOf(await setupFolderOf($, root))
+  const record = await $.store.get(SETUP_KEY).then(book => setupBookFrom(book)[key], () => undefined)
+  await update($, setupSteps, () => stepsOf(record))
+  const isCaseless = (await $.session.info().then(info => info.platform, () => undefined)) === 'windows'
+  if (!isProjectRoot(files, rootNames, await read($, projectMarkers), isCaseless)) {
+    await update($, setup, () => ({ kind: 'outside' as const }))
+    await update($, setupCard, () => false)
 
     return
   }
-  const state = await recordSetup($, (_, fingerprint, at) => ({ fingerprint, at }))
+  const fingerprint = await sha256(fingerprintText(files))
+  const state = await offered($, setupStateIn(fingerprint, record, key !== projectKeyOf(root)), record)
   await update($, setup, () => state)
-  $.ui.toast(t('setup.sent'), { timeoutMs: 6000 })
+  await update($, setupCard, () => isOffered(state))
+}
+
+/** A state with whether the card is offered: "Never here" in this project's record, or the `setupOffer` option off. */
+async function offered($: EngineInterface, state: SetupState, record: SetupRecord | undefined): Promise<SetupState> {
+  if (!('fingerprint' in state)) return state
+  const isOff = record?.never === true ? 'here' : (await read($, setupOffer)) ? undefined : 'everywhere'
+  const { isOff: _was, ...plain } = state
+
+  return isOff === undefined ? plain : { ...plain, isOff }
+}
+
+/** Whether a state raises the card and the tab's mark: new or changed, and offered. */
+const isOffered = (state: SetupState): boolean => (state.kind === 'new' || state.kind === 'changed') && state.isOff === undefined
+
+/** The `setupOffer` option, as the start reads it: off, no project is offered the card. */
+export async function setSetupOffer($: EngineInterface, isOn: boolean): Promise<void> {
+  await update($, setupOffer, () => isOn)
+}
+
+/** The `worktreeSetup` and `projectMarkers` options, as the start reads them, before it checks the setup. */
+export async function setSetupFolders($: EngineInterface, worktreeOption: unknown, markersOption: unknown): Promise<void> {
+  await update($, worktreeSetup, () => worktreeSetupOf(worktreeOption))
+  await update($, projectMarkers, () => projectMarkersFrom(markersOption))
+}
+
+/** The folder that holds a path, in its own slash style; a root stays itself. */
+const parentOf = (path: string): string => {
+  const cut = path.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '')
+
+  return cut === '' ? '/' : /^[a-z]:$/i.test(cut) ? `${cut}/` : cut
+}
+
+/**
+ * Opens a file or folder with the system's own opener (no engine call opens a
+ * path), at the path a symbolic link leads to, never through a shell. A folder
+ * opens as a folder. A file opens only when both its name and the file a link
+ * leads to are text types (opensAsText); anything else is revealed, so nothing
+ * is launched. Opening: `explorer.exe` on Windows, whose exit code says
+ * nothing; on WSL the path `wslpath -w` gives, in `explorer.exe`, else
+ * `wslview`, then `xdg-open`; on macOS a file as text (`open -t`) and a folder
+ * or an app revealed in Finder (`open -R`); `xdg-open` on Linux; `xdg-open`,
+ * then `open`, where the platform is unknown. Revealing: `explorer.exe
+ * /select,` on Windows and WSL, `open -R` on macOS, and elsewhere the opener
+ * on the folder that holds it. A failure is a toast with the path opened and
+ * its reason.
+ */
+export async function openPath($: EngineInterface, path: string, options: { isReveal?: boolean } = {}): Promise<void> {
+  const platform = await $.session.info().then(info => info.platform, () => undefined)
+  const found = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
+  const resolved = found?.realPath ?? path
+  // A look the rules refuse answers with no `realPath` (and a plain file, so asked, always has one): unknown is revealed.
+  const isRevealing = options.isReveal === true || (found?.kind !== 'dir' && (found?.realPath === undefined || !opensAsText(path, found.realPath)))
+  const isKnown = platform !== undefined && platform !== 'unknown'
+  const isWindows = platform === 'windows' || (!isKnown && /^[a-z]:[\\/]/i.test(resolved))
+  // Explorer selects the item in its folder, and so does Finder; elsewhere the folder that holds it is opened.
+  const isSelecting = isRevealing && (isWindows || platform === 'wsl' || platform === 'macos')
+  const isParent = isRevealing && !isSelecting
+  const real = isParent ? parentOf(resolved) : resolved
+  const stat = isParent ? { kind: 'dir' as const } : found
+  const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 }).catch(error => ({ exitCode: -1, stdout: '', stderr: String(error) }))
+  /** Tries each opener in turn; the last one's failure is the reason. */
+  const firstOf = async (argvs: string[][]): Promise<void> => {
+    let failure = ''
+    for (const argv of argvs) {
+      const ran = await run(argv)
+      if (ran.exitCode === 0) return
+      failure = ran.stderr.trim() || `${argv[0]}: exit ${ran.exitCode}`
+    }
+    throw new Error(failure)
+  }
+  try {
+    // `/select,` and the path as two arguments: Explorer misreads `/select,` and a quoted path in one.
+    const explorer = (windowsPath: string): string[] => (isSelecting ? ['explorer.exe', '/select,', windowsPath] : ['explorer.exe', windowsPath])
+    if (isWindows) {
+      // explorer exits 1 even when it opened the path: the exit code is ignored.
+      await $.process.run(explorer(real.replace(/\//g, '\\')), { timeoutMs: 10_000 })
+
+      return
+    }
+    if (platform === 'wsl') {
+      const converted = await run(['wslpath', '-w', real])
+      const windowsPath = converted.exitCode === 0 ? converted.stdout.trim() : ''
+      if (windowsPath !== '') {
+        await $.process.run(explorer(windowsPath), { timeoutMs: 10_000 })
+
+        return
+      }
+      // without wslpath, what is not opened is revealed by its folder
+      const target = isSelecting ? parentOf(real) : real
+      await firstOf([['wslview', target], ['xdg-open', target]])
+
+      return
+    }
+    if (platform === 'macos') {
+      // `open` on an app (or anything inside a folder named one) would launch it: a folder or an app is only revealed.
+      const isRevealed = isRevealing || stat?.kind === 'dir' || /\.app\/?$/i.test(real)
+      await firstOf([['open', isRevealed ? '-R' : '-t', real]])
+
+      return
+    }
+    // `open` on an app launches it: where the platform is unknown, an app is left to `xdg-open`.
+    await firstOf(platform === 'linux' || /\.app\/?$/i.test(real) ? [['xdg-open', real]] : [['xdg-open', real], ['open', real]])
+  } catch (error) {
+    $.ui.toast(t('open.failed', { path: real, reason: error instanceof Error ? error.message : String(error) }))
+  }
+}
+
+/**
+ * Opens the pane, unless the person hid it with /agent-team or closed it with
+ * its close mark in this session. The desktop app may start a session before
+ * any surface is attached, where an unasked open waits undrawn, so the attach
+ * asks again with this same call.
+ */
+export async function openPane($: EngineInterface): Promise<void> {
+  const isHidden = await $.store.get(OPEN_KEY).then(
+    v => v === false,
+    () => false,
+  )
+  if (isHidden || (await read($, paneClosed))) return
+  await $.ui.open({ id: PANE, title: branding.title })
+}
+
+/** Whether the person closed the pane themselves this session (its close mark or key). */
+export async function isPaneClosed($: EngineInterface): Promise<boolean> {
+  return read($, paneClosed)
+}
+
+/** Keeps whether the person closed the pane themselves (its close mark or key), for this session only; /agent-team opening it clears it. */
+export async function notePaneClosed($: EngineInterface, isClosed: boolean): Promise<void> {
+  await update($, paneClosed, () => isClosed)
+}
+
+/**
+ * Writes this project's setup record, over what the store holds now. A linked
+ * worktree writes its main checkout's record with main's own fingerprint, and
+ * keeps the one of a main already set up: its branch's manifests would make
+ * main read changed.
+ */
+async function recordSetup($: EngineInterface, change: (record: SetupRecord | undefined, fingerprint: string, at: number) => SetupRecord): Promise<SetupState> {
+  const root = (await read($, cwd)) || ((await $.session.root().catch(() => '')) ?? '')
+  const own = await projectFingerprint($, root)
+  const at = await $.clock.now()
+  const main = await setupFolderOf($, root)
+  const key = projectKeyOf(main)
+  const isWorktree = key !== projectKeyOf(root)
+  const book = await $.store.get(SETUP_KEY).then(setupBookFrom, () => ({}) as Record<string, SetupRecord>)
+  const kept = book[key]?.fingerprint ?? ''
+  const fingerprint = !isWorktree ? own : kept !== '' ? kept : await projectFingerprint($, main)
+  const record = change(book[key], fingerprint, at)
+  await quietly($.store.set(SETUP_KEY, { ...book, [key]: record }))
+  await update($, setupSteps, () => stepsOf(record))
+  // A folder that is not a project stays outside, whatever its record says.
+  if ((await read($, setup)).kind === 'outside') return { kind: 'outside' }
+
+  return offered($, setupStateIn(own, record, isWorktree), record)
+}
+
+/** A record kept as set up at `fingerprint`: the person's choices stay, a "Not now" goes. */
+const doneRecord = (record: SetupRecord | undefined, fingerprint: string, at: number): SetupRecord => {
+  const { dismissedFingerprint: _gone, ...kept } = record ?? { fingerprint, at }
+
+  return { ...kept, fingerprint, at }
+}
+
+/** What a fill of the prompt box came to: filled (or already there), a draft in the way, no answer, sent as the person's where no box exists, or failed. */
+type FillOutcome = { kind: 'filled' } | { kind: 'draft' } | { kind: 'unanswered' } | { kind: 'sent' } | { kind: 'failed'; reason: string }
+
+/**
+ * Puts a text in the person's prompt box, to send with Enter; only where no
+ * box exists (`no_composer`) is it sent as theirs. A draft the person typed is
+ * never written over; the same text already there counts as filled.
+ */
+async function fillPromptBox($: EngineInterface, text: string): Promise<FillOutcome> {
+  try {
+    const draft = await $.prompt.read().catch(() => ({ text: '' }))
+    const collapsed = (one: string): string => one.replace(/\s+/g, ' ').trim()
+    if (collapsed(draft.text) === collapsed(text)) return { kind: 'filled' }
+    if (draft.text.trim() !== '') return { kind: 'draft' }
+    // Added after what the box holds, never over it: under an SDK host (the desktop app) the draft always reads empty,
+    // so a draft may be there unseen and the text goes past a blank line. Only the terminal's REPL box reads true.
+    const isDraftSeen = await $.session.surfaces().then(
+      surfaces => surfaces.includes('terminal'),
+      () => false,
+    )
+    const filled = await $.prompt.fill({ text: isDraftSeen ? text : `\n\n${text}`, mode: 'append' })
+    if (filled.isFilled) return { kind: 'filled' }
+    // Nothing answered: the text may have landed.
+    if (filled.refusal === 'unanswered') return { kind: 'unanswered' }
+    if (filled.refusal !== 'no_composer') return { kind: 'failed', reason: t('setup.noBox') }
+    await $.prompt.submit({ text, asUser: true })
+
+    return { kind: 'sent' }
+  } catch (error) {
+    return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** The setup prompt of this project's chosen steps, in the pane's language. */
+async function chosenSetupPrompt($: EngineInterface): Promise<string> {
+  return setupPrompt(lang, await read($, setupSteps))
+}
+
+/** "Set up" (on the card, or "Set up again" in the Summary): opens the step list there; nothing is filled yet. */
+export async function openSetupSteps($: EngineInterface, where: 'card' | 'summary'): Promise<void> {
+  await update($, setupError, () => '')
+  await update($, setupStepsAt, () => where)
+}
+
+/** "Back": closes the step list. */
+export async function closeSetupSteps($: EngineInterface): Promise<void> {
+  await update($, setupStepsAt, () => '')
+}
+
+/** Turns one step of the setup prompt on or off; the choice is kept in this project's setup record. */
+export async function toggleSetupStep($: EngineInterface, step: SetupStep): Promise<void> {
+  const now = await read($, setupSteps)
+  const steps = now.includes(step) ? now.filter(one => one !== step) : SETUP_STEPS.filter(one => one === step || now.includes(one))
+  await update($, setupSteps, () => steps)
+  const state = await recordSetup($, (record, _, at) => ({ ...(record ?? { fingerprint: '', at }), steps }))
+  await update($, setup, () => state)
+}
+
+/** "Copy prompt": the setup prompt of the chosen steps goes to the clipboard; nothing is kept until it reaches the conversation. */
+export async function copySetupPrompt($: EngineInterface, press: UiPressArgument): Promise<void> {
+  await copyText($, await chosenSetupPrompt($), press)
+}
+
+/**
+ * "Fill": the setup prompt of the chosen steps goes into the person's prompt
+ * box, to send with Enter; only where no box exists (`no_composer`) is it sent
+ * as theirs. The fingerprint is kept when the prompt reaches the conversation
+ * (`noteSetupPrompt`), not here. A box that cannot take it now (a dialog, no
+ * answer) keeps the card and says why; so does a box that holds a draft.
+ * While a fill waits unsent the step list offers "Fill again" instead
+ * (`isAgain`): where the draft reads empty (the desktop app), a plain second
+ * Fill would add a copy unasked.
+ */
+export async function runSetup($: EngineInterface, isAgain = false): Promise<void> {
+  if (!isAgain && (await read($, setupFilled))) return
+  await update($, setupCard, () => false)
+  await update($, setupError, () => '')
+  const outcome = await fillPromptBox($, await chosenSetupPrompt($))
+  // The person may edit it before sending: what they send then still counts, by its first line.
+  if (outcome.kind === 'filled' || outcome.kind === 'unanswered') await update($, setupFilled, () => true)
+  if (outcome.kind === 'filled' || outcome.kind === 'sent') {
+    await update($, setupStepsAt, () => '')
+    $.ui.toast(t(outcome.kind === 'filled' ? 'setup.filled' : 'setup.sent'), { timeoutMs: 6000 })
+
+    return
+  }
+  if (outcome.kind === 'draft') $.ui.toast(t('setup.draft'), { timeoutMs: 6000 })
+  const error = outcome.kind === 'draft' ? t('setup.draft') : outcome.kind === 'unanswered' ? t('setup.unanswered') : t('setup.failed', { reason: outcome.reason })
+  await update($, setupError, () => error)
+  const now = await read($, setup)
+  await update($, setupCard, () => isOffered(now))
+}
+
+/** "Never here": this project is not offered the card again, in any session, until the Summary turns the offer back on. */
+export async function neverSetup($: EngineInterface): Promise<void> {
+  await update($, setupCard, () => false)
+  await update($, setupStepsAt, () => '')
+  const state = await recordSetup($, (record, _, at) => ({ ...(record ?? { fingerprint: '', at }), never: true }))
+  await update($, setup, () => state)
+}
+
+/** The Summary's "Turn on": the card is offered here again. */
+export async function offerSetupAgain($: EngineInterface): Promise<void> {
+  const state = await recordSetup($, (record, _, at) => {
+    const { never: _gone, ...kept } = record ?? { fingerprint: '', at }
+
+    return kept
+  })
+  await update($, setup, () => state)
+  await update($, setupCard, () => isOffered(state))
+}
+
+/** "Mark as set up": the project's current fingerprint is kept as done, with no prompt. */
+export async function markSetUp($: EngineInterface): Promise<void> {
+  await update($, setupCard, () => false)
+  await update($, setupStepsAt, () => '')
+  const state = await recordSetup($, doneRecord)
+  await update($, setup, () => state)
+}
+
+/**
+ * The setup prompt reached the conversation (the person pressed Enter, or it
+ * was sent): this project's setup is kept as done. While "Set up" has a fill
+ * waiting, a prompt with the setup prompt's first line on any of its lines
+ * counts too: the person may have edited the rest, and the fill may follow a
+ * draft the box held.
+ */
+export async function noteSetupPrompt($: EngineInterface, text: string): Promise<void> {
+  const same = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
+  const firstLine = (one: string): string => one.trim().split(/\r?\n/)[0] ?? ''
+  const steps = await read($, setupSteps)
+  const isExact = same(text, setupPrompt('en', steps)) || same(text, setupPrompt('es', steps))
+  // After a fill, the prompt may follow a draft the box held: any line of it may be the setup prompt's first.
+  const heads = [firstLine(setupPrompt('en', steps)), firstLine(setupPrompt('es', steps))]
+  const isEdited = (await read($, setupFilled)) && text.split(/\r?\n/).some(line => heads.some(head => same(line, head)))
+  if (!isExact && !isEdited) return
+  await update($, setupFilled, () => false)
+  await update($, setupCard, () => false)
+  await update($, setupStepsAt, () => '')
+  const state = await recordSetup($, doneRecord)
+  await update($, setup, () => state)
 }
 
 /** Remembers, per skill, whether its file runs it in a fork (it acts each time) or only adds instructions. */
 export async function noteSkillKind($: EngineInterface, skill: string, frontmatter: Record<string, unknown>, hasProblem: boolean): Promise<void> {
   // A frontmatter that could not be read says nothing: the skill stays unknown, and unknown is never blocked.
   if (hasProblem) return
-  const kind = frontmatter.context === 'fork' ? 'fork' : 'inline'
+  const kind: 'fork' | 'inline' = frontmatter.context === 'fork' ? 'fork' : 'inline'
   await update($, skillKinds, kinds => (kinds[skill] === kind ? kinds : { ...kinds, [skill]: kind }))
 }
 

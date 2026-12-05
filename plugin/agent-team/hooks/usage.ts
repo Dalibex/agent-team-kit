@@ -3,10 +3,11 @@ import type { EngineInterface, SessionContextBreakdown, SessionContextUsage, Ses
 
 import type { AgentRow, ContextLimit, LimitWindow, TeamRun, Tokens, Trail, Usage } from '../types'
 import { t } from './i18n'
-import { contextOf, NO_STATS, promptWords, resultTokens, STATS_SHAPE, textsTokens, withTeamRun, withToolResult, withTurnEnd } from './stats'
+import { contextOf, NO_COMPACT, NO_STATS, promptWords, resultTokens, STATS_SHAPE, textsTokens, withTeamRun, withToolResult, withTurnEnd } from './stats'
 
 // The state this module writes: what the usage tab counts (see stats.ts for the pure part).
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
+const compact = atom({ plugin: 'agent-team', key: 'compact' } as const, NO_COMPACT)
 
 export const NO_USAGE: Usage = { at: 0, windows: [] }
 
@@ -262,8 +263,12 @@ export async function refreshContext($: EngineInterface): Promise<void> {
   }
   isReading = true
   try {
-    const raw = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
-    if (raw !== undefined) await update($, stats, s => ({ ...s, context: contextOf(raw) }))
+    const figures = await $.session.usage({ breakdown: 'summary' })
+    const raw = figures.context.breakdown
+    if (raw !== undefined) {
+      await update($, stats, s => ({ ...s, context: contextOf(raw) }))
+      await readCompact($, figures.context.window, raw)
+    }
   } finally {
     isReading = false
   }
@@ -271,6 +276,33 @@ export async function refreshContext($: EngineInterface): Promise<void> {
     isAgain = false
     await refreshContext($)
   }
+}
+
+/**
+ * What the "Compact at" row works from, read with each breakdown: the window
+ * measured against and how it was settled, the variable that may decide it, and
+ * whether the engine's `/autocompact` command is there (it is gated, so it is
+ * looked for, not assumed).
+ */
+async function readCompact($: EngineInterface, modelWindow: number, raw: SessionContextBreakdown): Promise<void> {
+  const env = (await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW').catch(() => undefined))?.trim()
+  const hasCommand = await $.command.list().then(
+    list => list.some(c => c.name === 'autocompact'),
+    () => false,
+  )
+  await update($, compact, c => {
+    const { env: _env, ...rest } = c
+
+    return {
+      ...rest,
+      modelWindow,
+      window: raw.rawMaxTokens > 0 ? raw.rawMaxTokens : raw.maxTokens,
+      source: raw.autocompactSource,
+      model: raw.model,
+      ...(env === undefined || env === '' ? {} : { env }),
+      hasCommand,
+    }
+  })
 }
 
 /** A turn began: its prompt's first words go with it when it ends. */

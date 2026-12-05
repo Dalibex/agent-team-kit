@@ -1,6 +1,9 @@
 {
   "name": "agent-team",
-  "version": "0.10.3",
+  "version": "0.10.4",
+  "engines": {
+    "claude-code": ">=2.1.334"
+  },
   "description": "An all-in-one pane: the main Claude and its agents as animated figures, usage limits (5 h with its projection, weekly, context), per-role token spend, installs and builds, skill packs and loose skills kept per project, the repository's GitHub state, in tabs; plus the four team agents (explorer, implementer, tester, reviewer) with project context in every brief.",
   "types": "./types/index.d.ts",
   "license": "MIT",
@@ -25,6 +28,24 @@
       "title": "Check for updates",
       "description": "Once a day, ask GitHub whether a newer agent-team release exists and say so in the pane. Turn off to never ask.",
       "default": true
+    },
+    "setupOffer": {
+      "type": "boolean",
+      "title": "Offer project setup",
+      "description": "In a project never set up, or changed since, show a card in the pane that offers to set it up for the team. Turn off to never offer it; Set up again in the Project tab still works.",
+      "default": true
+    },
+    "worktreeSetup": {
+      "type": "string",
+      "title": "Worktree setup",
+      "description": "shared or separate. shared: a linked git worktree uses its main checkout's setup. separate: each worktree is set up on its own, like any project. Any other value reads as shared.",
+      "default": "shared"
+    },
+    "projectMarkers": {
+      "type": "string",
+      "title": "Project markers",
+      "description": "Comma-separated file names or simple globs (*.csproj, Gemfile, CMakeLists.txt). A folder whose root holds a match counts as a project for the setup card. Empty: only the built-in manifests and .git.",
+      "default": ""
     },
     "sessionLog": {
       "type": "boolean",

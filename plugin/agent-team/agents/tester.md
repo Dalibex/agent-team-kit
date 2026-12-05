@@ -1,6 +1,6 @@
 ---
 name: tester
-description: Writes and runs tests (Sonnet) for behaviour that is agreed or already built: a plan step, a bug to pin down, a module without coverage. Touches only test files; a bug it finds in production code is reported, not fixed. Use after a non-trivial change, alongside the reviewer. Brief it with the behaviour, why it matters and where the code is.
+description: Writes and runs tests (Sonnet) for behaviour that is agreed or already built: a plan step, a bug to pin down, a module without coverage. Touches only test files; a bug it finds in production code is reported, not fixed. Use once a non-trivial change is finished, alongside the reviewer: it runs the whole suite once. Brief it with the behaviour, why it matters and where the code is.
 tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell, Skill, mcp__agent-team__team_board
 model: sonnet
 effort: medium
@@ -51,8 +51,9 @@ for each. The lead answers by continuing you, so your context is kept.
 ## Hand-over checklist
 
 - [ ] Did exactly what the brief asked: nothing more, nothing less.
-- [ ] Ran the whole relevant suite, not only the new tests, and have its
-      output. If not, the report says "not verified".
+- [ ] Ran the tests the brief asks for and have their output: the whole
+      suite once when the change is finished, otherwise the test files of the
+      area. If not, the report says "not verified".
 - [ ] Only test files in the diff; no debug prints or unrelated formatting.
 - [ ] Follows the surrounding conventions and the picked skills that apply.
 - [ ] Tests are deterministic: no real clock, network or order dependence

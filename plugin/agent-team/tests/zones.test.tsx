@@ -183,16 +183,18 @@ test('the zone book keeps only well-formed globs from whatever the store held', 
 
 // ------------------------------------------------------------ the pane
 
-test("the Skills tab shows a pack's zone in this project as a line under it", async ($, on) => {
+test("the Skills tab draws no zone line under a pack, in any mode; the Project Summary lists it", async ($, on) => {
   const world = bootPicked(on, '/work', { p2: ['backend/**', 'api/**'] })
   world.stored.tab = 'skills'
   await startIn($, '/work')
-  expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here): backend\/\*\*, api\/\*\*$/, 'Text', 'skills')).toBe(true)
-  await packTool($, { action: 'zone', pack: 'p2', globs: [] })
+  expect(await shows($, 'desktop', /backend\/\*\*/, 'Text', 'skills')).toBe(false)
   expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here):/, 'Text', 'skills')).toBe(false)
+  expect(await shows($, 'desktop', /^backend\/\*\*, api\/\*\*$/, 'Text', 'project')).toBe(true)
+  await packTool($, { action: 'zone', pack: 'p2', globs: [] })
+  expect(await shows($, 'desktop', /^backend\/\*\*, api\/\*\*$/, 'Text', 'project')).toBe(false)
 })
 
-test("the Skills tab keeps a pack's zone line in edit mode", async ($, on) => {
+test("the Skills tab draws no zone line in edit mode either", async ($, on) => {
   const world = bootPicked(on, '/work', { p2: ['backend/**'] })
   world.stored.tab = 'skills'
   await startIn($, '/work')
@@ -200,7 +202,7 @@ test("the Skills tab keeps a pack's zone line in edit mode", async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Button', key: 'pack-btn-1' }))?.props.label).toBe('✎ Backend')
   await ui.unmount()
-  expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here): backend\/\*\*$/, 'Text', 'skills')).toBe(true)
+  expect(await shows($, 'desktop', /backend\/\*\*/, 'Text', 'skills')).toBe(false)
 })
 
 test("deleting a pack in the pane prunes its zones in every project", async ($, on) => {
@@ -211,21 +213,31 @@ test("deleting a pack in the pane prunes its zones in every project", async ($, 
   await press($, 'skills-edit', 'pack-btn-0', 'pack-delete', 'pack-delete')
   expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
   expect(world.stored.packZones).toEqual({ '/work': { p2: ['backend/**'] } })
-  expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here): backend\/\*\*$/, 'Text', 'skills')).toBe(true)
-  expect(await shows($, 'desktop', /web\/\*\*/, 'Text', 'skills')).toBe(false)
+  expect(await shows($, 'desktop', /^backend\/\*\*$/, 'Text', 'project')).toBe(true)
+  expect(await shows($, 'desktop', /web\/\*\*/, 'Text', 'project')).toBe(false)
 })
+
+/** The model's delete, then the person's Delete on the card it raised in the pane. */
+const deleteByCard = async ($: Engine, id: string) => {
+  const ran = await packTool($, { action: 'delete', pack: id })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: `pack-delete-yes-${id}` })
+  await ui.unmount()
+
+  return ran
+}
 
 test('deleting a pack with the pack tool prunes its zones in every project, and a failed zone write does not stop the delete', async ($, on) => {
   const world = bootPicked(on, '/work')
   world.stored.packZones = { '/work': { p1: ['web/**'], p2: ['backend/**'] }, '/other': { p2: ['api/**'] } }
   await startIn($, '/work')
-  expect(answered(await packTool($, { action: 'delete', pack: 'p2' }))).toContain('Deleted')
+  expect(answered(await deleteByCard($, 'p2'))).toContain('Asked the person to delete')
   expect(world.stored.packZones).toEqual({ '/work': { p1: ['web/**'] } })
   expect(answered(await packTool($, { action: 'list' }))).toContain('zone here: web/**')
 
   world.failStoreSet = key => key === 'packZones'
-  const ran = (await packTool($, { action: 'delete', pack: 'p1' })) as { isError?: boolean }
-  expect(answered(ran)).toContain('Deleted')
+  const ran = (await deleteByCard($, 'p1')) as { isError?: boolean }
+  expect(answered(ran)).toContain('Asked the person to delete')
   expect(ran.isError).not.toBe(true)
   expect((world.stored.skillPacks2 as unknown[]).slice(0, 2)).toEqual([null, null])
   expect(world.stored.packZones).toEqual({ '/work': { p1: ['web/**'] } })
@@ -465,15 +477,14 @@ test('a pack picked with a stored about offers it in its prompt text', async ($,
   expect(world.spawned.at(-1)?.prompt).toContain(`"Backend" (${PURPOSE}): java-a, java-b`)
 })
 
-test("the Skills tab shows a pack's stored about as a dim line, not the derived one", async ($, on) => {
+test("the Skills tab draws no line of its own for a pack's about: it shows in the pack's tooltip, before its skills", async ($, on) => {
   const world = bootPicked(on, '/work')
   world.stored.skillPacks2 = [{ ...WEB, about: PURPOSE }, BACK]
   world.stored.tab = 'skills'
   await startIn($, '/work')
-  expect(await shows($, 'desktop', new RegExp(`^(?:For|Para): ${PURPOSE}$`), 'Text', 'skills')).toBe(true)
-  expect(await shows($, 'desktop', /^(?:For|Para): Java/, 'Text', 'skills')).toBe(false)
-  await packTool($, { action: 'about', pack: 'p1', text: '' })
-  expect(await shows($, 'desktop', /^(?:For|Para): Pages/, 'Text', 'skills')).toBe(false)
+  expect(await shows($, 'desktop', new RegExp(`^${PURPOSE}$`), 'Text', 'skills')).toBe(false)
+  expect(await shows($, 'desktop', new RegExp(`^${PURPOSE} · `), 'Text', 'skills')).toBe(true)
+  expect(await shows($, 'desktop', /^(?:For|Para): /, 'Text', 'skills')).toBe(false)
 })
 
 // ------------------------------------------------------------ second pass: about, derived purpose, dotted paths

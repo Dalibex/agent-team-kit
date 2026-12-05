@@ -3,7 +3,19 @@
 A side pane for Claude Code Desktop. It shows the main Claude and its agents
 (explorer, implementer, tester, reviewer, plus any other agent while it runs)
 as vector figures under a pixel-letter title. It needs Claude Code 2.1.334 or
-later.
+later, and says so in its manifest (`engines`, honoured from Claude Code
+2.1.323): an older Claude Code holds the automatic update and does not load
+it until Claude Code is updated.
+
+## Install
+
+```
+/plugin marketplace add Dalibex/agent-team-kit
+/plugin install agent-team --marketplace Dalibex/agent-team-kit
+```
+
+In the desktop app a new session starts its Claude Code process with its
+first message, so the pane appears once you send one.
 
 The title reads "AGENT TEAM" until you give the team a name. The `teamName`
 option in `.claude-plugin/plugin.json` sets it: "Ana" turns the title into
@@ -208,7 +220,26 @@ What you see:
     input, output, the share read from cache, turns and compactions; the
     context window now, as a bar by category and the top items under it
     (skills grouped by plugin, MCP tools by server, each memory file, each
-    custom agent); then Claude against each role in fresh tokens and the
+    custom agent); under the bar, the **Compact at** row, which sets where
+    Claude Code compacts the conversation: buttons for 200k, 400k, 600k,
+    800k and 1M and a Custom field (`300k`, `300000` or `0.3M`, rounded to
+    the nearest 100k and kept between 100k and the model's window; under
+    100k is refused). A press runs Claude Code's own `/autocompact <tokens>`,
+    which saves the window for the current model, in every session, and
+    applies it at once (there is no per-session way). Claude Code runs it
+    once the session is idle, so a press during a turn takes effect when the
+    turn ends, and each run leaves its line in the transcript. Without that
+    command in Claude Code the buttons and the scope line are hidden; the
+    heading and the window now still show. The marked button is the window the
+    context is measured against; a dim line says where that window comes from
+    (the variable, your settings, your account, an experiment, the model's own
+    window) and which model a change applies to. Buttons above the model's
+    window are dimmed, with a tooltip saying why; with
+    `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set the row says so and does nothing; a
+    refused change is a toast with the command's answer and the row keeps its
+    value. The plugin's own amber auto-compaction warning is measured against
+    the new window at the next
+    reading. Then Claude against each role in fresh tokens and the
     team's share, the tools whose results added the most tokens, and the
     three turns with the most tokens. It reads the engine's own estimates
     (`/context`'s summary, never the token-count API), calls no model, and
@@ -233,8 +264,41 @@ What you see:
     one dim line.
   - **Proyecto**: four sub-tabs (Resumen, Archivos, Plugins, Sesión), kept
     in the store like the tab. **Resumen**:
-    the setup on top, where it stands, with "Set up again", then how many
-    of the files are there and how many skill plugins are on and off.
+    the setup on top, where it stands, with "Set up again" (it opens the
+    step list described under the setup card, here) and, while the project
+    is new, changed or dismissed, "Mark as set up", which keeps its current
+    fingerprint as done with no prompt (a worktree under its main checkout,
+    as a setup does); in a project where you chose "Never here", "Setup
+    offer: off here" with "Turn on"; then the files,
+    this project's and then your own Claude files: a button for each one
+    that is there, which opens it with the system's opener, and a dim name
+    for each that is not; then the packs picked here with their zone globs
+    and, when set, the line saying what each is for, under a heading of
+    their own, followed by the packs that have a zone here but are not
+    picked, each with Pick; then how many skill plugins are on and
+    off; then **This project**: the
+    plugins this project's `.claude/settings.json` (project) or
+    `.claude/settings.local.json` (local) turn on or off, one per row with
+    Turn on or Turn off, which runs `claude plugin enable|disable <id>
+    --scope local` in the project's folder (one at a time with the pane's
+    Enable), then reloads the plugins; a failure stays on the row, and a
+    project-scope row's tooltip says the change is written at local scope,
+    which wins over project; the skills the
+    session has loaded (the engine's context listing, an estimate that makes
+    no request, read when the tab opens, so worktrees and parent folders
+    count): this project's by name, the total with the number listed and its tokens (a note
+    when some are left out of the listing), one line each for yours, the account's
+    (named), the plugins' and the others', and a warning for a name loaded
+    more than once (the same name after the last `:`, from several origins),
+    with a button per copy that opens its folder (this project's
+    `.claude/skills`, yours in the Claude config folder, or the plugin's
+    folder; the account's synced skills have no local folder and no button);
+    and whether `CLAUDE.local.md` has a skills table (a line starting with
+    `|` that names a skill). Without one, "Propose a table" puts a short
+    prompt in your prompt box asking Claude to propose a table for this
+    project, with the setup's fill rules (a draft is never written over); it
+    is not recorded as a setup. Empty parts say "none"; the skills say "Not
+    read yet" when the listing cannot be read.
     **Plugins**: one skill plugin per line, its skills (an on plugin's
     counted from the session's list) and on or off; an off one also names
     the skills of your packs it costs. **Sesión**: the context's percentage
@@ -243,11 +307,24 @@ What you see:
     last handover was written and whether a new session received it, and
     the strip's Compact and "New session with handover" controls.
     **Archivos**: the files that set Claude up, one line each with its mark
-    (there or missing) and name; its arrow unfolds a link (a `file:` URL) and
-    the plain path, which stays copyable where the link does not open: your `CLAUDE.md`, `settings.json`
+    (there or missing) and name; its arrow unfolds the plain path and, in a
+    row that wraps, Open and Reveal for a file that is there and Copy path
+    for every one. Reveal selects the file in its folder: Explorer's
+    `/select,` on Windows and WSL, Finder on macOS (`open -R`), and on
+    Linux the folder that holds it, opened with `xdg-open`. Open uses the
+    system's opener, at the file a symbolic link leads to, with no shell:
+    Explorer on Windows and WSL (through `wslpath -w`, else `wslview` or
+    `xdg-open`), `xdg-open` on Linux, and on macOS `open -t` for a file and
+    `open -R` for a folder or an app. A folder opens as a folder. A file
+    opens only when both its own name and the file a link leads to end in
+    `.md`, `.json`, `.jsonc`, `.txt`, `.yaml`, `.yml` or `.toml`; anything
+    else is revealed instead, so nothing is launched. A path the pane may
+    not look at, or whose real location it cannot read, is revealed too.
+    The files listed are your `CLAUDE.md`, `settings.json`
     and this project's memory folder (`projects/<path with - for every other
     character>/memory`); the project's `CLAUDE.md`, `CLAUDE.local.md`,
-    `AGENTS.md`, `.claude/settings.json` and `.claude/settings.local.json`;
+    `AGENTS.md`, `.claude/settings.json`, `.claude/settings.local.json` and
+    the `.claude/skills` folder;
     and the plugin's store file (`plugins/store/agent-team_*.json`, backups
     left out).
   - **Inactive pack**: "Inactive" beside "Loose skills" opens a read-only
@@ -272,22 +349,69 @@ What you see:
     writes your settings, so its hint says to remove the skill from
     `skillOverrides`. The Inactive button counts the plugins off and these
     skills.
-  - **Setup card**: at an interactive start, a project never set up, or
-    changed since, shows "Set up this project?" or "This project changed:
+  - **Setup card**: in the pane, wherever it draws (the terminal or the
+    desktop app; a run without a pane, such as `-p`, draws nothing), a
+    project never set up, or changed since, shows "Set up this project?" or "This project changed:
     update setup?" with Set up (Update) and Not now. The change is read off a
     SHA-256 of the root manifests that exist, by name and content
     (`package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `pom.xml`,
     `build.gradle(.kts)`, `ProjectSettings/ProjectVersion.txt`), whether
     `README.md`, `AGENTS.md` and `CLAUDE.md` exist (not what they say, since
     setup may write them) and the names of the `.sln` files, kept per project
-    under `projectSetup` as soon as the setup prompt is sent (presence only,
-    so setup's own edits to those three files do not bring the card back). A
-    prompt that cannot be sent keeps nothing and shows why on the card. Not now keeps that fingerprint as dismissed;
-    a later change asks again. Set up sends Claude a fixed prompt, as yours:
+    under `projectSetup` (a linked git worktree, whose `.git` file points at
+    `<main>/.git/worktrees/<name>`, under its main checkout; a worktree is
+    asked only while main was never set up, never to update, since its
+    branch may differ; it writes main's record with main's own fingerprint,
+    and never over a main already set up) once the setup prompt reaches the
+    conversation, not when the button is pressed, nor when a settings hook or
+    a Stop drops it (presence only, so setup's own edits to those three
+    files do not bring the card back). After Set up filled the box, a prompt
+    you edited before sending counts while any of its lines is the setup
+    prompt's first line, so a draft before it does not matter. A "Not now" alone is never a setup: a later change offers the card
+    as new, not as an update. A prompt the box cannot take keeps
+    nothing and shows why on the card. The desktop app starts a session in a
+    spare folder and moves it to the project later, so the 1 s ticker follows
+    the session's root and asks again for the new folder. Not now keeps that fingerprint as dismissed;
+    a later change asks again. Only a project is offered the card: a folder
+    with one of those manifests (`README.md`, `AGENTS.md` or `CLAUDE.md`
+    alone do not count), a `.sln` or a `.git` file or folder at its
+    root; elsewhere (your home folder, a scratch folder) there is no card and
+    no mark on the tab, and the Summary's "Set up again" still works. The
+    card also has "Never here": kept for this project (a worktree under its
+    main checkout) across sessions, it hides the card and the tab's mark
+    until the Summary's "Turn on". The `setupOffer` option set to `false`
+    offers the card in no project; "Set up again" still works. The
+    `worktreeSetup` option set to `separate` gives each linked worktree its
+    own record under its own root, asked and updated like any project, with
+    none of the main-checkout rules above; any other value reads as
+    `shared`. The `projectMarkers` option adds comma-separated names or
+    simple globs (`*.csproj, Gemfile, CMakeLists.txt`; `*` is any run of
+    characters, `?` one, anything else literal): a root entry that matches
+    makes the folder a project (case-insensitive on Windows). A marker
+    counts by presence only and is not part of the fingerprint. Set up (and
+    "Set up again") opens a list of the prompt's steps, each with a box, all
+    on until you change them: project docs (the explorer checks them against
+    the code instead of taking them as given); packs; local plugins and installs;
+    project-only skills; the skills table in `CLAUDE.local.md`. The choice is
+    kept per project. "Fill" puts the prompt built from the chosen steps in
+    your prompt box, after what is there, for you to send with Enter (only
+    where there is no box does it send it as yours). Where the box cannot be
+    read (the desktop app), the prompt goes after a blank line, as a draft
+    may be there unseen. While a fill waits unsent, the list says so and
+    offers "Fill again" instead of "Fill"; "Copy prompt" copies it; "Back" closes the
+    list. Reading the project, waiting for your OK and being idempotent are
+    in every prompt, and the lines are numbered in order. The whole prompt:
     send the explorer to map the project, compare it with your packs and
     installed skills (the Inactive ones too), propose and wait for your OK on
     the packs to pick, the plugins to enable at local scope and the skills or
-    plugins worth installing, propose a `CLAUDE.local.md` skills table when
+    plugins worth installing; treat packs as reusable task groups shared by
+    every project (existing packs first, a new pack only for a reusable task
+    none covers), and keep a skill that serves only this project out of the
+    packs, local and never committed: preferably a copy under
+    `<repo>/.claude/skills/<name>/` kept out of git (`.claude/` ignored, or
+    `.claude/skills/` in `.git/info/exclude`), with the global copy turned
+    off or removed, and for a whole marketplace plugin, turning it on at
+    local scope (`enabledPlugins` in `.claude/settings.local.json`); propose a `CLAUDE.local.md` skills table when
     there is none, and keep what already exists.
 
 The team: the four agents ship in `agents/` (`agent-team:explorer`,
@@ -483,19 +607,38 @@ summary and failures from it.
 Pack tool: the pane registers a tool, `mcp__agent-team__skill_packs`, with
 which Claude lists and edits the same packs as the Skills tab: `list`,
 `create` (a name and, optionally, skills), `rename`, `add`, `remove` and
-`set` (a list of skills) and `delete`. A pack is named by its id or exact
+`set` (a list of skills) and `delete` (which asks you on a pane card). A pack is named by its id or exact
 name, and two packs may not share a name. Skills the session does not have,
 already in the pack or past 99 are left out and named in the answer, and so
 are names that are not skill names (letters, digits, `_`, `.`, `:` and `-`,
 up to 100 characters); the rest of the call goes through. When the session's
 skill list cannot be read, a call that adds skills (`add`, `set` with
-skills, `create` with skills) is refused and says so. A deleted pack is named
-in the answer and its pick goes with it. Only the main session may use the
-tool: a subagent's call is refused. The pane serves the tool before the
-permission check, so it asks your permission rules itself for every action
-but `list`: a rule that denies refuses the call with its reason, and one that
-would ask refuses it too, telling Claude you can make the change in the
-Skills tab or allow `skill_packs`. `list` also names the skill plugins that
+skills, `create` with skills) is refused and says so. Only the main session may use the
+tool: a subagent's call is refused. Every other change (`create`, `rename`, `add`,
+`remove`, `set`, `zone`, `about`) goes through Claude Code's own permission prompt
+and is applied only once it is allowed (the pane serves it at `tool.run`); a
+rule that denies refuses it. `list`, `enable` and `delete` need no prompt: the pane
+serves them before the permission check, and `enable` and `delete` still obey a deny
+rule. Packs are shared by every project, so `delete` deletes nothing itself,
+even in auto or bypass mode: it checks the pack exists (an unknown id or name
+is refused) and puts a card in the pane, "Claude asks to delete the pack X",
+with its number of skills and of projects that pick it or give it a zone, and
+Delete and Keep. Delete runs the pane's own delete (the pack, its pick and its
+zones go); Keep drops the card. Either way your next prompt tells Claude
+which.
+
+How much Claude may change packs without you is set by permission rules on
+the tool, in your `settings.json` (`delete` always asks on the card, unless a
+`deny` rule refuses it):
+
+- Nothing, the default: Claude Code asks you before each change.
+- Apply changes without asking:
+  `"permissions": { "allow": ["mcp__agent-team__skill_packs"] }`
+- Only the pane manages packs: a `deny` rule takes the tool away from
+  Claude entirely, `list` included, and the pane works as before:
+  `"permissions": { "deny": ["mcp__agent-team__skill_packs"] }`
+
+`list` also names the skill plugins that
 are off here, with their skills, and every prompt names them once per
 conversation (again after a change, a compaction or a `/clear`); a picked
 pack holding skills that are off adds one line naming them. `enable` (a
@@ -540,7 +683,8 @@ It goes beside the pack's name in the prompt note, the reminder and the team
 agent's `<team-context>`; where skills are not listed with their descriptions
 (the reminder, and the other packs in `<team-context>`), a pack with none gets
 one made from its skills' descriptions (their names when they have none). The
-Skills tab shows the stored line, dim, under the pack. Project setup proposes
+Skills tab shows it in the pack's tooltip, before its skills, and the
+Project tab's Summary as a dim line under the pack. Project setup proposes
 one for each pack it suggests.
 
 Report handoff: a new team agent's `<team-context>` (not a resume's or a

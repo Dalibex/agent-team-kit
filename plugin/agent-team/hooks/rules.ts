@@ -66,10 +66,44 @@ the task.
   it. A report without the command's output is not verified.
 - Tell me in one line what each agent did.`
 
-/** The Briefs rule 0.10.2 added: the text shipped from 0.8.5 to 0.10.1 is RULES_TEXT without it. */
+/** The Briefs rule 0.10.2 added: the text shipped from 0.8.5 to 0.10.1 is the 0.10.2 text without it. */
 const TESTS_FIRST_RULE = `Before briefing a change to existing behaviour or a design-heavy step, have
 the explorer list the tests that pin the current behaviour, and put them in
 the brief.
+
+`
+
+/** The tester's line as 0.10.2 shipped it, and the line that replaced it. */
+const TESTER_0_10_2 = '- **tester**: after a non-trivial change, to cover it and run the suite.'
+const TESTER_RULE = `- **tester**: once a non-trivial change is finished, to cover it and run the
+  whole suite once.`
+
+/** The fix loop's rerun line as 0.10.2 shipped it, and the line that replaced it. */
+const FIX_RERUN_0_10_2 = `- After each fix the tester reruns the suite and the reviewer reviews only the
+  fix's diff.`
+const FIX_RERUN_RULE = `- After each fix only the tests of the area it touched run again, and the
+  reviewer reviews only the fix's diff.`
+
+/** The follow-up line as 0.10.2 shipped it, and the line that replaced it: a new step goes to a fresh agent. */
+const FOLLOW_UP_0_10_2 = `- To fix or extend an agent's own work, continue it with SendMessage instead
+  of spawning a new one.`
+const FOLLOW_UP_RULE = `- To fix an agent's own work, continue it with SendMessage instead of
+  spawning a new one. A new step goes to a fresh agent with a narrow brief: a
+  continuation carries the agent's whole context, so it costs more.`
+
+/** When tests run, added after 0.10.3: the whole suite once per finished change, targeted runs otherwise. */
+const TEST_RUNS_RULE = `### Test runs
+
+The whole suite is the costly run: it runs once per finished change, unless I
+ask for more.
+
+- While a change is built, whoever builds it runs only the test files of the
+  area it touches: red, then green.
+- When the implementation is finished, the tester runs the whole suite once.
+- The reviewer works from the diff and that run's output; it runs a single
+  test only to prove a finding.
+- Before proposing commits or a release, the whole suite and the project's
+  checks run again only if the code changed since their last green run.
 
 `
 
@@ -91,7 +125,7 @@ decisions stay mine.
   reread the files it cited unless you are about to edit them.
 - **implementer**: once a change is agreed (a plan step, a fix I approved)
   and it takes more than a couple of edits. Small edits you make yourself.
-- **tester**: after a non-trivial change, to cover it and run the suite.
+${TESTER_RULE}
 - **reviewer**: before proposing a commit of a non-trivial change. Skip it for
   trivial or mechanical diffs (renames, formatting, typos in docs): it is the
   costliest member.
@@ -131,17 +165,15 @@ the task.
   what you can by continuing that same agent with SendMessage: it keeps its
   context, which costs far less than a new spawn. What is mine to decide, ask
   me, then continue the agent with my answer.
-- To fix or extend an agent's own work, continue it with SendMessage instead
-  of spawning a new one.
+${FOLLOW_UP_RULE}
 
-### Fix loop
+${TEST_RUNS_RULE}### Fix loop
 
 - A tester failure on agreed behaviour with a clear cause, or a reviewer
   correctness finding with a concrete failure scenario and a fix inside the
   agreed design, goes back to the implementer without asking me. An ambiguity
   in the requirement or the design, and design or style findings, come to me.
-- After each fix the tester reruns the suite and the reviewer reviews only the
-  fix's diff.
+${FIX_RERUN_RULE}
 - Stop and ask me when the same failure comes back two rounds in a row
   without progress, and in any case after five rounds. Count the rounds per
   agent; the pane shows them to me as ↻.
@@ -151,6 +183,12 @@ the task.
 - Check what each agent returns (its diff, its test output) before accepting
   it. A report without the command's output is not verified.
 - Tell me in one line what each agent did.`
+
+/** The rules as 0.10.2 and 0.10.3 shipped them: the current text without the test-run policy and the fresh-agent rule. */
+const RULES_0_10_2 = RULES_TEXT.replace(TESTER_RULE, TESTER_0_10_2)
+  .replace(FOLLOW_UP_RULE, FOLLOW_UP_0_10_2)
+  .replace(TEST_RUNS_RULE, '')
+  .replace(FIX_RERUN_RULE, FIX_RERUN_0_10_2)
 
 /** The whole block as it sits in the file: the rules between their markers, lines joined by `eol`. */
 export const rulesBlock = (eol = '\n'): string => [RULES_START, ...RULES_TEXT.split('\n'), RULES_END].join(eol)
@@ -162,7 +200,7 @@ export type MarkersWhy = 'noEnd' | 'noStart' | 'duplicated' | 'reversed'
 export type RulesFound = { kind: 'none' } | { kind: 'block'; from: number; to: number } | { kind: 'malformed'; why: MarkersWhy }
 
 /** The texts this plugin shipped before the current one: a block holding one of them is the plugin's own, not the person's. */
-export const SHIPPED_BEFORE: readonly string[] = [RULES_0_8_4, RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:'), RULES_TEXT.replace(TESTS_FIRST_RULE, '')]
+export const SHIPPED_BEFORE: readonly string[] = [RULES_0_8_4, RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:'), RULES_0_10_2.replace(TESTS_FIRST_RULE, ''), RULES_0_10_2]
 
 /** One line of a text: where it starts, where its content ends (line break excluded) and the content. */
 type Line = { from: number; to: number; body: string }
