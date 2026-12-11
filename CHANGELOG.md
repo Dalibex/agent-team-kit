@@ -6,6 +6,34 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The team is offered, not required. The rules and the Agent tool's team
+  paragraph say when an agent pays off (a wide search, independent pieces in
+  parallel, a long test run, an independent review of a finished change) and
+  tell Claude to work directly for the rest, in place of fixed thresholds
+  such as "the explorer past five files". This follows Anthropic's guidance
+  in [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/),
+  which measured mandatory delegation and fixed roles as extra cost with no
+  gain in accuracy. `/agent-team rules` upgrades a 0.10.4 block in place.
+- A fix loop stops and asks the user after 3 rounds instead of 5.
+- The reviewer reports every finding it can show, each with its severity,
+  and the lead decides what to act on.
+- The agents' descriptions say when each one pays off.
+- Reading more than five files in a turn is no longer flagged as waste:
+  Claude is no longer told to send the explorer, the drawing drops its
+  pulsing "!", and Claude's row shows the count as a dim line.
+
+### Added
+
+- A team agent's `git commit`, `push`, `reset`, `stash`, `checkout`,
+  `restore`, `clean`, `switch`, `merge`, `rebase`, `cherry-pick`, `revert` or
+  `am` is denied by a hook (`git stash list`, `git stash show` and `--help`
+  pass): the team leaves changes in the working
+  tree and Claude proposes commits to you. The rule left the brief template.
+- Claude wears a hard hat and sticks its tongue out in the pane while it
+  edits files itself.
+
 ## [0.10.4] - 2026-12-05
 
 ### Added

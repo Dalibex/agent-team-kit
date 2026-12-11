@@ -128,9 +128,9 @@ What you see:
     agent's for its run; a resumed agent starts its list over). The arrow
     unfolds the task, its status and tool
     count, the brief, its tokens and its report, with buttons to open that
-    agent's conversation and to copy its report. A warning on Claude's row
-    when it reads more than five files in one turn without sending the
-    explorer, and on an agent's row when its spawn wasted tokens: a team
+    agent's conversation and to copy its report. A dim line on Claude's row
+    with the count of files it read this turn, past five, and a warning on an
+    agent's row when its spawn wasted tokens: a team
     brief without Goal or Why, a brief that repeats (60 % of its words) one
     the same role finished in the last 20 minutes, which SendMessage could
     have continued, or a reviewer sent on a diff of ten lines or fewer
@@ -427,7 +427,8 @@ skills, loose and from packs, one per line with its description cut to about
 80 characters (the bare name when the session gives none). Forks, resumes,
 workflow agents, other types and a brief that already ends with the block are
 left alone. A `tool.describe` hook on the Agent tool puts the team's
-paragraph in place of the engine's advice not to delegate unasked (or appends it, if the engine words it
+paragraph, which presents the team as offered and says when an agent pays
+off, in place of the engine's advice not to delegate unasked (or appends it, if the engine words it
 otherwise); the Delegate switch stores `delegation` and drops the cached
 answer, so a change reaches the next conversation without breaking the
 prompt cache.
@@ -487,11 +488,11 @@ real exit that entry is lost. The files are never pruned: delete old ones
 when the folder gets long.
 
 Rounds: a team agent woken again after it ended (a SendMessage continuation)
-counts one round, shown as `↻n` on its row; from 5 on the row warns that
+counts one round, shown as `↻n` on its row; from 3 on the row warns that
 Claude should ask the user. When Claude's own SendMessage goes to an ended
 team agent (by its id, or the name it was spawned with), the tool's result
-tells Claude which fix round that starts, out of 5, and to stop and ask the
-user at 5 or when the same failure repeats twice. When two team agents were
+tells Claude which fix round that starts, out of 3, and to stop and ask the
+user at 3 or when the same failure repeats twice. When two team agents were
 spawned with the same name, the name means the newest. A message to a running
 agent, to an agent waiting on its `QUESTIONS:`, to an agent outside the team,
 or sent by a subagent carries nothing. A message to an ended team agent that
