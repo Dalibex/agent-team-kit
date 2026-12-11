@@ -26,6 +26,19 @@ All notable changes to agent-team-kit. The format follows
 
 ### Added
 
+- A checks chip in the strip: after a test, lint, type-check, build or
+  validate command, ✔ (it passed, with how many edits were made since) or ✘
+  (it failed). It counts any such command, so a partial run turns it green too.
+- A button in the Project tab's Summary that fills a closing `/goal` in your
+  prompt box: the checks ran after the last edit and their own output, with
+  counts, is in the conversation. Claude's `/goal` judge reads only the
+  conversation, so the condition asks for the output, not for "it works".
+- A team agent can no longer edit CI workflows (`.github/workflows`), Claude's
+  settings files or `.git`. The tester's edits outside test files are not
+  blocked, only counted in the trial ledger (`guard.testerOutside`).
+- `maxTurns` on the explorer (60) and the tester (80), far above normal use,
+  as a safety net against a loop, not a budget.
+
 - `/agent-team ledger` sums up the trial ledger: sessions with and without
   the team, each role on each model with its average rounds and tokens, and
   the pane functions used. The ledger line now carries `uses` and a `models`

@@ -505,6 +505,17 @@ text or file contents, and nothing is sent. A session id that ends twice (a
 (average cost and turns), each role on each model (runs, average rounds and
 tokens) and the functions used.
 
+Checks chip: the strip shows ✔ checks after a test, lint, type-check, build or
+validate command passed (with the edits made since, `· 3 edits since`) and
+✘ checks failing after one failed. Any such command counts, partial runs
+included, so read it as "a check passed N edits ago", not "the suite is green".
+The Project tab's Summary has a Fill /goal button for a closing `/goal` that
+asks for the checks' own output in the conversation.
+
+Team guard: a team agent's edit of `.github/workflows/*`, `.claude/settings*.json`
+or `.git/` is refused. The tester is meant to touch only test files; that is
+counted (`guard.testerOutside` in the ledger's `uses`) and not enforced.
+
 Usage tool: `mcp__agent-team__usage` (behind ToolSearch, so it adds nothing to a
 prompt until used) answers with the 5-hour window and its reset, the week, the
 context, the time of day and the team agents running, for when pacing matters.
