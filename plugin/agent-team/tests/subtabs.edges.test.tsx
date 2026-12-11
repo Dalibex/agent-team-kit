@@ -209,7 +209,7 @@ test('"new step" in the middle of a message is a fix: it gets the round note', {
   await startIn($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1')
-  expect(await send($, 'i1', 'Please fix the test. New step later.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Please fix the test. New step later.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   expect(await find($, { type: 'Text', text: /↻1$/ })).toBeDefined()
 })
@@ -219,10 +219,10 @@ test('"New steps" and "Newstep" are fixes: each gets the round note', { options:
   await startIn($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1')
-  expect(await send($, 'i1', 'New steps are listed below.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'New steps are listed below.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   await finish($, 'i1')
-  expect(await send($, 'i1', 'Newstep: add X')).toEqual([expect.stringContaining('starts fix round 2 of 5')])
+  expect(await send($, 'i1', 'Newstep: add X')).toEqual([expect.stringContaining('starts fix round 2 of 3')])
 })
 
 test('"**New step**:" and "\\n__new step__" open a step: no round note, no round counted', { options: { language: 'en' } }, async ($, on) => {
@@ -265,7 +265,7 @@ test('a new-step SendMessage to a running agent is no step: nothing is marked', 
   expect(await send($, 'i1', 'New step: go.')).toEqual([])
   await finish($, 'i1')
   // it ended without a wake in between: the next fix is the first round
-  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
 })
 
 test('an agent continued twice with "New step" is continued too often, though it ran no fix round', { options: { language: 'en' } }, async ($, on) => {
@@ -298,7 +298,7 @@ test('a "New step" send that never woke the agent leaves no mark: the next fix c
   await finish($, 'i1')
   expect(await send($, 'i1', 'New step: go.')).toEqual([])
   // no wake: the next message is a fix and its wake is a round
-  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   expect(await find($, { type: 'Text', text: /↻1$/ })).toBeDefined()
 })

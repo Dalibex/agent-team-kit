@@ -83,7 +83,7 @@ test('a continuation counts one round, and rounds survive the wake-up reset', as
   expect(await shows($, 'desktop', /rondas/)).toBe(false)
 })
 
-test('from five rounds the row warns in words', async ($, on) => {
+test('from three rounds the row warns in words', async ($, on) => {
   boot(on)
   await start($)
   await spawn($, 'a1', 'agent-team:implementer')
@@ -91,7 +91,7 @@ test('from five rounds the row warns in words', async ($, on) => {
     await finish($, 'a1')
     await wake($, 'a1', 'agent-team:implementer')
   }
-  expect(await shows($, 'desktop', /^⚠ 5 rondas: Claude debería parar y preguntarte$/, 'Text', 'team')).toBe(true)
+  expect(await shows($, 'desktop', /^⚠ 3 rondas: Claude debería parar y preguntarte$/, 'Text', 'team')).toBe(true)
 })
 
 test('an agent outside the team, woken again, shows no rounds', async ($, on) => {
@@ -443,11 +443,11 @@ test('an agent that asked, was answered and then gets a real fix counts one roun
   await finish($, 'a1')
 
   // answered: the first real fix is round 1, not 2
-  expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining('implementer a1 starts fix round 1 of 5')])
+  expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining('implementer a1 starts fix round 1 of 3')])
   await wake($, 'a1', 'agent-team:implementer')
   expect(await shows($, 'desktop', /↻1$/, 'Text', 'team')).toBe(true)
   await finish($, 'a1')
-  expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining('starts fix round 2 of 5')])
+  expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining('starts fix round 2 of 3')])
 })
 
 test('an agent that asks twice is never charged a round for its answers', async ($, on) => {
@@ -616,22 +616,22 @@ test('the file comes from the log mark alone, and only for its own session', asy
   expect(world.files[first]).not.toContain('third job')
 })
 
-test('the fifth round is the last, and a sixth stops and asks', async ($, on) => {
+test('the third round is the last, and a fourth stops and asks', async ($, on) => {
   boot(on)
   await start($)
   await spawn($, 'a1', 'agent-team:implementer')
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 2; i++) {
     await finish($, 'a1')
-    expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining(`starts fix round ${i} of 5; stop and ask the user at 5`)])
+    expect(await contextOfSend($, 'a1')).toEqual([expect.stringContaining(`starts fix round ${i} of 3; stop and ask the user at 3`)])
     await wake($, 'a1', 'agent-team:implementer')
   }
   await finish($, 'a1')
   expect(await contextOfSend($, 'a1')).toEqual([
-    expect.stringContaining('starts fix round 5 of 5; this is the last fix round (5 of 5): if it does not fix it, stop and ask the user.'),
+    expect.stringContaining('starts fix round 3 of 3; this is the last fix round (3 of 3): if it does not fix it, stop and ask the user.'),
   ])
   await wake($, 'a1', 'agent-team:implementer')
   await finish($, 'a1')
   expect(await contextOfSend($, 'a1')).toEqual([
-    'agent-team: implementer a1 is past the 5-round limit (round 6): stop and ask the user before continuing, saying what keeps failing.',
+    'agent-team: implementer a1 is past the 3-round limit (round 4): stop and ask the user before continuing, saying what keeps failing.',
   ])
 })

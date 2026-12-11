@@ -448,7 +448,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           () => toggle('main'),
         )}
         {isOverReading(m) && (
-          <Text color={WARN} wrap="truncate-end">{`⚠ ${t('warn.overread.line', { n: m.reads.length })}`}</Text>
+          <Text dimColor wrap="truncate-end">{t('warn.overread.line', { n: m.reads.length })}</Text>
         )}
         {m.apiError !== undefined && (
           <Text color="#ff8a8a" wrap="truncate-end">{`⚠ ${m.apiError}`}</Text>

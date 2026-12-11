@@ -273,22 +273,23 @@ test('reset stores the defaults, so a later session starts on them', async ($, o
 
 // ------------------------------------------------------------ the Agent tool's team paragraph
 
-/** The paragraph as 0.9.0 wrote it, byte for byte: what every role on its defaults still reads. */
-const OLD_PARAGRAPH =
+/** The paragraph on the defaults, byte for byte, with the team offered, not required: what every role on its defaults reads. */
+const DEFAULT_PARAGRAPH =
   "**The user's agent team.** The user set up a team for this work: `agent-team:explorer` (Haiku, cheap read-only " +
   'search), `agent-team:implementer` (Sonnet, makes an agreed change and verifies it), `agent-team:tester` (Sonnet, ' +
   'writes and runs tests) and `agent-team:reviewer` (Opus, reviews a finished diff; the costliest, so only for ' +
-  "non-trivial changes). Delegate to them as the team rules in the user's instructions say, without asking first; " +
-  'where there are no such rules, send the explorer when an answer needs more than five files. A spawn starts ' +
+  'non-trivial changes). The team is offered, not required: a spawn rebuilds its context, so use a member, without ' +
+  'asking first, where it pays off: a wide search through files you will not edit, independent pieces of a change ' +
+  'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
+  "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
   'without this conversation, so its brief carries the goal, why, files with lines, done-when and limits. To follow ' +
   'up with an agent that already has the context (an answer to its QUESTIONS, a fix to its own work), continue it ' +
-  'with SendMessage instead of spawning a new one. For anything else work inline with your own tools, and spawn ' +
-  'other agent types only when the user asks.'
+  'with SendMessage instead of spawning a new one. Spawn other agent types only when the user asks.'
 
-test('on the defaults the team paragraph is the old text, byte for byte', () => {
-  expect(teamDelegation(DEFAULT_MODELS)).toBe(OLD_PARAGRAPH)
-  expect(TEAM_DELEGATION).toBe(OLD_PARAGRAPH)
-  expect(withTeamDelegation('Spawn an agent.')).toBe(`Spawn an agent.\n\n${OLD_PARAGRAPH}`)
+test('on the defaults the team paragraph is the default text, byte for byte', () => {
+  expect(teamDelegation(DEFAULT_MODELS)).toBe(DEFAULT_PARAGRAPH)
+  expect(TEAM_DELEGATION).toBe(DEFAULT_PARAGRAPH)
+  expect(withTeamDelegation('Spawn an agent.')).toBe(`Spawn an agent.\n\n${DEFAULT_PARAGRAPH}`)
 })
 
 test('a moved role is named with its chosen model, and its effort when that moved', () => {
@@ -316,7 +317,7 @@ test('the Agent tool is described with the models in the store, even before the 
 
   await start($)
   await press($, 'models-reset')
-  expect(await describe()).toBe(`Launch.\n\n${OLD_PARAGRAPH}`)
+  expect(await describe()).toBe(`Launch.\n\n${DEFAULT_PARAGRAPH}`)
   await press($, 'model-reviewer')
   expect(await describe()).toContain('`agent-team:reviewer` (Haiku, reviews a finished diff; only for')
 })
@@ -356,7 +357,7 @@ test("a store that cannot be read gives the Agent call this window's choice, and
   await press($, 'model-tester')
   world.onStoreGet = key => (key === MODELS_KEY ? Promise.reject(new Error('store is down')) : undefined)
   const described = await $.tool.describe({ tool: 'Agent', description: 'Launch.', provider: { plugin: 'engine', tier: 'core' } } as never)
-  expect(described.description).toBe(`Launch.\n\n${OLD_PARAGRAPH}`)
+  expect(described.description).toBe(`Launch.\n\n${DEFAULT_PARAGRAPH}`)
   const sent = await callAgent($, world, { subagent_type: 'agent-team:tester' })
   expect(sent.model).toBe('opus')
 })

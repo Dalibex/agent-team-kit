@@ -260,7 +260,7 @@ test('after a compaction the model reads the skills it had loaded and the agents
   expect(context).toHaveLength(1)
   expect(context[0]).toBe(
     'Skills loaded before compaction: frontend-design:frontend-design, code-review. Their text may be gone: reload one only if the current task needs it.\n' +
-      'agent-team: implementer implementer-1 is on fix round 1 of 5.',
+      'agent-team: implementer implementer-1 is on fix round 1 of 3.',
   )
 })
 
@@ -283,13 +283,13 @@ test('continuing an ended team agent with SendMessage tells the model the fix ro
   await report($, 'implementer-1', 'Done.\n```\n3 pass\n```')
   const first = await $.tool.call({ tool: 'SendMessage', to: 'implementer-1', message: 'Fix the null case.' } as never)
   expect((first as { context?: string[] }).context).toEqual([
-    'agent-team: implementer implementer-1 (name "builder") starts fix round 1 of 5; stop and ask the user at 5 or when the same failure repeats twice.',
+    'agent-team: implementer implementer-1 (name "builder") starts fix round 1 of 3; stop and ask the user at 3 or when the same failure repeats twice.',
   ])
   await wake($, 'implementer-1', 'agent-team:implementer')
   await report($, 'implementer-1', 'Done.\n```\n4 pass\n```')
   // by the name it was spawned with too
   const second = await $.tool.call({ tool: 'SendMessage', to: 'builder', message: 'Again.' } as never)
-  expect((second as { context?: string[] }).context?.[0]).toContain('starts fix round 2 of 5')
+  expect((second as { context?: string[] }).context?.[0]).toContain('starts fix round 2 of 3')
 })
 
 test('a resume that resolves to another type (its definition gone after a reload) keeps the known role', async ($, on) => {
@@ -301,7 +301,7 @@ test('a resume that resolves to another type (its definition gone after a reload
   await wake($, 'implementer-1', 'general-purpose')
   await report($, 'implementer-1', 'Done.\n```\n4 pass\n```')
   const second = await $.tool.call({ tool: 'SendMessage', to: 'implementer-1', message: 'Again.' } as never)
-  expect((second as { context?: string[] }).context?.[0]).toContain('implementer implementer-1 starts fix round 2 of 5')
+  expect((second as { context?: string[] }).context?.[0]).toContain('implementer implementer-1 starts fix round 2 of 3')
 })
 
 test('SendMessage to an agent outside the team, to a running one or from a subagent adds nothing', async ($, on) => {
@@ -510,7 +510,7 @@ test('after a compaction only the team agents still in play are named', () => {
     row({ id: 'implementer-new', rounds: 1, startedAt: 5 }),
     row({ id: 'tester-gone', type: 'agent-team:tester', role: 'tester', rounds: 3, status: 'stopped' }),
   ]
-  expect(compactNotes({ ...EMPTY, agents })).toEqual(['agent-team: implementer implementer-new is on fix round 1 of 5.'])
+  expect(compactNotes({ ...EMPTY, agents })).toEqual(['agent-team: implementer implementer-new is on fix round 1 of 3.'])
 })
 
 test('two agents spawned under one name: SendMessage means the newest', () => {
@@ -664,21 +664,13 @@ test('a subagent editing is not told about the picked packs', async ($, on) => {
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts', agentId: 'a1' })).toEqual([])
 })
 
-// ------------------------------------------------------------ the model is told when it reads too much
+// ------------------------------------------------------------ reading is Claude's own call
 
-test('the sixth file read this turn without the explorer carries one line, once a turn', async ($, on) => {
+test('reading many files carries no note: the team is offered, not required', async ($, on) => {
   boot(on)
   await start($)
   await $.turn.start({ text: 'look', turnId: 't1' } as never)
-  for (const n of [1, 2, 3, 4, 5]) expect(await contextOf($, { tool: 'Read', file_path: `/src/f${n}.ts` })).toEqual([])
-  expect(await contextOf($, { tool: 'Read', file_path: '/src/f6.ts' })).toEqual([
-    'agent-team: 6 files read this turn without the explorer; the team rules say to send the explorer when an answer needs more than 5 files.',
-  ])
-  expect(await contextOf($, { tool: 'Read', file_path: '/src/f7.ts' })).toEqual([])
-  // reads start over each turn
-  await $.turn.start({ text: 'again', turnId: 't2' } as never)
-  for (const n of [1, 2, 3, 4, 5]) expect(await contextOf($, { tool: 'Read', file_path: `/src/g${n}.ts` })).toEqual([])
-  expect(await contextOf($, { tool: 'Read', file_path: '/src/g6.ts' })).toEqual([expect.stringContaining('6 files read this turn')])
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8]) expect(await contextOf($, { tool: 'Read', file_path: `/src/f${n}.ts` })).toEqual([])
 })
 
 test('reading past the limit is quiet once the explorer was sent', async ($, on) => {
@@ -691,7 +683,7 @@ test('reading past the limit is quiet once the explorer was sent', async ($, on)
 
 // ------------------------------------------------------------ a refused call carries no note and spends no turn's line
 
-test('a refused read or edit carries no note and leaves its line for the next call', async ($, on) => {
+test('a refused edit carries no note and leaves its line for the next call', async ($, on) => {
   const world = boot(on, { store: PICKED })
   world.commands = COMMANDS as never
   await start($)
@@ -701,13 +693,6 @@ test('a refused read or edit carries no note and leaves its line for the next ca
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
   world.toolResult = undefined
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([expect.stringContaining('editing /src/a.ts')])
-
-  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
-  for (const n of [1, 2, 3, 4, 5]) await contextOf($, { tool: 'Read', file_path: `/src/f${n}.ts` })
-  world.toolResult = () => ({ deny: 'no' }) as never
-  expect(await contextOf($, { tool: 'Read', file_path: '/src/f6.ts' })).toEqual([])
-  world.toolResult = undefined
-  expect(await contextOf($, { tool: 'Read', file_path: '/src/f7.ts' })).toEqual([expect.stringContaining('files read this turn')])
 })
 
 test('the full pack note tells the model to load before its first tool call', () => {

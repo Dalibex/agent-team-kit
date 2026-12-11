@@ -236,7 +236,7 @@ test('the instructions keep the plan, the team agents, rounds, questions, edits 
     ],
   })
   expect(text).toContain('the plan, the decisions taken and what the user must still decide')
-  expect(text).toContain('implementer impl-1: done; fix round 2 of 5; task: Fix ‹the› parser; edited: src/a.ts, src/b.ts')
+  expect(text).toContain('implementer impl-1: done; fix round 2 of 3; task: Fix ‹the› parser; edited: src/a.ts, src/b.ts')
   expect(text).toContain('reviewer rev-1: asking (QUESTIONS pending)')
   expect(text).not.toContain('gp-1')
   expect(text).toContain('tester: api ‹changed›')

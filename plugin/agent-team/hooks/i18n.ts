@@ -68,9 +68,8 @@ const en = {
   'alt.lead.working': 'Claude: working.',
   'alt.lead.idle': 'Claude: waiting.',
   'slot.idle': '{name}: no tasks yet',
-  'warn.overread.title': 'Claude has read {n} files this turn without sending the explorer',
-  'warn.overread.badge': 'Claude is reading many files this turn without sending the explorer',
-  'warn.overread.line': '{n} files read without the explorer',
+  'warn.overread.title': 'Claude has read {n} files this turn',
+  'warn.overread.line': '{n} files read this turn',
 
   // the status line, notifications and toasts
   'status.agents.one': '{n} agent working',
@@ -641,9 +640,8 @@ const es: Record<Key, string> = {
   'alt.lead.working': 'Claude: trabajando.',
   'alt.lead.idle': 'Claude: esperando.',
   'slot.idle': '{name}: sin encargos todavía',
-  'warn.overread.title': 'Claude ha leído {n} ficheros este turno sin mandar al explorer',
-  'warn.overread.badge': 'Claude está leyendo muchos ficheros este turno sin mandar al explorer',
-  'warn.overread.line': '{n} ficheros leídos sin el explorer',
+  'warn.overread.title': 'Claude ha leído {n} ficheros este turno',
+  'warn.overread.line': '{n} ficheros leídos este turno',
 
   'status.agents.one': '{n} agente trabajando',
   'status.agents.other': '{n} agentes trabajando',

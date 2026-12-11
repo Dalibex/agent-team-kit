@@ -345,7 +345,7 @@ test('a SendMessage that opens a new step counts no round and gets no fix-round 
   await finish($, 'i1')
   expect(await find($, { type: 'Text', text: /↻/ })).toBeUndefined()
   // a fix after them is the first round
-  expect(await send($, 'i1', 'Fix the failing test; this is not a new step.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Fix the failing test; this is not a new step.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   expect(await find($, { type: 'Text', text: /↻1$/ })).toBeDefined()
 })

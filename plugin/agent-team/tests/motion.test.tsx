@@ -310,14 +310,15 @@ test('at rest only the header, which holds the clock, is redrawn as the minute t
   for (const key of before.keys()) if (key !== 'drawing-header') expect(after.get(key)).toBe(before.get(key))
 })
 
-// ------------------------------------------------------------ the over-read badge
+// ------------------------------------------------------------ reading many files
 
-test('another file read past the limit leaves Claude’s image as it was: the badge names no count', () => {
+test('reading past the limit leaves Claude’s image as it was: the drawing flags no over-read', () => {
   const reading = (n: number): Team =>
     team({ status: 'working', since: AT - 5000, lastTool: 'Read', toolSince: AT - 4000, reads: Array.from({ length: n }, (_, i) => `/f${i}.ts`) })
-  const first = leaves(reading(READ_LIMIT + 1)).get('drawing-claude') ?? ''
-  expect(first).toContain('<title>')
-  expect(leaves(reading(READ_LIMIT + 2)).get('drawing-claude')).toBe(first)
+  const within = leaves(reading(READ_LIMIT)).get('drawing-claude') ?? ''
+  expect(within).not.toBe('')
+  expect(leaves(reading(READ_LIMIT + 1)).get('drawing-claude')).toBe(within)
+  expect(leaves(reading(READ_LIMIT + 2)).get('drawing-claude')).toBe(within)
 })
 
 // ------------------------------------------------------------ the header

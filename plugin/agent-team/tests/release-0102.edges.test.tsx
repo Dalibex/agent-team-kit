@@ -112,7 +112,7 @@ for (const head of REJECTED) {
     await start($)
     await spawn($, 'a1', 'agent-team:implementer')
     await report($, 'a1', `${head}\n1. Which file?`)
-    expect(await send($, 'a1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+    expect(await send($, 'a1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   })
 }
 

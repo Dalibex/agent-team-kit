@@ -146,6 +146,8 @@ const RULES_0_8_6_SHA256 = '855783d7ffe4eab7532fcfc6aa50ca80134f1a139afdf9542592
 const RULES_0_10_2_SHA256 = '4548b798cc3c3a70afe607d54c190c210cef4d60db3d6ab265181d1562859140'
 /** SHA-256 of `RULES_TEXT` as 0.10.4 ships it: the 0.10.2 text with the test-run policy and the fresh-agent rule. */
 const RULES_0_10_4_SHA256 = '9d5d033313e2618dd94d32dd1d9005462278f965cea679fb2b95f7b258db616f'
+/** SHA-256 of `RULES_TEXT` with the team offered, not required: delegation where a subagent pays off, three fix rounds. */
+const RULES_OFFERED_SHA256 = '351dad9c87c16e65a8cd9c62ca4b0444b718ccae5256a0d71d862ad6a6cf59bd'
 
 const sha256 = async (text: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
@@ -181,6 +183,17 @@ test('the rules text 0.10.4 ships is still current, or kept in SHIPPED_BEFORE', 
     throw new Error(
       `RULES_TEXT changed (now ${await sha256(RULES_TEXT)}): add the text 0.10.4 shipped to SHIPPED_BEFORE in hooks/rules.ts, ` +
         'so the blocks it wrote are replaced without a warning; then pin the new RULES_TEXT here.',
+    )
+  }
+})
+
+test('the rules text with the team offered, not required, is still current, or kept in SHIPPED_BEFORE', async () => {
+  if ((await sha256(RULES_TEXT)) === RULES_OFFERED_SHA256) return
+  const digests = await Promise.all(SHIPPED_BEFORE.map(sha256))
+  if (!digests.includes(RULES_OFFERED_SHA256)) {
+    throw new Error(
+      `RULES_TEXT changed (now ${await sha256(RULES_TEXT)}): add the text with the team offered, not required, to SHIPPED_BEFORE ` +
+        'in hooks/rules.ts, so the blocks it wrote are replaced without a warning; then pin the new RULES_TEXT here.',
     )
   }
 })

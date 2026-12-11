@@ -954,6 +954,80 @@ export const editPathOf = (e: { tool: string } & Record<string, unknown>): strin
   return typeof path === 'string' ? pathKey(path) : undefined
 }
 
+/** The git subcommands a team agent is refused: they commit, publish or throw away work the lead has not proposed yet. */
+const GIT_WRITES = new Set(['commit', 'push', 'reset', 'stash', 'checkout', 'restore', 'clean', 'switch', 'merge', 'rebase', 'cherry-pick', 'revert', 'am'])
+
+/** The `git stash` actions that only read the stash. */
+const STASH_READS = new Set(['list', 'show'])
+
+/** git's global options that take their value as the next word. */
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix'])
+
+/** What a refused git write tells the team agent. */
+export const GIT_WRITE_DENY = 'agent-team: team agents leave their changes in the working tree; the lead proposes commits to the user.'
+
+/**
+ * A shell command's simple commands as words, quotes honoured: `;`, `&`, `|`,
+ * line breaks and parentheses outside quotes end one, so every link of a
+ * chain and every `$( … )` is a command of its own.
+ */
+const shellCommands = (command: string): string[][] => {
+  const commands: string[][] = []
+  let words: string[] = []
+  let word: string | undefined
+  let quote: string | undefined
+  const endWord = () => {
+    if (word !== undefined) words.push(word)
+    word = undefined
+  }
+  for (const ch of command) {
+    if (quote !== undefined) {
+      if (ch === quote) quote = undefined
+      else word = (word ?? '') + ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+      word = word ?? ''
+    } else if (';&|\n\r(){}'.includes(ch)) {
+      endWord()
+      if (words.length > 0) commands.push(words)
+      words = []
+    } else if (/\s/.test(ch)) {
+      endWord()
+    } else {
+      word = (word ?? '') + ch
+    }
+  }
+  endWord()
+  if (words.length > 0) commands.push(words)
+
+  return commands
+}
+
+/**
+ * Whether a Bash or PowerShell command runs a git subcommand that commits,
+ * publishes or discards work, global options and chains included; `git stash
+ * list`, `git stash show` and a `--help` or `-h` pass. A backstop against
+ * accidents, not a sandbox: wrappers (`env`, `sudo`, `bash -c`, `pwsh -c`),
+ * backticks, git aliases, `git.cmd` and escaped quotes are known to get through.
+ */
+export const isGitWrite = (command: string): boolean =>
+  shellCommands(command).some(words => {
+    let i = 0
+    // Leading variable assignments (`GIT_AUTHOR_NAME=x git commit`) belong to the command that follows.
+    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i] ?? '')) i++
+    const program = (words[i] ?? '').split(/[\\/]/).pop()?.toLowerCase()
+    if (program !== 'git' && program !== 'git.exe') return false
+    i++
+    while (i < words.length && (words[i] ?? '').startsWith('-')) i += GIT_VALUE_OPTIONS.has(words[i] ?? '') ? 2 : 1
+
+    const sub = words[i] ?? ''
+    if (!GIT_WRITES.has(sub)) return false
+    const rest = words.slice(i + 1)
+    if (rest.includes('--help') || rest.includes('-h')) return false
+
+    return !(sub === 'stash' && STASH_READS.has(rest[0] ?? ''))
+  })
+
 /** Claude's reads after one more call: reading a file the same turn edits or writes is part of the edit, not exploring. */
 export const withRead = (m: MainLoop, read: string | undefined, edit: string | undefined): Pick<MainLoop, 'reads' | 'edited'> => {
   const edited = edit === undefined || (m.edited ?? []).includes(edit) ? m.edited : [...(m.edited ?? []), edit]
@@ -1204,10 +1278,6 @@ export const packReminder = (offered: readonly OfferedPack[]): string =>
 /** What an edit's result carries when packs are picked and none of their skills is loaded in this conversation. */
 export const editSkillsNote = (file: string): string =>
   `agent-team: editing ${file} with none of the picked packs' skills loaded; load those that fit before more edits.`
-
-/** What a read's result carries once Claude has read more files than the rule allows without the explorer. */
-export const overReadNote = (n: number): string =>
-  `agent-team: ${n} files read this turn without the explorer; the team rules say to send the explorer when an answer needs more than ${READ_LIMIT} files.`
 
 /** A short fingerprint of a text (FNV-1a, 32 bits): enough to tell whether the full pack text changed. */
 export const textHash = (text: string): string => {
@@ -1961,12 +2031,13 @@ export const teamDelegation = (models: TeamModels): string => {
     `${runs('explorer')}, cheap read-only search), \`agent-team:implementer\` (${runs('implementer')}, makes an agreed ` +
     `change and verifies it), \`agent-team:tester\` (${runs('tester')}, writes and runs tests) and ` +
     `\`agent-team:reviewer\` (${runs('reviewer')}, reviews a finished diff; ${reviewerNote}` +
-    "non-trivial changes). Delegate to them as the team rules in the user's instructions say, without asking first; " +
-    'where there are no such rules, send the explorer when an answer needs more than five files. A spawn starts ' +
+    'non-trivial changes). The team is offered, not required: a spawn rebuilds its context, so use a member, without ' +
+    'asking first, where it pays off: a wide search through files you will not edit, independent pieces of a change ' +
+    'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
+    "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
     'without this conversation, so its brief carries the goal, why, files with lines, done-when and limits. To follow ' +
     'up with an agent that already has the context (an answer to its QUESTIONS, a fix to its own work), continue it ' +
-    'with SendMessage instead of spawning a new one. For anything else work inline with your own tools, and spawn ' +
-    'other agent types only when the user asks.'
+    'with SendMessage instead of spawning a new one. Spawn other agent types only when the user asks.'
   )
 }
 
@@ -2127,7 +2198,7 @@ export const spendParts = (squad: Team): { parts: { role: Role; text: string }[]
 }
 
 /** From this many rounds on, the pane tells Claude to ask the user (the team rules' limit). */
-export const ROUNDS_LIMIT = 5
+export const ROUNDS_LIMIT = 3
 
 /** The line the person's prompt carries while the main session's context bar is amber or red; none below. */
 export const contextNote = (percent: number | undefined): string | undefined => {

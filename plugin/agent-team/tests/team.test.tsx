@@ -341,7 +341,7 @@ for (const [reads, isWarned] of [
 
     for (const surface of SURFACES) {
       expect(
-        await shows($, surface, /^⚠ 6 ficheros leídos sin el explorer$/),
+        await shows($, surface, /^6 ficheros leídos este turno$/),
       ).toBe(isWarned)
     }
   })
@@ -355,7 +355,7 @@ test('an explorer spawned from the main loop that turn clears the warning', asyn
   await spawn($, 'a1', 'Explore')
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /ficheros leídos sin el explorer/)).toBe(false)
+    expect(await shows($, surface, /ficheros leídos este turno/)).toBe(false)
   }
 })
 
@@ -368,7 +368,7 @@ test('an explorer spawned by another agent does not clear the warning', async ($
   await spawn($, 'a1', 'Explore', { parentAgentId: 'impl' })
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /ficheros leídos sin el explorer/)).toBe(true)
+    expect(await shows($, surface, /ficheros leídos este turno/)).toBe(true)
   }
 })
 
@@ -381,7 +381,7 @@ test('the same file read twice counts once', async ($, on) => {
   await read($, 5)
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /ficheros leídos sin el explorer/)).toBe(false)
+    expect(await shows($, surface, /ficheros leídos este turno/)).toBe(false)
   }
 })
 
@@ -390,12 +390,12 @@ test('a new main turn resets the warning', async ($, on) => {
   await start($)
   await $.turn.start({ text: 'look around', turnId: 't1' })
   for (let n = 1; n <= 6; n += 1) await read($, n)
-  expect(await shows($, 'terminal', /ficheros leídos sin el explorer/)).toBe(true)
+  expect(await shows($, 'terminal', /ficheros leídos este turno/)).toBe(true)
 
   await $.turn.start({ text: 'and now', turnId: 't2' })
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /ficheros leídos sin el explorer/)).toBe(false)
+    expect(await shows($, surface, /ficheros leídos este turno/)).toBe(false)
   }
 })
 
@@ -407,7 +407,7 @@ test("the files an agent reads do not count against Claude", async ($, on) => {
   for (let n = 1; n <= 6; n += 1) await $.tool.call({ tool: 'Read', file_path: `/repo/src/file${n}.ts`, agentId: 'a1' })
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /ficheros leídos sin el explorer/)).toBe(false)
+    expect(await shows($, surface, /ficheros leídos este turno/)).toBe(false)
   }
 })
 
@@ -613,7 +613,7 @@ test('a file Claude reads to edit it does not count as a read', async ($, on) =>
   await $.tool.call({ tool: 'Read', file_path: '/repo/src/new.ts' })
 
   for (const surface of SURFACES) {
-    expect(await shows($, surface, /ficheros leídos sin el explorer/)).toBe(false)
+    expect(await shows($, surface, /ficheros leídos este turno/)).toBe(false)
   }
 })
 
