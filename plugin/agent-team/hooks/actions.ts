@@ -83,18 +83,29 @@ const autoCompactGuard = atom({ plugin: 'agent-team', key: 'autoCompact' } as co
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 
-/** Pins one line under the prompt with what is alive; clears it when idle. */
+/**
+ * Whether this process measures a build on trial: `AGENT_TEAM_MEASURE=1` in
+ * its environment. Read at each session start; the status line then always
+ * says so, so the person knows which sessions count as trial data.
+ */
+let isMeasuring = false
+
+export async function readMeasuring($: EngineInterface): Promise<void> {
+  isMeasuring = (await $.env.get('AGENT_TEAM_MEASURE').catch(() => undefined))?.trim() === '1'
+}
+
+/** Pins one line under the prompt with what is alive, and the measuring flag; clears it when idle and not measuring. */
 export async function refreshStatus($: EngineInterface): Promise<void> {
-  const t = await read($, team)
+  const squad = await read($, team)
   const at = await $.clock.now()
-  const agents = t.agents.filter(a => a.status === 'running').length
-  const shells = t.shells.filter(sh => isShellRunning(sh, at)).length
-  if (agents === 0 && shells === 0) {
+  const agents = squad.agents.filter(a => a.status === 'running').length
+  const shells = squad.shells.filter(sh => isShellRunning(sh, at)).length
+  if (agents === 0 && shells === 0 && !isMeasuring) {
     $.ui.status(undefined)
 
     return
   }
-  const parts: string[] = []
+  const parts: string[] = isMeasuring ? [t('status.measuring')] : []
   if (agents > 0) parts.push(tn(agents, 'status.agents.one', 'status.agents.other'))
   if (shells > 0) parts.push(tn(shells, 'status.shells.one', 'status.shells.other'))
   $.ui.status(`${branding.statusPrefix}: ${parts.join(' · ')}`)
