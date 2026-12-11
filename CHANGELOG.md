@@ -33,6 +33,10 @@ All notable changes to agent-team-kit. The format follows
   tree and Claude proposes commits to you. The rule left the brief template.
 - Claude wears a hard hat and sticks its tongue out in the pane while it
   edits files itself.
+- A trial ledger for comparing sessions with and without the team: while
+  measuring is on (`AGENT_TEAM_MEASURE=1`, or the new Measurement switch in
+  the Usage tab), each session end adds one JSON line of figures to
+  `agent-team/runs/ledger.jsonl` in the config folder. It stays local.
 
 ## [0.10.4] - 2026-12-05
 

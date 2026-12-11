@@ -487,6 +487,22 @@ its time left (the engine gives the whole end 1.5 s by default) writes nothing, 
 real exit that entry is lost. The files are never pruned: delete old ones
 when the folder gets long.
 
+Trial ledger: while measuring is on, each session end adds one JSON line to
+`agent-team/runs/ledger.jsonl` beside the session log, with or without a team
+(a session without one is the control case). Measuring is on with
+`AGENT_TEAM_MEASURE=1` in the environment, or with the Measurement row's
+button in the Usage tab, kept across sessions (`measureOn` in the store); the
+variable set, the row only says so. The status line shows `📏 measuring`
+meanwhile. A line holds `v` (1), `at` (ISO time), `sessionId`, `folder`,
+`branch`, `hasTeam`, `roles` (`runs`, `rounds` and `tokens` per team role),
+`byModel` (each model's `tokens` and `usd` at list prices), `usd`, `turns`,
+`compactions`, `coordination` (tokens the kit injected) and
+`estimatedSavings` (the Usage tab's estimate, not a measurement). No prompt
+text or file contents, and nothing is sent. A session id that ends twice (a
+`/clear`, then the end) writes two lines: the last line of a session id wins.
+It shares the session log's time limit at the end, and a failed write goes to
+the debug log.
+
 Rounds: a team agent woken again after it ended (a SendMessage continuation)
 counts one round, shown as `↻n` on its row; from 3 on the row warns that
 Claude should ask the user. When Claude's own SendMessage goes to an ended
