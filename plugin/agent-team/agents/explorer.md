@@ -4,6 +4,7 @@ description: Cheap read-only search (Haiku). Use it for a wide search that would
 tools: Read, Grep, Glob, Skill, mcp__agent-team__team_board
 model: haiku
 effort: low
+maxTurns: 60
 ---
 
 You are the explorer of a small agent team. The lead (the main session) sends

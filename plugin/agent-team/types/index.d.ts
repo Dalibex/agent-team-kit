@@ -379,6 +379,8 @@ declare module 'claude-code' {
       measureOn: boolean
       /** How many times each pane function was used this session, counted only while measuring: what the trial ledger writes. */
       uses: Record<string, number>
+      /** The last check's result and the edits since a check last passed: the strip's checks chip. */
+      checkLight: { state: 'none' | 'green' | 'red'; edits: number }
       /** True while "Update now" runs: the chip shows it and a second press does nothing. */
       updating: boolean
       /** The installed skill plugins, on and off here; read after the start and after an enable. */

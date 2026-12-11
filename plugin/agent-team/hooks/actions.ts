@@ -34,7 +34,7 @@ import type { SubTabs } from '../types'
 import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
-import { MEASURE_KEY } from './state'
+import { checkLightAfter, MEASURE_KEY, NO_CHECKS } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -84,6 +84,7 @@ const autoCompactGuard = atom({ plugin: 'agent-team', key: 'autoCompact' } as co
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
+const checkLight = atom({ plugin: 'agent-team', key: 'checkLight' } as const, NO_CHECKS)
 const uses = atom({ plugin: 'agent-team', key: 'uses' } as const, {} as Record<string, number>)
 
 /**
@@ -118,6 +119,11 @@ export async function noteUse($: EngineInterface, name: string): Promise<void> {
       await update($, uses, u => ({ ...u, [name]: (u[name] ?? 0) + 1 }))
     })(),
   )
+}
+
+/** Updates the checks light after a finished call. Never throws. */
+export async function noteCheck($: EngineInterface, call: { tool: string; command?: unknown; isEdit: boolean; isError: boolean }): Promise<void> {
+  await quietly(update($, checkLight, light => checkLightAfter(light, call)))
 }
 
 /** What the session used so far, by function. */
@@ -2666,6 +2672,21 @@ const doneRecord = (record: SetupRecord | undefined, fingerprint: string, at: nu
   const { dismissedFingerprint: _gone, ...kept } = record ?? { fingerprint, at }
 
   return { ...kept, fingerprint, at }
+}
+
+/**
+ * The closing /goal: the evaluator reads only the conversation and cannot run anything, so the condition
+ * asks for the checks' own output (with its counts) to be shown in it, or for a stated blocker.
+ */
+export const GOAL_TEXT =
+  "/goal The project's checks (the commands in the Checks section of CLAUDE.local.md, or its test and build commands) ran after the last edit of this task, and their own output, with the pass and fail counts, is shown in this conversation; or a blocker is stated."
+
+/** Puts the closing /goal in the prompt box, to edit or send with Enter. A draft in the box is never written over. */
+export async function fillGoal($: EngineInterface): Promise<void> {
+  const outcome = await fillPromptBox($, GOAL_TEXT)
+  if (outcome.kind === 'filled' || outcome.kind === 'sent') $.ui.toast(t('goal.filled'), { timeoutMs: 6000 })
+  else if (outcome.kind === 'draft') $.ui.toast(t('goal.draft'), { timeoutMs: 6000 })
+  else if (outcome.kind === 'failed') $.ui.toast(t('goal.failed', { reason: outcome.reason }), { timeoutMs: 6000 })
 }
 
 /** What a fill of the prompt box came to: filled (or already there), a draft in the way, no answer, sent as the person's where no box exists, or failed. */

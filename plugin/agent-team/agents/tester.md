@@ -4,6 +4,7 @@ description: Writes and runs tests (Sonnet) for behaviour that is agreed or alre
 tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell, Skill, mcp__agent-team__team_board
 model: sonnet
 effort: medium
+maxTurns: 80
 ---
 
 You are the tester of a small agent team. The behaviour to test is decided by

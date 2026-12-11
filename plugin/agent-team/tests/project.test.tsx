@@ -1768,3 +1768,28 @@ test('a pack\'s about shows in its tooltip and under its Summary row; a pack wit
   await press($, 'tab-skills')
   expect(await find($, { type: 'Text', text: /Frontend work/ })).toBeDefined()
 })
+
+// ------------------------------------------------------------ the closing /goal
+
+test('the Summary has a button that fills a closing /goal asking for the checks\' own output; a draft is not overwritten', async ($, on) => {
+  const world = boot(on, { env: { HOME } })
+  world.files[`${HOME}/notes.txt`] = 'x'
+  await desktopStart($, world, HOME)
+  await press($, 'tab-project')
+  await world.clock.advance(10)
+  expect(await find($, { type: 'Button', key: 'goal-fill' })).toBeDefined()
+
+  await press($, 'goal-fill')
+  await world.clock.advance(10)
+  const text = box.texts.at(-1) ?? ''
+  expect(text).toContain('/goal ')
+  // the evaluator reads only the conversation, so the condition asks for the output to be in it
+  expect(text).toMatch(/salida|output/i)
+  expect(box.modes.at(-1)).toBe('append')
+
+  box.texts = []
+  box.draft = 'half a thought'
+  await press($, 'goal-fill')
+  await world.clock.advance(10)
+  expect(box.texts).toEqual([])
+})

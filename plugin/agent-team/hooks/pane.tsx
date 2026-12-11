@@ -11,12 +11,12 @@ import { COMPACT_PRESETS, COMPACT_SOURCE_KEYS, compactLabel, compactMax } from '
 import { pickCompact, submitCompact, toggleCompactInput, typeCompact } from './actions'
 import { proposeSkillsTable, setLocalPlugin } from './actions'
 import { closeSetupSteps, copySetupPrompt, markSetUp, neverSetup, offerSetupAgain, openSetupSteps, toggleSetupStep } from './actions'
-import { answerPackDelete, declineEnable, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
+import { answerPackDelete, declineEnable, fillGoal, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
 import { isMeasuringForced, LEDGER_FILE, toggleMeasure } from './actions'
 import { gaugesOf, overReadTitle, slotsOf, teamDrawing } from './drawing'
 import type { Leaf } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
-import { SETUP_STEPS } from './state'
+import { NO_CHECKS, SETUP_STEPS } from './state'
 import { NO_PACK_DELETES, NO_ZONES, savingsOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId, Picture } from './state'
 import { NO_USAGE } from './usage'
@@ -53,6 +53,7 @@ const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
 const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
+const checkLight = atom({ plugin: 'agent-team', key: 'checkLight' } as const, NO_CHECKS)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
@@ -133,6 +134,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const isUpdating = await read($, updating)
   const isAwaitingReload = isWaitingForReload()
   const isSoundOn = await read($, soundOn)
+  const lightOf = await read($, checkLight)
   const isNotifyOn = await read($, notifyOn)
   const isMotionOn = await read($, motionOn)
   const offer = await read($, proposal)
@@ -301,6 +303,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     runningJobs.length === 0 ? null : (
       <Text key="chip-jobs" color={BRAND[1]}>
         {`⟳ ${runningJobs.length === 1 ? (runningJobs[0]?.title ?? '') : t('chip.jobs', { n: runningJobs.length })}`}
+      </Text>
+    ),
+    // The last check's light, from every tab: green with the edits made since, or red.
+    lightOf.state === 'none' ? null : (
+      <Text key="chip-checks" color={lightOf.state === 'red' ? WARN : GIT_COLOR}>
+        {lightOf.state === 'red' ? t('chip.checks.red') : lightOf.edits === 0 ? t('chip.checks.green') : tn(lightOf.edits, 'chip.checks.edits.one', 'chip.checks.edits.other')}
       </Text>
     ),
     // The picked skills stay in sight from every tab.
@@ -1416,6 +1424,10 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           </Box>,
         ]
       : []),
+    <Box key="goal-row" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+      <Text dimColor wrap="wrap">{t('project.goal')}</Text>
+      <Button key="goal-fill" label={t('project.goalFill')} onPress={() => void fillGoal($)} />
+    </Box>,
     ...(stepsAt === 'summary' ? [stepList('summary')] : []),
     ...(setupFailure === '' || isSetupDue ? [] : [<Text key="setup-failed" color={WARN} wrap="wrap">{setupFailure}</Text>]),
     ...fileButtons(),

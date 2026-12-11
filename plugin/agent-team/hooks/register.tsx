@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRow, MainLoop } from '../types'
 import { ciPollMs } from './github'
-import { isMeasuring, noteUse, readLedger, readMeasuring, usesOf, writeLedger } from './actions'
+import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, usesOf, writeLedger } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
 import { agentCallNotes, mainCallNotes, runBoardTool, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
@@ -24,7 +24,7 @@ import { NO_PENDING } from './state'
 import { autoCompact, dropRedProposal, noteMeasured, noteTypedPrompt, propose, takeHandover, writeHandover } from './actions'
 import { compactInstructions, HANDOVER_SAVED, HANDOVER_TOOL_SPEC, handoverInputOf, NO_PROPOSAL } from './state'
 import { FIRST_SUB_TABS, isFixRound, isNewStep, SUB_TABS_KEY, subTabsFrom } from './state'
-import { GIT_WRITE_DENY, isGitWrite } from './state'
+import { GIT_WRITE_DENY, isGitWrite, isProtectedPath, isTestPath, PROTECTED_DENY } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -580,6 +580,9 @@ export const register: Register = (on, options) => {
     const next = async (input: typeof e) => {
       const ran = await run(input)
       if (ran.deny === undefined) await quietly(noteTool($, e.tool, ran))
+      if (ran.deny === undefined) {
+        await noteCheck($, { tool: e.tool, command: (e as { command?: unknown }).command, isEdit: editPathOf(e) !== undefined, isError: ran.isError === true })
+      }
       // A skill counts as loaded only once its load went through: a refused or failed one left no text above.
       if (skill !== undefined && ran.deny === undefined && ran.isError !== true) {
         const loop = e.agentId
@@ -635,6 +638,16 @@ export const register: Register = (on, options) => {
       if (isShell && typeof e.command === 'string' && isGitWrite(e.command)) {
         const row = (await read($, team)).agents.find(a => a.id === id)
         if (row !== undefined && TEAM_TYPES.has(row.type)) return { deny: GIT_WRITE_DENY }
+      }
+      // The checks and the rules of the work are not the team's to change: CI, Claude's settings, git's own folder.
+      // The tester is meant to touch only tests: that is counted while measuring, not enforced, until the count says it is safe to.
+      const edited = editPathOf(e as { tool: string } & Record<string, unknown>)
+      if (edited !== undefined) {
+        const row = (await read($, team)).agents.find(a => a.id === id)
+        if (row !== undefined && TEAM_TYPES.has(row.type)) {
+          if (isProtectedPath(edited)) return { deny: PROTECTED_DENY }
+          if (row.role === 'tester' && !isTestPath(edited)) await noteUse($, 'guard.testerOutside')
+        }
       }
       if ((e.tool === 'Bash' || e.tool === 'PowerShell') && e.run_in_background === true) {
         const ran = await next(e)

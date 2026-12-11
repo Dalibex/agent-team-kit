@@ -956,6 +956,52 @@ export const editPathOf = (e: { tool: string } & Record<string, unknown>): strin
   return typeof path === 'string' ? pathKey(path) : undefined
 }
 
+/** What the strip's checks chip reads: the last check's result and the edits made since a check last passed. */
+export type CheckLight = { state: 'none' | 'green' | 'red'; edits: number }
+export const NO_CHECKS: CheckLight = { state: 'none', edits: 0 }
+
+const CHECK_RE =
+  /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|lint|build|typecheck|check)\b|\b(vitest|jest|pytest|tox|tsc|eslint|ruff|mypy)\b|\b(cargo|go|dotnet|mvn|gradle|gradlew|make)\s+(test|check|build)\b|\bplugin\s+(test|validate)\b/
+
+/** Whether a shell command runs a check: a test run, a linter, a type check, a build or a plugin validation. */
+export const isCheckCommand = (command: string): boolean => CHECK_RE.test(command)
+
+/** The light after one finished call: a check sets it green (edits back to 0) or red; a successful edit counts one more. */
+export const checkLightAfter = (light: CheckLight, call: { tool: string; command?: unknown; isEdit: boolean; isError: boolean }): CheckLight => {
+  if ((call.tool === 'Bash' || call.tool === 'PowerShell') && typeof call.command === 'string' && isCheckCommand(call.command)) {
+    return call.isError ? { ...light, state: 'red' } : { state: 'green', edits: 0 }
+  }
+
+  return call.isEdit && !call.isError && light.state !== 'none' ? { ...light, edits: light.edits + 1 } : light
+}
+
+/** What a team agent is told when it edits a path that checks or configures the work. */
+export const PROTECTED_DENY =
+  'agent-team: team agents do not edit CI workflows, Claude settings or git internals: they are the checks and the rules of the work. Report what should change; the lead decides with the user.'
+
+const slashed = (path: string): string => path.replace(/\\/g, '/')
+
+/** A path a team agent may not edit: the CI workflows, Claude's settings files and git's own folder. */
+export const isProtectedPath = (path: string): boolean => {
+  const p = slashed(path)
+
+  return /(^|\/)\.github\/workflows\/[^/]+$/.test(p) || /(^|\/)\.claude\/settings[^/]*\.json$/.test(p) || /(^|\/)\.git\//.test(p)
+}
+
+/** Whether a path looks like a test file: a tests folder, or a name the usual test runners pick up. */
+export const isTestPath = (path: string): boolean => {
+  const p = slashed(path)
+  const name = p.slice(p.lastIndexOf('/') + 1)
+
+  return (
+    /(^|\/)(tests?|__tests__|specs?)\//i.test(p) ||
+    /\.(test|spec)\.[a-z]+$/i.test(name) ||
+    /_(test|spec)\.[a-z]+$/i.test(name) ||
+    /^test_/i.test(name) ||
+    /Tests?\.[a-z]+$/.test(name)
+  )
+}
+
 /** The git subcommands a team agent is refused: they commit, publish or throw away work the lead has not proposed yet. */
 const GIT_WRITES = new Set(['commit', 'push', 'reset', 'stash', 'checkout', 'restore', 'clean', 'switch', 'merge', 'rebase', 'cherry-pick', 'revert', 'am'])
 
