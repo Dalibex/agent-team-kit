@@ -494,12 +494,21 @@ Trial ledger: while measuring is on, each session end adds one JSON line to
 button in the Usage tab, kept across sessions (`measureOn` in the store); the
 variable set, the row only says so. The status line shows `📏 measuring`
 meanwhile. A line holds `v` (1), `at` (ISO time), `sessionId`, `folder`,
-`branch`, `hasTeam`, `roles` (`runs`, `rounds` and `tokens` per team role),
+`branch`, `hasTeam`, `roles` (`runs`, `rounds` and `tokens` per team role, and the same per `models` entry),
 `byModel` (each model's `tokens` and `usd` at list prices), `usd`, `turns`,
-`compactions`, `coordination` (tokens the kit injected) and
-`estimatedSavings` (the Usage tab's estimate, not a measurement). No prompt
+`compactions`, `coordination` (tokens the kit injected), `uses` (how many times
+each pane function ran: `board.post`, `board.read`, `skillPacks`, `handover`,
+`usage`, `compact`) and `estimatedSavings` (the Usage tab's estimate, not a measurement). No prompt
 text or file contents, and nothing is sent. A session id that ends twice (a
 `/clear`, then the end) writes two lines: the last line of a session id wins.
+`/agent-team ledger` sums the ledger up: sessions with and without the team
+(average cost and turns), each role on each model (runs, average rounds and
+tokens) and the functions used.
+
+Usage tool: `mcp__agent-team__usage` (behind ToolSearch, so it adds nothing to a
+prompt until used) answers with the 5-hour window and its reset, the week, the
+context, the time of day and the team agents running, for when pacing matters.
+Read-only; it invents nothing before the first reading.
 It shares the session log's time limit at the end, and a failed write goes to
 the debug log.
 

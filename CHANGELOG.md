@@ -26,6 +26,13 @@ All notable changes to agent-team-kit. The format follows
 
 ### Added
 
+- `/agent-team ledger` sums up the trial ledger: sessions with and without
+  the team, each role on each model with its average rounds and tokens, and
+  the pane functions used. The ledger line now carries `uses` and a `models`
+  entry per role.
+- A `usage` tool the model can call, behind ToolSearch (no prompt cost until
+  used): the 5-hour window and the week with their resets, the context, the
+  time of day and the team agents running.
 - A team agent's `git commit`, `push`, `reset`, `stash`, `checkout`,
   `restore`, `clean`, `switch`, `merge`, `rebase`, `cherry-pick`, `revert` or
   `am` is denied by a hook (`git stash list`, `git stash show` and `--help`
