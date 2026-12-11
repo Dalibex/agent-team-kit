@@ -2,8 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRow, MainLoop } from '../types'
 import { ciPollMs } from './github'
-import { isMeasuring, readMeasuring, writeLedger } from './actions'
-import { ledgerLine, MEASURE_KEY } from './state'
+import { isMeasuring, noteUse, readLedger, readMeasuring, usesOf, writeLedger } from './actions'
+import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
 import { agentCallNotes, mainCallNotes, runBoardTool, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
@@ -13,7 +13,7 @@ import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths,
 import { NO_GIT } from './github'
 import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
 import { forgetLimit } from './actions'
-import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext } from './usage'
+import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext, USAGE_TOOL_SPEC, usageToolText } from './usage'
 import { noteHandoverSaved } from './actions'
 import { rootNamesOf } from './actions'
 import { armEdge } from './actions'
@@ -130,7 +130,7 @@ function logLedger($: EngineInterface, sessionId: string | undefined, remainingM
         const where = whereOf(undefined, await read($, cwd), await read($, git))
         const at = await $.clock.now()
         const id = sessionId ?? (await $.session.id().catch(() => ''))
-        await writeLedger($, ledgerLine(await read($, team), where, at, id, await read($, stats)), remainingMs)
+        await writeLedger($, ledgerLine(await read($, team), where, at, id, await read($, stats), await usesOf($)), remainingMs)
       })(),
     ),
   )
@@ -157,7 +157,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: COMMAND,
       description: t('command.description'),
-      argumentHint: '[rules [off | slim [yes]] | update]',
+      argumentHint: '[rules [off | slim [yes]] | update | ledger]',
     })
     // The packs the model can list and edit itself, the pane's own; behind ToolSearch, so it costs no prompt until used.
     await quietly($.tool.register(PACK_TOOL_SPEC))
@@ -165,6 +165,8 @@ export const register: Register = (on, options) => {
     await quietly($.tool.register(BOARD_TOOL_SPEC))
     // The handover for the next conversation in this project; behind ToolSearch like the packs, served below.
     await quietly($.tool.register(HANDOVER_TOOL_SPEC))
+    // The plan's usage for the model, on request: behind ToolSearch, so nothing rides on every prompt.
+    await quietly($.tool.register(USAGE_TOOL_SPEC))
     // Open unless the person hid it with /agent-team, a choice kept across sessions.
     const wasHidden = await $.store.get(OPEN_KEY).then(
       v => v === false,
@@ -466,6 +468,7 @@ export const register: Register = (on, options) => {
 
       return { text: done.text }
     }
+    if (words.length === 1 && words[0] === 'ledger') return { text: ledgerSummary((await readLedger($)) ?? '') }
     if (words.length > 0) {
       const rest = words.slice(1).join(' ')
       const mode =
@@ -798,6 +801,15 @@ export const register: Register = (on, options) => {
     return done.isError ? { deny: done.text } : { result: done.text }
   }).catch(() => ({ deny: 'The team board could not be used.' }))
 
+  // The usage tool: read-only figures the pane already holds, served here ahead of the permission check like the board's reads.
+  on('tool.call', { tool: 'mcp__agent-team__usage' }, async ($, e) => {
+    const at = await $.clock.now()
+    await noteUse($, 'usage')
+    const running = (await read($, team)).agents.filter(a => a.status === 'running' && TEAM_TYPES.has(a.type))
+
+    return { result: usageToolText(await read($, usage), running, at) }
+  }).catch(() => ({ deny: 'The usage could not be read.' }))
+
   // The handover tool, served here like the packs: Claude's summary and the pane's facts, for the next conversation here.
   on('tool.call', { tool: 'mcp__agent-team__handover' }, async ($, e) => {
     await settleLanguage($, options.language)
@@ -810,6 +822,7 @@ export const register: Register = (on, options) => {
     const checked = handoverInputOf(input)
     if ('error' in checked) return { deny: checked.error }
     const saved = await writeHandover($, checked.text, checked.reason)
+    await noteUse($, 'handover')
     // The offer dates from the write itself, so the press knows this summary is the one to keep.
     await quietly(propose($, checked.reason, saved.at))
     // Asked for by the press: the new session starts at the next idle, not inside this call.

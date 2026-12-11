@@ -84,6 +84,7 @@ const autoCompactGuard = atom({ plugin: 'agent-team', key: 'autoCompact' } as co
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
 const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
+const uses = atom({ plugin: 'agent-team', key: 'uses' } as const, {} as Record<string, number>)
 
 /**
  * Whether this process measures a build on trial: `AGENT_TEAM_MEASURE=1` in
@@ -104,6 +105,24 @@ export const isMeasuringForced = (): boolean => isMeasureForced
 /** Whether this session measures: the variable, or the Usage tab's toggle. */
 export async function isMeasuring($: EngineInterface): Promise<boolean> {
   return isMeasureForced || (await read($, measureOn))
+}
+
+/**
+ * Counts one use of a pane function (a board post, a usage read, a compaction...) for the trial ledger.
+ * Counted only while measuring, so a session that is not measured writes nothing to state for it. Never throws.
+ */
+export async function noteUse($: EngineInterface, name: string): Promise<void> {
+  await quietly(
+    (async () => {
+      if (!(await isMeasuring($))) return
+      await update($, uses, u => ({ ...u, [name]: (u[name] ?? 0) + 1 }))
+    })(),
+  )
+}
+
+/** What the session used so far, by function. */
+export async function usesOf($: EngineInterface): Promise<Record<string, number>> {
+  return read($, uses)
 }
 
 /** Turns measuring on or off from the Usage tab; kept in the store for later sessions. Forced by the variable, it does nothing. */
@@ -873,6 +892,7 @@ function pruneZones($: EngineInterface, id: string): Promise<void> {
  * kept. A pack open in the pane when the tool deletes it closes.
  */
 export async function runPackTool($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  await noteUse($, 'skillPacks')
   const named = Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string') : []
   // A list that could not be read counts as unknown: the tool then refuses to add rather than take any name.
   const isListed = named.length === 0 || (await ensureChoices($, named).then(() => true, () => false))
@@ -1010,6 +1030,7 @@ export let isCompacting = false
 export async function compactNow($: EngineInterface): Promise<void> {
   if (isCompacting) return
   isCompacting = true
+  await noteUse($, 'compact')
   $.ui.toast(t('toast.compact.working'))
   try {
     const done = await $.session.compact()
@@ -1813,6 +1834,19 @@ export async function writeRuns(
   else await $.fs.write(path, `${await $.fs.read(path)}${entry}`)
 
   return path
+}
+
+/** The trial ledger's text, or nothing when there is none or it cannot be read. */
+export async function readLedger($: EngineInterface): Promise<string | undefined> {
+  try {
+    const dir = await configDir($)
+    if (dir === undefined) return undefined
+    const path = `${dir}/${RUNS_DIR}/${LEDGER_FILE}`
+
+    return (await $.fs.exists(path)) ? await $.fs.read(path) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** The trial ledger, beside the session log: one JSON line per session end while measuring is on. */
@@ -2859,6 +2893,7 @@ export async function runBoardTool($: EngineInterface, input: Record<string, unk
   })
   const outcome = made.outcome
   if (outcome === undefined) return { text: 'The team board could not be read.', isError: true }
+  if (outcome.isError !== true) await noteUse($, input.action === 'post' ? 'board.post' : 'board.read')
 
   return { text: outcome.text, isError: outcome.isError === true }
 }

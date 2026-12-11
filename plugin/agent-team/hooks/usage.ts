@@ -352,3 +352,65 @@ export async function noteTool($: EngineInterface, tool: string, ran: { text?: s
 export async function noteCompaction($: EngineInterface): Promise<void> {
   await update($, stats, s => ({ ...s, compactions: s.compactions + 1 }))
 }
+
+// ------------------------------------------------------------ the usage tool
+
+/** The tool the model reads the plan's usage with, as it calls it: `mcp__agent-team__usage`. */
+export const USAGE_TOOL = 'usage'
+
+/** The usage tool's description and schema: short, and behind ToolSearch, so it costs no prompt until the model looks for it. */
+export const USAGE_TOOL_SPEC = {
+  name: USAGE_TOOL,
+  description:
+    "The plan's usage as the pane shows it: the 5-hour window (with when it resets and, when known, when it would fill), " +
+    'the week, the context, the time of day and the team agents running. Read-only; call it when pacing work matters, such as before launching several agents.',
+  inputSchema: { type: 'object', properties: {} },
+}
+
+/** A wait in words, English, for the model: `2 h 13 min`, `45 min`, `3 d 4 h`. */
+const waitText = (ms: number): string => {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000))
+  if (minutes < 60) return `${minutes} min`
+  if (minutes < 24 * 60) return minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+  const hours = Math.round(minutes / 60)
+
+  return hours % 24 === 0 ? `${hours / 24} d` : `${Math.floor(hours / 24)} d ${hours % 24} h`
+}
+
+const clockText = (at: number): string => {
+  const d = new Date(at)
+
+  return `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`
+}
+
+/**
+ * What the usage tool answers: plain English lines for the model. Nothing is
+ * invented: with no reading yet it says so. The projection is the pane's own
+ * (a straight line through the five-hour window's recent readings).
+ */
+export const usageToolText = (usage: Usage, running: readonly Pick<AgentRow, 'role'>[], at: number): string => {
+  const lines: string[] = []
+  if (usage.windows.length === 0 && usage.context === undefined) {
+    lines.push('No usage figures yet: the first reading arrives after the first turn.')
+  }
+  for (const w of usage.windows) {
+    const name = w.kind === 'five_hour' ? '5-hour window' : w.kind === 'seven_day' ? 'Week' : w.kind === 'spend_limit' ? 'Spend limit' : w.kind
+    const resets = w.resetsAt === undefined ? '' : w.resetsAt <= at ? ', resetting now' : `, resets in ${waitText(w.resetsAt - at)}`
+    const eta = w.kind === 'five_hour' ? projectionOf(usage.trail) : undefined
+    const fills = eta === undefined ? '' : `; at this pace it fills at ${clockText(eta)}`
+    lines.push(`${name}: ${percentText(w.percent)} used${resets}${fills}`)
+  }
+  const c = usage.context
+  if (c !== undefined && c.tokens !== undefined) {
+    const against = c.limit === undefined ? c.window : c.limit.tokens
+    const kind = c.limit?.kind === 'compact' ? ', where auto-compaction runs' : ''
+    lines.push(`Context: ${kilo(c.tokens)} of ${kilo(against)} tokens (${percentText(c.percent ?? Math.round((c.tokens / against) * 100))})${kind}`)
+  }
+  lines.push(`Time now: ${clockText(at)}`)
+  if (running.length > 0) {
+    const roles = [...new Set(running.map(a => a.role))].sort()
+    lines.push(`Team agents running: ${running.length} (${roles.join(', ')})`)
+  }
+
+  return lines.join('\n')
+}

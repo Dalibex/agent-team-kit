@@ -377,6 +377,8 @@ declare module 'claude-code' {
       motionOn: boolean
       /** Whether the Usage tab's toggle turned measuring on (a ledger line per session end); kept in `$.store` across sessions. */
       measureOn: boolean
+      /** How many times each pane function was used this session, counted only while measuring: what the trial ledger writes. */
+      uses: Record<string, number>
       /** True while "Update now" runs: the chip shows it and a second press does nothing. */
       updating: boolean
       /** The installed skill plugins, on and off here; read after the start and after an enable. */

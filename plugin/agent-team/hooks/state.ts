@@ -2617,12 +2617,22 @@ export const ledgerLine = (
   at: number,
   sessionId: string,
   counted: Pick<Stats, 'byModel' | 'mainModel' | 'coordination' | 'team' | 'turns' | 'compactions'>,
+  uses: Readonly<Record<string, number>> = {},
 ): string => {
   const rows = teamRows(squad.agents)
-  const roles: Partial<Record<Role, { runs: number; rounds: number; tokens: number }>> = {}
+  type Tally = { runs: number; rounds: number; tokens: number }
+  const add = (was: Tally | undefined, rounds: number, tokens: number): Tally => ({
+    runs: (was?.runs ?? 0) + 1,
+    rounds: (was?.rounds ?? 0) + rounds,
+    tokens: (was?.tokens ?? 0) + tokens,
+  })
+  const roles: Partial<Record<Role, Tally & { models: Record<string, Tally> }>> = {}
   for (const a of rows) {
-    const was = roles[a.role] ?? { runs: 0, rounds: 0, tokens: 0 }
-    roles[a.role] = { runs: was.runs + 1, rounds: was.rounds + (a.rounds ?? 0), tokens: was.tokens + allTokensOf(plusTokens(a.spent, a.tokens)) }
+    const was = roles[a.role]
+    const rounds = a.rounds ?? 0
+    const tokens = allTokensOf(plusTokens(a.spent, a.tokens))
+    const model = a.model ?? 'unknown'
+    roles[a.role] = { ...add(was, rounds, tokens), models: { ...was?.models, [model]: add(was?.models[model], rounds, tokens) } }
   }
   const byModel = Object.fromEntries(
     Object.entries(counted.byModel ?? {}).map(([model, tokens]) => [model, { tokens, usd: ledgerUsd(costOf(tokens, model === '' ? undefined : model)) }]),
@@ -2643,8 +2653,84 @@ export const ledgerLine = (
     turns: counted.turns,
     compactions: counted.compactions,
     coordination: counted.coordination ?? 0,
+    uses,
     estimatedSavings: { ...savings, usd: ledgerUsd(savings.usd) },
   })}\n`
+}
+
+type LedgerRow = {
+  sessionId?: string
+  hasTeam?: boolean
+  usd?: number
+  turns?: number
+  roles?: Record<string, { models?: Record<string, { runs?: number; rounds?: number; tokens?: number }> }>
+  uses?: Record<string, number>
+}
+
+const average = (sum: number, n: number): number => (n === 0 ? 0 : sum / n)
+
+/**
+ * The trial ledger as a few lines for the person: sessions with and without
+ * the team (a session id that ends twice counts once, by its last line), each
+ * role on each model with its averages, and how often the pane's functions
+ * were used. Lines that are not JSON are skipped.
+ */
+export const ledgerSummary = (text: string): string => {
+  const last = new Map<string, LedgerRow>()
+  let n = 0
+  for (const raw of text.split('\n')) {
+    if (raw.trim() === '') continue
+    try {
+      const row = JSON.parse(raw) as LedgerRow
+      if (typeof row !== 'object' || row === null) continue
+      last.set(typeof row.sessionId === 'string' ? row.sessionId : `line-${(n += 1)}`, row)
+    } catch {
+      continue
+    }
+  }
+  const rows = [...last.values()]
+  if (rows.length === 0) return t('ledger.empty')
+  const team = rows.filter(r => r.hasTeam === true)
+  const solo = rows.filter(r => r.hasTeam !== true)
+  const lines = [tn(rows.length, 'ledger.head.one', 'ledger.head.other', { team: team.length, solo: solo.length })]
+  for (const [label, group] of [[t('ledger.without'), solo], [t('ledger.with'), team]] as const) {
+    if (group.length === 0) continue
+    lines.push(
+      t('ledger.group', {
+        label,
+        n: group.length,
+        usd: average(group.reduce((sum, r) => sum + (r.usd ?? 0), 0), group.length).toFixed(2),
+        turns: Math.round(average(group.reduce((sum, r) => sum + (r.turns ?? 0), 0), group.length)),
+      }),
+    )
+  }
+  const tally = new Map<string, { runs: number; rounds: number; tokens: number }>()
+  for (const r of team) {
+    for (const [role, one] of Object.entries(r.roles ?? {})) {
+      for (const [model, m] of Object.entries(one.models ?? {})) {
+        const key = `${role}\u0000${model}`
+        const was = tally.get(key) ?? { runs: 0, rounds: 0, tokens: 0 }
+        tally.set(key, { runs: was.runs + (m.runs ?? 0), rounds: was.rounds + (m.rounds ?? 0), tokens: was.tokens + (m.tokens ?? 0) })
+      }
+    }
+  }
+  for (const [key, v] of [...tally.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const [role, model] = key.split('\u0000')
+    lines.push(
+      t('ledger.role', {
+        role: role ?? '',
+        model: model ?? '',
+        runs: v.runs,
+        rounds: average(v.rounds, v.runs).toFixed(1),
+        tokens: kilo(Math.round(average(v.tokens, v.runs))).replace(/^(\d+)k$/, '$1.0k'),
+      }),
+    )
+  }
+  const uses = new Map<string, number>()
+  for (const r of rows) for (const [name, count] of Object.entries(r.uses ?? {})) uses.set(name, (uses.get(name) ?? 0) + count)
+  if (uses.size > 0) lines.push(t('ledger.uses', { list: [...uses.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => `${name} ${count}`).join(' · ') }))
+
+  return lines.join('\n')
 }
 
 /** The same spend as one line, for places with room for it. */

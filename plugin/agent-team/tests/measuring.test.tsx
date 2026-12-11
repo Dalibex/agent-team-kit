@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import { MEASURE_KEY } from '../hooks/state'
-import { PANE, boot as bootEngine, finish, onTab, spawn, start, test, usage } from './support'
+import { AGENT_TEAM_COMMAND, PANE, boot as bootEngine, finish, onTab, spawn, start, test, usage } from './support'
 
 /** The engine beneath the plugin, with the end of a session answered as the engine does. */
 const boot = (on: Parameters<typeof bootEngine>[0], options?: Parameters<typeof bootEngine>[1]) => {
@@ -135,7 +135,7 @@ test('with measuring on, a session with the team writes each role\'s runs, round
 
   const [line] = ledgerOf(world)
   expect(line?.hasTeam).toBe(true)
-  expect(line?.roles).toEqual({ implementer: { runs: 1, rounds: 0, tokens: 2500 } })
+  expect(line?.roles).toEqual({ implementer: { runs: 1, rounds: 0, tokens: 2500, models: { 'claude-sonnet-5-5': { runs: 1, rounds: 0, tokens: 2500 } } } })
   expect(Object.keys(line?.byModel as object).sort()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5'])
   expect(line).not.toHaveProperty('prompt')
 
@@ -151,4 +151,89 @@ test('a ledger write that fails is logged to the debug log, and the session end 
   await endSession($)
   expect(world.files[LEDGER]).toBeUndefined()
   expect(world.logs.some(text => text.includes('ledger'))).toBe(true)
+})
+
+// ------------------------------------------------------------ what was used
+
+const BOARD = 'mcp__agent-team__team_board'
+const PACKS = 'mcp__agent-team__skill_packs'
+const USAGE = 'mcp__agent-team__usage'
+
+test('with measuring on, the ledger counts the pane\'s functions the session used, and only those', async ($, on) => {
+  const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
+  await start($)
+  await $.tool.call({ tool: BOARD, action: 'post', text: 'a note' } as never)
+  await $.tool.call({ tool: BOARD, action: 'post', text: 'another' } as never)
+  await $.tool.call({ tool: BOARD, action: 'read' } as never)
+  await $.tool.call({ tool: PACKS, action: 'list' } as never)
+  await $.tool.call({ tool: USAGE } as never)
+  await endSession($)
+
+  const [line] = ledgerOf(world)
+  expect(line?.uses).toEqual({ 'board.post': 2, 'board.read': 1, skillPacks: 1, usage: 1 })
+})
+
+test('a session that used none of them writes an empty count', async ($, on) => {
+  const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
+  await start($)
+  await endSession($)
+  expect(ledgerOf(world)[0]?.uses).toEqual({})
+})
+
+test('with measuring off the functions are not counted: a later switch-on starts from zero', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await $.tool.call({ tool: USAGE } as never)
+  await onTab($, 'usage')
+  await press($, 'toggle-measure')
+  await endSession($)
+  expect(ledgerOf(world)[0]?.uses).toEqual({})
+})
+
+// ------------------------------------------------------------ reading the ledger back
+
+const line = (more: Record<string, unknown>): string =>
+  `${JSON.stringify({ v: 1, hasTeam: false, roles: {}, usd: 0, turns: 0, uses: {}, ...more })}\n`
+
+test('/agent-team ledger summarizes the sessions with and without the team, and each role by model', async ($, on) => {
+  const world = boot(on, { env })
+  world.files[LEDGER] =
+    line({ sessionId: 'a', usd: 1, turns: 10 }) +
+    line({ sessionId: 'b', usd: 3, turns: 30 }) +
+    line({
+      sessionId: 'c',
+      hasTeam: true,
+      usd: 2,
+      turns: 20,
+      roles: {
+        implementer: {
+          runs: 2,
+          rounds: 3,
+          tokens: 6000,
+          models: { 'claude-sonnet-5-5': { runs: 2, rounds: 3, tokens: 6000 } },
+        },
+      },
+      uses: { 'board.post': 2, usage: 1 },
+    }) +
+    // the same session ending twice counts once, by its last line
+    line({ sessionId: 'a', usd: 5, turns: 50 })
+  await start($)
+
+  const text = String((await $.command.run({ ...AGENT_TEAM_COMMAND, args: 'ledger' } as never)).text)
+  expect(text).toContain('3 sesiones (1 con equipo, 2 sin él)')
+  // without the team: sessions a (last line, $5, 50 turns) and b ($3, 30 turns) → average $4, 40 turns
+  expect(text).toMatch(/Sin equipo: 2 · media \$4\.00 · 40 vueltas/)
+  expect(text).toMatch(/Con equipo: 1 · media \$2\.00 · 20 vueltas/)
+  expect(text).toMatch(/implementer en claude-sonnet-5-5: 2 ejecuciones · 1\.5 rondas de media · 3\.0k tokens de media/)
+  expect(text).toContain('board.post 2')
+  expect(text).toContain('usage 1')
+})
+
+test('/agent-team ledger with no ledger says so, and skips lines that are not JSON', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  expect(String((await $.command.run({ ...AGENT_TEAM_COMMAND, args: 'ledger' } as never)).text)).toContain('aún no tiene sesiones')
+
+  world.files[LEDGER] = `not json\n${line({ sessionId: 'a', usd: 1, turns: 4 })}`
+  expect(String((await $.command.run({ ...AGENT_TEAM_COMMAND, args: 'ledger' } as never)).text)).toContain('1 sesión (0 con equipo, 1 sin él)')
 })

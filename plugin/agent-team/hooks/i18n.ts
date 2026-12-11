@@ -105,6 +105,14 @@ const en = {
   'command.description': "Shows or hides the agent team's pane",
   'command.hidden': 'Pane {title} hidden, in later sessions too. /agent-team shows it again.',
   'command.shown': 'Pane {title} open.',
+  'ledger.empty': 'The trial ledger has no sessions yet. Turn measuring on in the Usage tab or set AGENT_TEAM_MEASURE=1.',
+  'ledger.head.one': 'Trial ledger: 1 session ({team} with the team, {solo} without)',
+  'ledger.head.other': 'Trial ledger: {n} sessions ({team} with the team, {solo} without)',
+  'ledger.group': '{label}: {n} · avg ${usd} · {turns} turns',
+  'ledger.with': 'With the team',
+  'ledger.without': 'Without the team',
+  'ledger.role': '{role} on {model}: {runs} runs · {rounds} rounds avg · {tokens} tokens avg',
+  'ledger.uses': 'Functions used: {list}',
   'command.failed': "Couldn't show or hide the agent team's pane.",
 
   // API failures
@@ -508,7 +516,7 @@ const en = {
   'pack.delete': 'Delete pack',
 
   // the team rules in CLAUDE.md and the update notice
-  'command.usage': '/agent-team shows or hides the pane; /agent-team rules adds or updates the team rules in your CLAUDE.md; /agent-team rules off removes them; /agent-team rules slim shows, and /agent-team rules slim yes writes, a one-line pointer in their place; /agent-team update installs the latest agent-team release.',
+  'command.usage': '/agent-team shows or hides the pane; /agent-team rules adds or updates the team rules in your CLAUDE.md; /agent-team rules off removes them; /agent-team rules slim shows, and /agent-team rules slim yes writes, a one-line pointer in their place; /agent-team update installs the latest agent-team release; /agent-team ledger sums up the trial ledger.',
   'rules.created': 'Team rules written to {path} (the file did not exist).',
   'rules.appended': 'Team rules added at the end of {path}. A copy of the old file is next to it: {backup}.',
   'rules.replaced': 'Team rules in {path} updated. A copy of the old file is next to it: {backup}.',
@@ -681,6 +689,14 @@ const es: Record<Key, string> = {
   'command.description': 'Muestra u oculta el panel del equipo de agentes',
   'command.hidden': 'Panel {title} oculto, también en las próximas sesiones. /agent-team lo vuelve a mostrar.',
   'command.shown': 'Panel {title} abierto.',
+  'ledger.empty': 'El libro de ensayo aún no tiene sesiones. Activa la medición en la pestaña Uso o pon AGENT_TEAM_MEASURE=1.',
+  'ledger.head.one': 'Libro de ensayo: 1 sesión ({team} con equipo, {solo} sin él)',
+  'ledger.head.other': 'Libro de ensayo: {n} sesiones ({team} con equipo, {solo} sin él)',
+  'ledger.group': '{label}: {n} · media ${usd} · {turns} vueltas',
+  'ledger.with': 'Con equipo',
+  'ledger.without': 'Sin equipo',
+  'ledger.role': '{role} en {model}: {runs} ejecuciones · {rounds} rondas de media · {tokens} tokens de media',
+  'ledger.uses': 'Funciones usadas: {list}',
   'command.failed': 'No se pudo mostrar u ocultar el panel del equipo de agentes.',
 
   'api.rate_limit': 'la API cortó el turno: límite de uso alcanzado',
@@ -1076,7 +1092,7 @@ const es: Record<Key, string> = {
   'pack.confirmDelete': '¿Seguro? Pulsa otra vez',
   'pack.delete': 'Borrar pack',
 
-  'command.usage': '/agent-team muestra u oculta el panel; /agent-team rules añade o actualiza las reglas del equipo en tu CLAUDE.md; /agent-team rules off las quita; /agent-team rules slim muestra, y /agent-team rules slim yes escribe, una línea que remite al plugin en su lugar; /agent-team update instala la última versión de agent-team.',
+  'command.usage': '/agent-team muestra u oculta el panel; /agent-team rules añade o actualiza las reglas del equipo en tu CLAUDE.md; /agent-team rules off las quita; /agent-team rules slim muestra, y /agent-team rules slim yes escribe, una línea que remite al plugin en su lugar; /agent-team update instala la última versión de agent-team; /agent-team ledger resume el libro de ensayo.',
   'rules.created': 'Reglas del equipo escritas en {path} (el fichero no existía).',
   'rules.appended': 'Reglas del equipo añadidas al final de {path}. Queda una copia del fichero anterior a su lado: {backup}.',
   'rules.replaced': 'Reglas del equipo de {path} actualizadas. Queda una copia del fichero anterior a su lado: {backup}.',
