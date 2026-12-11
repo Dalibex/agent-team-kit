@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRow, MainLoop } from '../types'
 import { ciPollMs } from './github'
-import { readMeasuring } from './actions'
+import { isMeasuring, readMeasuring, writeLedger } from './actions'
+import { ledgerLine, MEASURE_KEY } from './state'
 import { agentCallNotes, mainCallNotes, runBoardTool, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
@@ -44,6 +45,7 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
+const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { shape: USAGE_SHAPE })
 const packsSent = atom({ plugin: 'agent-team', key: 'packsSent' } as const, '')
@@ -116,6 +118,27 @@ function logRuns($: EngineInterface, language: Parameters<typeof settleLanguage>
   return run
 }
 
+/**
+ * The trial ledger's line for the session ending, while measuring is on: queued behind the log writes, as both
+ * share the end's budget. Written with or without the team, so a session without it is the control case.
+ */
+function logLedger($: EngineInterface, sessionId: string | undefined, remainingMs: () => number): Promise<void> {
+  const run = logChain.then(() =>
+    quietly(
+      (async () => {
+        if (!(await isMeasuring($))) return
+        const where = whereOf(undefined, await read($, cwd), await read($, git))
+        const at = await $.clock.now()
+        const id = sessionId ?? (await $.session.id().catch(() => ''))
+        await writeLedger($, ledgerLine(await read($, team), where, at, id, await read($, stats)), remainingMs)
+      })(),
+    ),
+  )
+  logChain = run
+
+  return run
+}
+
 export const register: Register = (on, options) => {
   setBranding(brandingOf(options.teamName))
   // An explicit `language` is known now; `auto` waits for the first hook that has the engine to read the environment with.
@@ -127,6 +150,9 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await settleLanguage($, options.language, true)
     await readMeasuring($)
+    // Measuring turned on in the Usage tab stays on across sessions, read before the status line says so.
+    const storedMeasure = await $.store.get(MEASURE_KEY).then(v => v === true, () => false)
+    await quietly(update($, measureOn, () => storedMeasure))
     await quietly(refreshStatus($))
     await $.command.register({
       name: COMMAND,
@@ -275,6 +301,8 @@ export const register: Register = (on, options) => {
   // A session that used the team leaves its entries in the session log; the end writes what is still missing.
   on('session.end', async ($, e, next) => {
     if (options.sessionLog !== false) await logRuns($, options.language, e.sessionId, true, () => next.budget.remainingMs)
+    // While measuring, one line in the trial ledger, the session log option or not.
+    await logLedger($, e.sessionId, () => next.budget.remainingMs)
 
     // After a /clear nobody waits for answers in the new conversation.
     // ...and the skills it had loaded are gone with the old one.

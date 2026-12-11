@@ -12,6 +12,7 @@ import { pickCompact, submitCompact, toggleCompactInput, typeCompact } from './a
 import { proposeSkillsTable, setLocalPlugin } from './actions'
 import { closeSetupSteps, copySetupPrompt, markSetUp, neverSetup, offerSetupAgain, openSetupSteps, toggleSetupStep } from './actions'
 import { answerPackDelete, declineEnable, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
+import { isMeasuringForced, LEDGER_FILE, toggleMeasure } from './actions'
 import { gaugesOf, overReadTitle, slotsOf, teamDrawing } from './drawing'
 import type { Leaf } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
@@ -51,6 +52,7 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
+const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
@@ -139,6 +141,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const isSessionShown = shown === 'project' && subs.project === 'session'
   const counted = shown === 'usage' || isSessionShown ? await read($, stats) : NO_STATS
   const comp = shown === 'usage' ? await read($, compact) : NO_COMPACT
+  const isMeasureOn = shown === 'usage' ? await read($, measureOn) : false
   const handover = isSessionShown ? await lastHandover($).catch(() => undefined) : undefined
   const cols = meterCols(e.props.bodyColumns)
 
@@ -1909,12 +1912,36 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       )
     }
 
+    /** "Measurement": what the trial ledger keeps, and its switch; the AGENT_TEAM_MEASURE variable set, only that it forces it on. */
+    const measureRow = () => {
+      const isForced = isMeasuringForced()
+
+      return (
+        <Box key="usage-measure" flexDirection="column" rowGap="xs">
+          {heading('usage-measure-h', t('measure.title'))}
+          <Text dimColor wrap="wrap">{t('measure.about', { file: LEDGER_FILE })}</Text>
+          {isForced ? (
+            <Text wrap="wrap">{t('measure.forced', { name: 'AGENT_TEAM_MEASURE' })}</Text>
+          ) : (
+            <Box flexDirection="row">
+              <Button
+                key="toggle-measure"
+                label={t(isMeasureOn ? 'measure.on' : 'measure.off')}
+                {...(isMeasureOn ? { variant: 'primary' as const } : {})}
+                onPress={() => void toggleMeasure($)}
+              />
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
     const hasTokens = counted.turns > 0 || inTokens(counted) + counted.output > 0
     const spend = spendParts(squad)
     const tools = toolItems(counted.tools)
     const hasSpend = spend.parts.length > 0 || tools.length > 0 || counted.top.length > 0
     if (!hasTokens && !hasSpend && counted.context === undefined) {
-      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>]
+      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>, measureRow()]
     }
 
     // 1. What the session moved: tokens in and out, how much came from the cache.
@@ -2057,6 +2084,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         </Box>,
       )
     }
+
+    // 5. Measurement: the trial ledger's switch.
+    rows.push(measureRow())
 
     return rows
   }

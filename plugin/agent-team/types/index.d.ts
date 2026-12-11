@@ -375,6 +375,8 @@ declare module 'claude-code' {
       notifyOn: boolean
       /** Whether the drawing moves; off, each agent holds a still pose. Kept in `$.store` across sessions. */
       motionOn: boolean
+      /** Whether the Usage tab's toggle turned measuring on (a ledger line per session end); kept in `$.store` across sessions. */
+      measureOn: boolean
       /** True while "Update now" runs: the chip shows it and a second press does nothing. */
       updating: boolean
       /** The installed skill plugins, on and off here; read after the start and after an enable. */

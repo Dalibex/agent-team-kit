@@ -426,6 +426,11 @@ const en = {
   'usage.savings.line': '≈ {percent} · ≈ {tokens} tokens · ≈ {usd} (est.)',
   'usage.savings.method':
     'Estimate against the main loop doing it all on Opus: each agent repriced as Opus, plus the main context its calls did not carry (at the cache-read price, counted low), less the kit coordination; not counted: the always-loaded team_board schema; list prices of the 5.x models, {date}.',
+  'measure.title': 'Measurement',
+  'measure.about': 'Each session end adds one line of figures (tokens, cost, team runs) to {file} on this computer. Nothing else is kept, nothing is sent.',
+  'measure.on': 'Turn off',
+  'measure.off': 'Turn on',
+  'measure.forced': 'On: set by the {name} variable.',
 
   // the team card
   'main.thinking': 'thinking',
@@ -992,6 +997,11 @@ const es: Record<Key, string> = {
   'usage.savings.line': '≈ {percent} · ≈ {tokens} tokens · ≈ {usd} (est.)',
   'usage.savings.method':
     'Estimación frente a hacerlo todo en el bucle principal con Opus: cada agente repreciado como Opus, más el contexto principal que sus llamadas no arrastraron (a precio de lectura de caché, contado por lo bajo), menos la coordinación del kit; sin contar el esquema de team_board, siempre cargado; precios de lista de los modelos 5.x, {date}.',
+  'measure.title': 'Medición',
+  'measure.about': 'Al cerrar cada sesión se añade una línea de cifras (tokens, coste, agentes del equipo) a {file} en este ordenador. No se guarda nada más ni se envía nada.',
+  'measure.on': 'Desactivar',
+  'measure.off': 'Activar',
+  'measure.forced': 'Activada por la variable {name}.',
 
   'main.thinking': 'pensando',
   'main.idle': 'en reposo',

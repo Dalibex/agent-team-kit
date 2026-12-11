@@ -21,6 +21,8 @@ export const SOUND_KEY = 'soundOn'
 export const NOTIFY_KEY = 'notifyOn'
 /** Kept in `$.store` across sessions: false once the person turned the drawing's animations off. */
 export const MOTION_KEY = 'motionOn'
+/** Kept in `$.store` across sessions: true once the person turned measuring on in the Usage tab. */
+export const MEASURE_KEY = 'measureOn'
 /** Kept in `$.store` across sessions: the usage warnings already shown, per window and reset. */
 export const WARNED_KEY = 'warned'
 /** Kept in `$.store` across sessions: the five-hour window's readings, so its trend survives a new session. */
@@ -2594,6 +2596,55 @@ export const runsEntry = (
   }
 
   return `${lines.join('\n')}\n\n`
+}
+
+/** A USD figure in the ledger: six decimals, enough for a few tokens on Haiku. */
+const ledgerUsd = (usd: number): number => Math.round(usd * 1_000_000) / 1_000_000
+
+/** All of a turn's tokens, whatever kind. */
+const allTokensOf = (t: Tokens | undefined): number => (t === undefined ? 0 : t.input + t.output + t.cacheRead + t.cacheWrite)
+
+/**
+ * The trial ledger's line for a session, as JSON with its newline: one line
+ * per session end while measuring is on, written with or without a team (a
+ * session without one is the control case). Figures only: no prompt text,
+ * no file contents. A session id that ends twice (a /clear, then the end)
+ * gets two lines; the last line of a session id wins.
+ */
+export const ledgerLine = (
+  squad: Team,
+  where: { folder: string; branch?: string },
+  at: number,
+  sessionId: string,
+  counted: Pick<Stats, 'byModel' | 'mainModel' | 'coordination' | 'team' | 'turns' | 'compactions'>,
+): string => {
+  const rows = teamRows(squad.agents)
+  const roles: Partial<Record<Role, { runs: number; rounds: number; tokens: number }>> = {}
+  for (const a of rows) {
+    const was = roles[a.role] ?? { runs: 0, rounds: 0, tokens: 0 }
+    roles[a.role] = { runs: was.runs + 1, rounds: was.rounds + (a.rounds ?? 0), tokens: was.tokens + allTokensOf(plusTokens(a.spent, a.tokens)) }
+  }
+  const byModel = Object.fromEntries(
+    Object.entries(counted.byModel ?? {}).map(([model, tokens]) => [model, { tokens, usd: ledgerUsd(costOf(tokens, model === '' ? undefined : model)) }]),
+  )
+  const usd = ledgerUsd(Object.values(byModel).reduce((sum, one) => sum + one.usd, 0))
+  const savings = savingsOf(counted)
+
+  return `${JSON.stringify({
+    v: 1,
+    at: new Date(at).toISOString(),
+    sessionId,
+    folder: where.folder,
+    ...(where.branch === undefined ? {} : { branch: where.branch }),
+    hasTeam: rows.length > 0,
+    roles,
+    byModel,
+    usd,
+    turns: counted.turns,
+    compactions: counted.compactions,
+    coordination: counted.coordination ?? 0,
+    estimatedSavings: { ...savings, usd: ledgerUsd(savings.usd) },
+  })}\n`
 }
 
 /** The same spend as one line, for places with room for it. */

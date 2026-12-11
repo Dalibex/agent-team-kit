@@ -1,5 +1,34 @@
 import { expect } from 'claude-code/testing'
-import { boot, spawn, start, test } from './support'
+import type { Engine } from 'claude-code/testing'
+import { MEASURE_KEY } from '../hooks/state'
+import { PANE, boot as bootEngine, finish, onTab, spawn, start, test, usage } from './support'
+
+/** The engine beneath the plugin, with the end of a session answered as the engine does. */
+const boot = (on: Parameters<typeof bootEngine>[0], options?: Parameters<typeof bootEngine>[1]) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+
+  return bootEngine(on, options)
+}
+
+const CONFIG = '/fake/config'
+const LEDGER = `${CONFIG}/agent-team/runs/ledger.jsonl`
+const env = { CLAUDE_CONFIG_DIR: CONFIG }
+
+const endSession = ($: Engine, sessionId = 's1') => $.session.end({ reason: 'other', sessionId, resume: { id: sessionId } })
+
+/** The ledger's lines, each parsed. */
+const ledgerOf = (world: ReturnType<typeof boot>): Record<string, unknown>[] =>
+  (world.files[LEDGER] ?? '')
+    .split('\n')
+    .filter(line => line !== '')
+    .map(line => JSON.parse(line) as Record<string, unknown>)
+
+/** A press on a button of the pane, as a click does. */
+const press = async ($: Engine, key: string): Promise<void> => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key })
+  await ui.unmount()
+}
 
 test('AGENT_TEAM_MEASURE=1 keeps the measuring flag on the status line, idle or busy', async ($, on) => {
   const world = boot(on, { env: { AGENT_TEAM_MEASURE: '1' } })
@@ -15,4 +44,111 @@ test('without AGENT_TEAM_MEASURE an idle session pins no status line', async ($,
   await start($)
   await world.clock.settle()
   expect(world.statuses.filter(s => s !== undefined)).toEqual([])
+})
+
+// ------------------------------------------------------------ the toggle
+
+test('measuring turned on in an earlier session shows on the status line from the start', async ($, on) => {
+  const world = boot(on, { store: { [MEASURE_KEY]: true } })
+  await start($)
+  await world.clock.settle()
+  expect(world.statuses[world.statuses.length - 1]).toBe('agent team: 📏 medición activa')
+})
+
+test('the Usage tab has a Measurement row whose button turns measuring on and off, kept in the store', async ($, on) => {
+  const world = boot(on)
+  await start($)
+  await onTab($, 'usage')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Medición$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /ledger\.jsonl/ })).toBeDefined()
+  expect(String((await ui.find({ type: 'Button', key: 'toggle-measure' }))?.props.label)).toBe('Activar')
+  await ui.unmount()
+
+  await press($, 'toggle-measure')
+  expect(world.stored[MEASURE_KEY]).toBe(true)
+  expect(world.statuses[world.statuses.length - 1]).toBe('agent team: 📏 medición activa')
+  const after = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(String((await after.find({ type: 'Button', key: 'toggle-measure' }))?.props.label)).toBe('Desactivar')
+  await after.unmount()
+
+  await press($, 'toggle-measure')
+  expect(world.stored[MEASURE_KEY]).toBe(false)
+  expect(world.statuses[world.statuses.length - 1]).toBeUndefined()
+})
+
+test('with AGENT_TEAM_MEASURE=1 the row says the variable forces it and offers no button', async ($, on) => {
+  boot(on, { env: { AGENT_TEAM_MEASURE: '1' } })
+  await start($)
+  await onTab($, 'usage')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'toggle-measure' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /AGENT_TEAM_MEASURE/ })).toBeDefined()
+  await ui.unmount()
+})
+
+// ------------------------------------------------------------ the ledger
+
+test('with measuring off a session end writes no ledger line', async ($, on) => {
+  const world = boot(on, { env })
+  await start($)
+  await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 100))
+  await endSession($)
+  expect(world.written.filter(path => path === LEDGER)).toEqual([])
+})
+
+test('with measuring on, a session without the team still writes its line: the control case', async ($, on) => {
+  const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
+  await start($)
+  await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 100))
+  await endSession($)
+
+  const lines = ledgerOf(world)
+  expect(lines).toHaveLength(1)
+  const line = lines[0] as Record<string, unknown>
+  expect(line.v).toBe(1)
+  expect(line.sessionId).toBe('s1')
+  expect(line.folder).toBe('/')
+  expect(line.hasTeam).toBe(false)
+  expect(line.roles).toEqual({})
+  expect(line.turns).toBe(1)
+  expect(line.compactions).toBe(0)
+  expect(line.coordination).toBe(0)
+  expect(typeof line.at).toBe('string')
+  expect(new Date(line.at as string).getTime()).toBe(world.clock.now())
+  const byModel = line.byModel as Record<string, { tokens: Record<string, number>; usd: number }>
+  expect(byModel['claude-opus-5-5']?.tokens).toEqual({ input: 1000, output: 100, cacheRead: 0, cacheWrite: 0 })
+  // 1000 input at $4/M and 100 output at $20/M
+  expect(byModel['claude-opus-5-5']?.usd).toBe(0.006)
+  expect(line.usd).toBe(0.006)
+  expect((line.estimatedSavings as { usd: number }).usd).toBe(0)
+})
+
+test('with measuring on, a session with the team writes each role\'s runs, rounds and tokens; later sessions add lines', async ($, on) => {
+  const world = boot(on, { env: { ...env, AGENT_TEAM_MEASURE: '1' } })
+  await start($)
+  await spawn($, 'a1', 'agent-team:implementer')
+  await finish($, 'a1', 'answer', usage('claude-sonnet-5-5', 2000, 500))
+  await spawn($, 'x1', 'Explore')
+  await finish($, 'x1', 'answer', usage('claude-haiku-5-5', 300, 30))
+  await endSession($)
+
+  const [line] = ledgerOf(world)
+  expect(line?.hasTeam).toBe(true)
+  expect(line?.roles).toEqual({ implementer: { runs: 1, rounds: 0, tokens: 2500 } })
+  expect(Object.keys(line?.byModel as object).sort()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5'])
+  expect(line).not.toHaveProperty('prompt')
+
+  await endSession($, 's2')
+  const lines = ledgerOf(world)
+  expect(lines.map(one => one.sessionId)).toEqual(['s1', 's2'])
+})
+
+test('a ledger write that fails is logged to the debug log, and the session end goes on', async ($, on) => {
+  const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
+  await start($)
+  world.failWrite = path => path === LEDGER
+  await endSession($)
+  expect(world.files[LEDGER]).toBeUndefined()
+  expect(world.logs.some(text => text.includes('ledger'))).toBe(true)
 })

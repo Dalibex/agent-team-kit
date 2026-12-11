@@ -34,6 +34,7 @@ import type { SubTabs } from '../types'
 import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
+import { MEASURE_KEY } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -82,16 +83,35 @@ const projectLocal = atom({ plugin: 'agent-team', key: 'projectLocal' } as const
 const autoCompactGuard = atom({ plugin: 'agent-team', key: 'autoCompact' } as const, NO_GUARD)
 const proposal = atom({ plugin: 'agent-team', key: 'proposal' } as const, NO_PROPOSAL)
 const handoverPending = atom({ plugin: 'agent-team', key: 'handoverPending' } as const, NO_PENDING)
+const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
 
 /**
  * Whether this process measures a build on trial: `AGENT_TEAM_MEASURE=1` in
  * its environment. Read at each session start; the status line then always
- * says so, so the person knows which sessions count as trial data.
+ * says so, so the person knows which sessions count as trial data. The Usage
+ * tab's toggle (`measureOn`, kept in the store) turns measuring on too; the
+ * variable set, the toggle has no say.
  */
-let isMeasuring = false
+let isMeasureForced = false
 
 export async function readMeasuring($: EngineInterface): Promise<void> {
-  isMeasuring = (await $.env.get('AGENT_TEAM_MEASURE').catch(() => undefined))?.trim() === '1'
+  isMeasureForced = (await $.env.get('AGENT_TEAM_MEASURE').catch(() => undefined))?.trim() === '1'
+}
+
+/** Whether `AGENT_TEAM_MEASURE=1` forces measuring on: the Usage tab's row then only says so. */
+export const isMeasuringForced = (): boolean => isMeasureForced
+
+/** Whether this session measures: the variable, or the Usage tab's toggle. */
+export async function isMeasuring($: EngineInterface): Promise<boolean> {
+  return isMeasureForced || (await read($, measureOn))
+}
+
+/** Turns measuring on or off from the Usage tab; kept in the store for later sessions. Forced by the variable, it does nothing. */
+export async function toggleMeasure($: EngineInterface): Promise<void> {
+  if (isMeasureForced) return
+  const isOn = await update($, measureOn, was => !was)
+  await quietly($.store.set(MEASURE_KEY, isOn))
+  await quietly(refreshStatus($))
 }
 
 /** Pins one line under the prompt with what is alive, and the measuring flag; clears it when idle and not measuring. */
@@ -100,12 +120,13 @@ export async function refreshStatus($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   const agents = squad.agents.filter(a => a.status === 'running').length
   const shells = squad.shells.filter(sh => isShellRunning(sh, at)).length
-  if (agents === 0 && shells === 0 && !isMeasuring) {
+  const measuring = await isMeasuring($)
+  if (agents === 0 && shells === 0 && !measuring) {
     $.ui.status(undefined)
 
     return
   }
-  const parts: string[] = isMeasuring ? [t('status.measuring')] : []
+  const parts: string[] = measuring ? [t('status.measuring')] : []
   if (agents > 0) parts.push(tn(agents, 'status.agents.one', 'status.agents.other'))
   if (shells > 0) parts.push(tn(shells, 'status.shells.one', 'status.shells.other'))
   $.ui.status(`${branding.statusPrefix}: ${parts.join(' · ')}`)
@@ -1792,6 +1813,33 @@ export async function writeRuns(
   else await $.fs.write(path, `${await $.fs.read(path)}${entry}`)
 
   return path
+}
+
+/** The trial ledger, beside the session log: one JSON line per session end while measuring is on. */
+export const LEDGER_FILE = 'ledger.jsonl'
+
+/**
+ * Adds a line to the trial ledger under the config folder (its folders are
+ * made when missing). The files have no append, so the ledger is read and
+ * written whole. Like the session log, with less than RUNS_MIN_MS of the end's
+ * budget left nothing is written; that and any failure go to the debug log.
+ * It never throws.
+ */
+export async function writeLedger($: EngineInterface, line: string, remainingMs: () => number = () => Number.POSITIVE_INFINITY): Promise<void> {
+  try {
+    const dir = await configDir($)
+    if (dir === undefined || line === '') return
+    const path = `${dir}/${RUNS_DIR}/${LEDGER_FILE}`
+    const before = (await $.fs.exists(path)) ? await $.fs.read(path) : ''
+    if (isLateForRuns(remainingMs())) {
+      $.ui.log(`agent-team: the session end had ${Math.round(remainingMs())} ms left; the trial ledger line was not written`, { to: 'debug' })
+
+      return
+    }
+    await $.fs.write(path, `${before}${before === '' || before.endsWith('\n') ? '' : '\n'}${line}`)
+  } catch (error) {
+    $.ui.log(`agent-team: the trial ledger line was not written: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
+  }
 }
 
 /** The copies of CLAUDE.md the pane keeps beside it: how they are named and how many stay. */
