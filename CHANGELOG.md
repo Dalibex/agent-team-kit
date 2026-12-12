@@ -20,6 +20,20 @@ All notable changes to agent-team-kit. The format follows
 - The reviewer reports every finding it can show, each with its severity,
   and the lead decides what to act on.
 - The agents' descriptions say when each one pays off.
+- The kit injects less text. The skill-pack note no longer tells Claude to
+  load a skill "when in doubt", and the per-prompt reminder names the packs
+  with the purpose you gave them and nothing derived from their skills. A
+  team agent's `<team-context>` lists each pack on one line with its skills'
+  names instead of one line per skill with its description; the loose picks
+  keep theirs. For five packs of seven skills, a brief's block went from
+  about 3,900 to 1,300 characters and the reminder from about 450 to 300.
+- The drawing rests: after 2 minutes with nothing running, Claude and the
+  agents hold their still poses until something runs again. The new 💤
+  button beside 🎞 sets the wait to 1, 2, 5, 10, 15 or 30 minutes, or ♾ to
+  keep them moving as before. On one machine, the looping figures kept the
+  desktop app's renderer and GPU near a whole CPU core busy on an idle pane
+  (about 111 % of one core, against 16 % with the animations off; one
+  90-second sample each).
 - Reading more than five files in a turn is no longer flagged as waste:
   Claude is no longer told to send the explorer, the drawing drops its
   pulsing "!", and Claude's row shows the count as a dim line.
@@ -38,6 +52,22 @@ All notable changes to agent-team-kit. The format follows
   blocked, only counted in the trial ledger (`guard.testerOutside`).
 - `maxTurns` on the explorer (60) and the tester (80), far above normal use,
   as a safety net against a loop, not a budget.
+- A reviewer's `<team-context>` carries the change as git counted it at the
+  spawn (`git diff --numstat HEAD`, the untracked files and the commits the
+  branch is ahead) and the session's last check, with its command, its
+  result, the edits since and the last 5 lines of its output, marked as
+  data, so the reviewer starts from them instead of reading to orient itself
+  or running the suite again. A check sent to the background no longer counts
+  as passed, and a search or a print that only names a test tool (`rg
+  vitest`, `git commit -m "fix tsc"`) is no longer taken for a check.
+- The Usage tab shows the kit's average per Claude turn under kit
+  coordination, and a **Team by role and model** table read from the
+  session log: runs, rounds, tokens and list-price cost per run for each
+  role on each model. The log's agent headings now carry the agent's id in
+  an HTML comment, so two agents sent on the same task count as two runs.
+- A **Timeline** in the Team tab: Claude's turns and each team agent's
+  rounds as text lanes on one time axis, to see whether agents ran one after
+  another or side by side.
 
 - `/agent-team ledger` sums up the trial ledger: sessions with and without
   the team, each role on each model with its average rounds and tokens, and

@@ -120,9 +120,12 @@ context; the limits turn amber at 80 % and red at 95 %, the context at
 85 % and 95 % of where auto-compaction runs (or of your compaction window),
 with details on hover and a button to compact the context.
 While the context is amber or red, each prompt you type tells Claude to
-finish the topic or to write a handover. At its left, three switches mute the
+finish the topic or to write a handover. At its left, switches mute the
 sounds (🔊/🔇), turn off system notifications (🔔/🔕) and stop the
-animations (🎞/⏸), leaving every figure in a still pose; all are remembered.
+animations (🎞/⏸), leaving every figure in a still pose. While the animations
+are on, 💤 sets how long the pane waits with nothing running before the
+figures hold still (1 to 30 minutes, 2 by default), or ♾ keeps them moving.
+All are remembered.
 
 <table align="center">
   <tr>
@@ -188,10 +191,9 @@ tab:
 
 - **Packs**: twenty-four packs, each with a name you type and up to 99
   skills, shown twenty a page. When a pack is picked, every request you send
-  offers its skills to Claude with what each one does, and Claude loads every
-  one that fits the request, leaning towards loading when in doubt. The
-  full list goes once and again when it changes; the prompts between name
-  the packs in one short line.
+  offers its skills to Claude with what each one does, and Claude loads
+  those that fit the request. The full list goes once and again when it
+  changes; the prompts between name the packs in one short line.
 - **Loose skills**: eight slots behind the "Loose skills" button; a picked
   one is loaded whole with every request.
 

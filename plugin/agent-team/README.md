@@ -32,8 +32,10 @@ What you see:
   eyes (Claude with its headset, the explorer by its lantern, the implementer
   with a sandwich, the tester with a bubble wand, the reviewer with a book and
   tea). With animations on, Claude and each slot holding an agent play a
-  loop all the time (busy at work, drowsy at rest); only the 🎞 switch stops
-  them. When Claude sends a task an envelope drops into the agent's box and,
+  loop (busy at work, drowsy at rest) until the pane has been quiet for the
+  stretch the 💤 button sets, 2 minutes by default; then they hold still
+  until something runs again. ♾ keeps them looping, and the 🎞 switch stops
+  them altogether. When Claude sends a task an envelope drops into the agent's box and,
   as it lands, the agent stands, its tool raised: the explorer's lantern, the implementer's hammer,
   the tester's test tube, the reviewer's clipboard. When it finishes it sits
   again with a small green check for a few seconds, with confetti while
@@ -53,14 +55,20 @@ What you see:
   envelope is violet as well, until Claude
   sends a new agent of that role instead, or until a `/clear`. An asking
   agent's row is kept in the history like a running one.
-- At the drawing's left, three switches, each its icon alone: 🔊 mutes the
+- At the drawing's left, four buttons, each its icon alone: 🔊 mutes the
   pane's sounds (🔇 while muted), 🔔 turns off its system notifications
   (🔕 while off; toasts still show) and 🎞 turns the drawing's animations off
   (⏸ while off: every figure holds its still pose and nothing in the drawing
-  moves). The desktop app draws a button's label and nothing else, so the
+  moves). While 🎞 is on, a fourth button, 💤, sets the quiet stretch after
+  which the figures rest: from the default of 2 minutes each press moves on
+  to 5, 10, 15 and 30 minutes, ♾ (never, shown as the button's icon), 1 minute
+  and back to 2, and the hover card names the one chosen. Looping
+  figures kept the desktop's renderer and GPU near a whole CPU core busy on
+  an idle pane in one measurement. The desktop app draws a button's label and nothing else, so the
   label is the icon: a longer one would squeeze the drawing. Under the
-  pointer each shows a card saying what it switches and how it stands. All three are
-  kept in the store (`soundOn`, `notifyOn`, `motionOn`) and start on: the
+  pointer each shows a card saying what it switches and how it stands. All four are
+  kept in the store (`soundOn`, `notifyOn`, `motionOn`, `restAfter`); the
+  switches start on and the rest at 2 minutes. The
   hooks are not told the viewer's reduce-motion setting (only a `Client`
   surface is), so turn the animations off by hand if you prefer less motion.
   On the terminal they sit on the title's line.
@@ -117,8 +125,18 @@ What you see:
     line with its model, effort, runs, tokens and rounds, then only its rows
     (Claude's: its turns and tokens, then its own row). **Todo** ends with
     "Notas recientes del tablero", the last 5 board notes, author and text
-    one line each, and above them has two sections, each folded or unfolded
-    with its header's arrow (both start unfolded). **Team** holds the Delegate switch and the
+    one line each, and above them has three sections (Team, Team actions and
+    Timeline), each folded or unfolded with its header's arrow (all start
+    unfolded). Once a team agent has run,
+    a **Timeline** section under Team actions draws the session as text
+    lanes, Claude's first and then the last 6 team agents by their start:
+    each cell is a ━ in the lane's colour where a turn or a round of that
+    lane ran in its stretch of time and a dim ━ where none did, so the lanes
+    line up in any font, with ? after an agent that is asking. The
+    lanes span from the first turn or round shown to now, a minute at
+    least, and are as wide as the pane allows (10 to 48 cells). They show
+    whether agents ran one after another or side by side. Each agent keeps
+    its current round and the 12 before it, and Claude its last 12 turns. **Team** holds the Delegate switch and the
     Models block (see The team, below). **Team actions** has one line per
     member: Claude, then the recent agents, the
     whole history of 16. A working one reads "working…" with
@@ -134,7 +152,8 @@ What you see:
     brief without Goal or Why, a brief that repeats (60 % of its words) one
     the same role finished in the last 20 minutes, which SendMessage could
     have continued, or a reviewer sent on a diff of ten lines or fewer
-    (`git diff --shortstat HEAD`, read off the spawn's path). An agent
+    (`git diff --numstat HEAD`, the same read the reviewer's brief shows,
+    done once per spawn beside its other reads). An agent
     that stopped to ask reads "asking (N)" in violet with a "?" instead of
     its task (the tab's button adds `?N` for them, the terminal's team line a
     "?", the session log the status "asking"), and unfolding it lists its questions above the brief; a long
@@ -182,12 +201,12 @@ What you see:
     picked carries one context line per kind: the loose skills are to be
     loaded (unless already loaded), the packs' skills are offered one per
     line with their description (cut to about 120 characters; the bare name
-    when the session gives none), and Claude loads every one whose
-    description fits the request, loading it when in doubt and skipping only
-    those clearly unrelated. The packs' whole text goes with the first
-    prompt, again when the picked packs, their skills or the descriptions
-    change, and after a compaction or a `/clear`; the prompts between carry
-    one short line naming the packs still picked. A skill picked loose is not offered
+    when the session gives none), and Claude loads those whose description
+    fits the request and that are not loaded yet. The packs' whole text goes
+    with the first prompt, again when the picked packs, their skills or the
+    descriptions change, and after a compaction or a `/clear`; the prompts
+    between carry one short line naming the packs still picked, each with the
+    purpose you gave it and nothing derived from its skills. A skill picked loose is not offered
     again by a pack, and one in two picked packs is offered once. Prompts
     you did not type (notifications, peers, schedules) carry nothing.
   - **Instalaciones y procesos**: one line per job: its mark, what it is
@@ -261,7 +280,14 @@ What you see:
     0.20, Sonnet 2 / 10 / 0.10, Haiku 0.10 / 0.50 /
     0.01 assumed, for input / output / cache read, Haiku's long-context tier
     left out; cache write is 1.25 × input; an unknown model is priced as Opus). The tab shows the method in
-    one dim line.
+    one dim line, and under kit coordination its average per Claude turn.
+    Then **Team by role and model**, read from the session log when the tab
+    opens (the newest 200 files): one entry per role and model with its
+    runs, its average rounds after the first, tokens and cost at list prices
+    per run, and how many runs were logged while asking. An agent logged more
+    than once in a session counts once, by its last line. It is what to
+    choose a role's default model on, with one caveat: the harder tasks tend
+    to go to Opus.
   - **Proyecto**: four sub-tabs (Resumen, Archivos, Plugins, Sesión), kept
     in the store like the tab. **Resumen**:
     the setup on top, where it stands, with "Set up again" (it opens the
@@ -423,8 +449,22 @@ with a `QUESTIONS:` block when they lack something, and report in a short,
 fixed form. An `agent.spawn` hook appends a `<team-context>` block to the
 brief of a new spawn of those four types: the folder it runs in, the git
 branch when that is the session's folder and HEAD is on one, and the picked
-skills, loose and from packs, one per line with its description cut to about
-80 characters (the bare name when the session gives none). Forks, resumes,
+skills: each loose one on its own line with its description cut to about 80
+characters (the bare name when the session gives none), each pack on one line
+with its name, its purpose and its skills' names. The lead names in the brief
+the skills a task needs, so the block does not repeat every description: for
+five packs of seven skills it went from about 3,900 to 1,300 characters per
+spawn. A reviewer's block adds the change as git counted it at the spawn
+(`git diff --numstat HEAD` as `+added -removed path`, at most 20 files and a
+total line, the new files git does not track, and the commits the branch is
+ahead of its upstream, which those lines leave out), unless the brief names a
+commit range or a PR, and the session's last check: its command, whether it
+passed, the edits made since, and the last 5 lines of its output (stdout's
+end; stderr's too when it failed), marked as data. With no check run, it says
+so. A check sent to the background leaves it as it was (its launch is not its
+result), and a search
+or a print that only names a test tool is not a check.
+Forks, resumes,
 workflow agents, other types and a brief that already ends with the block are
 left alone. A `tool.describe` hook on the Agent tool puts the team's
 paragraph, which presents the team as offered and says when an agent pays
@@ -717,9 +757,9 @@ Pack purpose: a pack can also keep one line saying what it is for, up to 80
 characters, set or cleared (empty text) with the pack tool's `about` action
 (`pack` and `text`; a longer or multi-line text is refused) and shown by `list`.
 It goes beside the pack's name in the prompt note, the reminder and the team
-agent's `<team-context>`; where skills are not listed with their descriptions
-(the reminder, and the other packs in `<team-context>`), a pack with none gets
-one made from its skills' descriptions (their names when they have none). The
+agent's `<team-context>`. In `<team-context>`, where a pack's skills are listed
+without their descriptions, a pack with no purpose gets one made from its
+skills' descriptions; the reminder names such a pack alone. The
 Skills tab shows it in the pack's tooltip, before its skills, and the
 Project tab's Summary as a dim line under the pack. Project setup proposes
 one for each pack it suggests.
