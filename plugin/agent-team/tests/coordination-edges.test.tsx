@@ -555,7 +555,7 @@ test('the usage tab counts a board post and a brief’s team context as coordina
 // ------------------------------------------------------------ texts and narrow pane
 
 test('every new text exists in English and Spanish with the same placeholders, and the Spanish one is its own', () => {
-  const keys = ['warn.overlap', 'runs.coordination', 'runs.savings', 'usage.coordination', 'usage.savings', 'usage.savings.line', 'usage.savings.method'] as const satisfies readonly Key[]
+  const keys = ['warn.overlap', 'runs.coordination', 'runs.savings', 'usage.coordination', 'usage.coordination.turn', 'usage.savings', 'usage.savings.line', 'usage.savings.method'] as const satisfies readonly Key[]
   const holes = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1] ?? '').sort()
   for (const key of keys) {
     const en = CATALOG.en[key]

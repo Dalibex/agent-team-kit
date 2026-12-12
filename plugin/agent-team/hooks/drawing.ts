@@ -5,7 +5,7 @@ import { clockParts } from './clock'
 import { t } from './i18n'
 import { contextLevelOf, levelOf, percentText, projectionOf, resetClock, roundTokens, windowName } from './usage'
 import { ASK, BRAND, branding, CARD, CONTEXT_COLOR, EASE, EASE_OUT, esc, INK, LEVEL_COLOR, LOOK, neonTint, neonWord, pixelWord, roleName, SOFT, spline, starfield, statusText, WARN, wordWidth } from './look'
-import { AFTERGLOW_MS, apiErrorAtOf, attrOf, familyOf, FRAME_HOLD_MS, isAlive, isAsking, isLoop, isShellRunning, MAIN_END_MS, PULSE_MS, SHELL_DONE_MS, SETTLE_MS, SHELL_MS, SMIL_TAG, liveStretchOf, toolKindOf } from './state'
+import { AFTERGLOW_MS, apiErrorAtOf, attrOf, familyOf, FRAME_HOLD_MS, isAlive, isAsking, isLoop, isRestingAt, isShellRunning, MAIN_END_MS, PULSE_MS, SHELL_DONE_MS, SETTLE_MS, SHELL_MS, SMIL_TAG, liveStretchOf, toolKindOf } from './state'
 import type { ToolKind } from './state'
 
 // ---------------------------------------------------------------- figures
@@ -1559,10 +1559,19 @@ const slotLeaf = (slot: Slot, i: number, at: number, isMotionOn: boolean, epoch:
  * redraws that agent's image alone. With motion off every image is drawn
  * still: no SMIL at all, and no one-shot pieces that would stand frozen.
  */
-export const teamDrawing = (squad: Team, at: number, u: Usage, isMotionOn = true, roleModels: Partial<Record<Role, string>> = {}): TeamDrawing => {
+export const teamDrawing = (
+  squad: Team,
+  at: number,
+  u: Usage,
+  isMotionOn = true,
+  roleModels: Partial<Record<Role, string>> = {},
+  restMs?: number,
+): TeamDrawing => {
   const slots = slotsOf(squad)
   const isLive = isMotionOn && isAlive(squad, at)
-  const still = (leaf: Leaf): Leaf => (isMotionOn ? leaf : { ...leaf, source: frozen(leaf.source) })
+  // Resting, the figures hold their still poses as with motion off: nothing is live, so no one-shot is under way.
+  const isStill = !isMotionOn || isRestingAt(squad, at, restMs)
+  const still = (leaf: Leaf): Leaf => (isStill ? { ...leaf, source: frozen(leaf.source) } : leaf)
   const ofSlot = (slot: Slot): AgentRow[] =>
     slot.role === 'other' ? (slot.agent === undefined ? [] : [slot.agent]) : squad.agents.filter(a => a.role === slot.role)
   // A slot changes as its own agents start and end and as their windows close.

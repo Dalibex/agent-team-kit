@@ -11,13 +11,13 @@ import { COMPACT_PRESETS, COMPACT_SOURCE_KEYS, compactLabel, compactMax } from '
 import { pickCompact, submitCompact, toggleCompactInput, typeCompact } from './actions'
 import { proposeSkillsTable, setLocalPlugin } from './actions'
 import { closeSetupSteps, copySetupPrompt, markSetUp, neverSetup, offerSetupAgain, openSetupSteps, toggleSetupStep } from './actions'
-import { answerPackDelete, declineEnable, fillGoal, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
-import { isMeasuringForced, LEDGER_FILE, toggleMeasure } from './actions'
+import { answerPackDelete, declineEnable, fillGoal, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, cycleRest, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
+import { isMeasuringForced, LEDGER_FILE, readRoleRows, toggleMeasure } from './actions'
 import { gaugesOf, overReadTitle, slotsOf, teamDrawing } from './drawing'
 import type { Leaf } from './drawing'
-import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
+import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, REST_NEVER, REST_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
 import { NO_CHECKS, SETUP_STEPS } from './state'
-import { NO_PACK_DELETES, NO_ZONES, savingsOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { NO_PACK_DELETES, NO_ZONES, savingsOf, timelineOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId, Picture } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
@@ -27,7 +27,8 @@ import { framesOf, lastHandover, showSubTab } from './actions'
 import { FIRST_SUB_TABS, agentCacheShare, costCauseOf, lastRoundCost, usdText, PROJECT_SUBS, TEAM_SUBS } from './state'
 import { NO_LOCAL } from './state'
 import { isOwnPlugin } from './state'
-import type { AgentRow, BoardNote, ProjectLocal, TeamSub } from '../types'
+import { DEFAULT_REST_MIN, restMsOf } from './state'
+import type { AgentRow, BoardNote, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -37,6 +38,8 @@ const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { 
 const git = atom({ plugin: 'agent-team', key: 'git' } as const, NO_GIT, { shape: GIT_SHAPE })
 const tab = atom({ plugin: 'agent-team', key: 'tab' } as const, FIRST_TAB)
 const slots = atom({ plugin: 'agent-team', key: 'slots' } as const, NO_SLOTS)
+const NO_ROLE_ROWS = { rows: [] as RoleModelRow[], sessions: 0 }
+const roleRows = atom({ plugin: 'agent-team', key: 'roleRows' } as const, NO_ROLE_ROWS)
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
@@ -52,6 +55,7 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
+const restAfter = atom({ plugin: 'agent-team', key: 'restAfter' } as const, DEFAULT_REST_MIN)
 const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
 const checkLight = atom({ plugin: 'agent-team', key: 'checkLight' } as const, NO_CHECKS)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
@@ -83,6 +87,9 @@ const BOARD_SHOWN = 5
 /** The `expanded` ids of the Team tab's two sections; there an id means folded, so both start unfolded. */
 const FOLD_CONFIG = 'fold-config'
 const FOLD_ACTIONS = 'fold-actions'
+const FOLD_LANES = 'fold-lanes'
+/** The timeline's label column: the longest role name. */
+const LANE_LABEL_COLS = 12
 /** The `expanded` id of a Project file's line: unfolded, it shows the file's link and plain path. */
 const fileFold = (path: string): string => `file-${path}`
 
@@ -137,6 +144,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const lightOf = await read($, checkLight)
   const isNotifyOn = await read($, notifyOn)
   const isMotionOn = await read($, motionOn)
+  const restMin = await read($, restAfter)
   const offer = await read($, proposal)
   const pending = await read($, handoverPending)
   // The usage tab's figures are read only while it or the Project card's Session sub-tab is shown: a hidden one is not redrawn by every tool call.
@@ -144,6 +152,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const counted = shown === 'usage' || isSessionShown ? await read($, stats) : NO_STATS
   const comp = shown === 'usage' ? await read($, compact) : NO_COMPACT
   const isMeasureOn = shown === 'usage' ? await read($, measureOn) : false
+  const history = shown === 'usage' ? await read($, roleRows) : NO_ROLE_ROWS
   const handover = isSessionShown ? await lastHandover($).catch(() => undefined) : undefined
   const cols = meterCols(e.props.bodyColumns)
 
@@ -154,6 +163,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     SKILLS_EDIT,
     FOLD_CONFIG,
     FOLD_ACTIONS,
+    FOLD_LANES,
     ...packList.flatMap(p => (p === null ? [] : [packDeleteAsk(p.id)])),
     ...squad.shells.map(sh => sh.id),
     ...squad.jobs.map(j => j.id),
@@ -371,7 +381,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   )
 
   /**
-   * The sound, notification and animation switches. The desktop app draws a button's
+   * The sound, notification and animation switches, and the rest's quiet stretch while the drawing moves. The desktop app draws a button's
    * label and nothing else, so the label is the icon alone, its struck-out
    * twin while off: a longer label widens the column and squeezes the drawing.
    */
@@ -380,6 +390,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       {switchButton('toggle-sound', isSoundOn ? SOUND_ON : SOUND_OFF, t(isSoundOn ? 'toggles.sound.on' : 'toggles.sound.off'), () => void toggleSound($), direction)}
       {switchButton('toggle-notify', isNotifyOn ? NOTIFY_ON : NOTIFY_OFF, t(isNotifyOn ? 'toggles.notify.on' : 'toggles.notify.off'), () => void toggleNotify($), direction)}
       {switchButton('toggle-motion', isMotionOn ? MOTION_ON : MOTION_OFF, t(isMotionOn ? 'toggles.motion.on' : 'toggles.motion.off'), () => void toggleMotion($), direction)}
+      {/* when the figures come to rest; with motion off they never move, so there is nothing to choose */}
+      {isMotionOn &&
+        switchButton(
+          'cycle-rest',
+          restMin === 0 ? REST_NEVER : REST_ON,
+          restMin === 0 ? t('toggles.rest.never') : t('toggles.rest.after', { n: String(restMin) }),
+          () => void cycleRest($),
+          direction,
+        )}
     </Box>
   )
   /**
@@ -765,6 +784,37 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   }
 
   /** The Team card: its sub-tabs, then everything (settings, timeline, board) or one role's header and rows. */
+  // The session's shape: Claude's turns and the team's rounds on one time axis, as text (no image to redraw).
+  const lanesSection = () => {
+    const cells = Math.max(10, Math.min(48, e.props.bodyColumns - LANE_LABEL_COLS - 2))
+    const timeline = timelineOf(squad, at, cells)
+    if (timeline === undefined) return null
+
+    return (
+      <Box key="team-lanes" flexDirection="column">
+        {section(FOLD_LANES, t('section.lanes'), [
+          ...timeline.lanes.map(lane => (
+            <Box key={`lane-${lane.key}`} flexDirection="row">
+              <Box width={LANE_LABEL_COLS} flexShrink={0}>
+                <Text color={LOOK[lane.role].color} wrap="truncate-end">{roleName(lane.role)}</Text>
+              </Box>
+              {/* One glyph in every cell, as the meters draw: lit where the lane ran, dim where it did not, so lanes line up in any font. */}
+              {(lane.cells.match(/█+|·+/gu) ?? []).map((run, i) =>
+                run.startsWith('█') ? (
+                  <Text key={`lane-${lane.key}-${i}`} color={LOOK[lane.role].color}>{TRACK.repeat(run.length)}</Text>
+                ) : (
+                  <Text key={`lane-${lane.key}-${i}`} dimColor>{TRACK.repeat(run.length)}</Text>
+                ),
+              )}
+              {lane.isAsking && <Text color={ASK}> ?</Text>}
+            </Box>
+          )),
+          <Text key="lanes-scale" dimColor wrap="wrap">{t('lanes.scale', { span: seconds(timeline.to - timeline.from) })}</Text>,
+        ])}
+      </Box>
+    )
+  }
+
   const teamBody = () => {
     const row = subRow('team', TEAM_SUBS, teamSubLabel)
     const sub = subs.team
@@ -774,6 +824,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         row,
         section(FOLD_CONFIG, t('section.config'), configRows()),
         section(FOLD_ACTIONS, t('section.actions'), [mainRow(), ...recent.map(agentRow)]),
+        lanesSection(),
         boardRows(),
       ]
     }
@@ -1925,6 +1976,36 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     }
 
     /** "Measurement": what the trial ledger keeps, and its switch; the AGENT_TEAM_MEASURE variable set, only that it forces it on. */
+    // The team's history by role and model, from the session log: what a default model is chosen on.
+    const rolesRow = () => {
+      if (history.rows.length === 0) return null
+      const money = (usd: number): string => (usd >= 0.01 ? `$${usd.toFixed(2)}` : '<$0.01')
+
+      return (
+        <Box key="usage-roles" flexDirection="column" rowGap="xs">
+          {heading('usage-roles-h', t('usage.roles'))}
+          {history.rows.map(r => {
+            const model = MODEL_LABEL[r.model as TeamModel] ?? `${r.model.charAt(0).toUpperCase()}${r.model.slice(1)}`
+            const figures = [
+              `${r.runs}×`,
+              `↻ ${(r.rounds / r.runs).toFixed(1)}`,
+              kilo(Math.round(r.tokens / r.runs)),
+              money(r.usd / r.runs),
+              ...(r.asking > 0 ? [`? ${r.asking}`] : []),
+            ].join(' · ')
+
+            return (
+              <Box key={`usage-role-${r.role}-${r.model}`} flexDirection="column">
+                <Text wrap="truncate-end">{`${roleName(r.role as Role)} · ${model}`}</Text>
+                <Text dimColor wrap="wrap">{figures}</Text>
+              </Box>
+            )
+          })}
+          <Text dimColor wrap="wrap">{t('usage.roles.method', { sessions: history.sessions })}</Text>
+        </Box>
+      )
+    }
+
     const measureRow = () => {
       const isForced = isMeasuringForced()
 
@@ -1953,7 +2034,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     const tools = toolItems(counted.tools)
     const hasSpend = spend.parts.length > 0 || tools.length > 0 || counted.top.length > 0
     if (!hasTokens && !hasSpend && counted.context === undefined) {
-      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>, measureRow()]
+      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>, rolesRow(), measureRow()]
     }
 
     // 1. What the session moved: tokens in and out, how much came from the cache.
@@ -2092,12 +2173,16 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           {heading('usage-savings-h', t('usage.savings'))}
           {hasTeam && <Text wrap="wrap">{t('usage.savings.line', savingsTexts(savings))}</Text>}
           {coordination > 0 && stat('usage-coordination', t('usage.coordination'), `≈ ${kilo(coordination)}`)}
+          {coordination > 0 && counted.turns > 0 && stat('usage-coordination-turn', t('usage.coordination.turn'), `≈ ${kilo(Math.round(coordination / counted.turns))}`)}
           {hasTeam && <Text dimColor wrap="wrap">{t('usage.savings.method', { date: savings.priceTableDate })}</Text>}
         </Box>,
       )
     }
 
-    // 5. Measurement: the trial ledger's switch.
+    // 5. The team by role and model, from the session log.
+    rows.push(rolesRow())
+
+    // 6. Measurement: the trial ledger's switch.
     rows.push(measureRow())
 
     return rows
@@ -2130,7 +2215,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
             onPress={() =>
               // The breakdown is read again when the usage tab opens, never on the ticker.
               void showTab($, id).then(() =>
-                id === 'usage' ? quietly(refreshContext($)) : id === 'project' ? quietly(readConfigPaths($)) : undefined,
+                id === 'usage'
+                  ? Promise.all([quietly(refreshContext($)), quietly(readRoleRows($))]).then(() => undefined)
+                  : id === 'project'
+                    ? quietly(readConfigPaths($))
+                    : undefined,
               )
             }
           />
@@ -2249,12 +2338,19 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   // The drawing is its images: the header (title, clock and usage), Claude and a slot each.
   // Each is its own Svg, so an agent's change redraws that agent's image alone and the others' animations run on.
   // an empty slot shows the model its role is set to
-  const drawing = teamDrawing(squad, at, u, isMotionOn, {
+  const drawing = teamDrawing(
+    squad,
+    at,
+    u,
+    isMotionOn,
+    {
     explorer: chosenModels.explorer.model,
     implementer: chosenModels.implementer.model,
     tester: chosenModels.tester.model,
     reviewer: chosenModels.reviewer.model,
-  })
+    },
+    restMsOf(restMin),
+  )
   // The frames' hold runs on the real clock: `at` may be a tick a minute old at rest.
   const wall = await $.clock.now()
   // Each leaf is an interactive frame, not a plain image: the desktop rebuilds every image on every

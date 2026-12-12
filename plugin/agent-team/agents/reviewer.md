@@ -24,9 +24,11 @@ why it matters and what a better version looks like.
 
 ## How to review
 
-- Start from the diff (`git diff`, `git diff --staged`, or the files you are
-  given) and read only as much surrounding code as judging it needs.
-- Judge from the diff and the test output the brief gives. You may run
+- Start from the change as the `<team-context>` block gives it (the
+  uncommitted diff stat, new files, the last check and the end of its
+  output), then the diff (`git diff`, `git diff --staged`, or the files you
+  are given), and read only as much surrounding code as judging it needs.
+- Judge from the diff and the test output the brief and the block give. You may run
   read-only commands, a single test to prove a finding, and the whole suite
   when the brief asks for it. Do not modify files; the plugin blocks the git commands that commit, publish or discard work.
 - In this order: correctness bugs and edge cases; security (authorization,

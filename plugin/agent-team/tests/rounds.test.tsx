@@ -179,7 +179,7 @@ test('the formatter lays out the heading, one item per team agent and the spend'
     [
       '## 2026-11-20 14:05 · /work/app (rama main)',
       '',
-      '- **implementer (claude-sonnet-5-5): Add paging**',
+      '- **implementer (claude-sonnet-5-5): Add paging** <!-- a1 -->',
       '  estado: hecho · tiempo: 1m 5s · rondas: 2 · tokens: 3.0k entrada · 1.0k salida · 0 caché escrita · 0 caché leída · aviso: brief repeated',
       '',
       'Sesión: Implementer 4.0k ×1 · equipo 100%',
@@ -199,7 +199,7 @@ test('a session that used the team writes its entry to a file of its own', async
 
   const name = runsFileName(world.clock.now(), '')
   expect(world.written).toEqual([`${RUNS}/${name}.md`])
-  expect(world.files[`${RUNS}/${name}.md`]).toMatch(/^## .* · \/\n\n- \*\*tester \(.*\): Job a1\*\*\n/)
+  expect(world.files[`${RUNS}/${name}.md`]).toMatch(/^## .* · \/\n\n- \*\*tester \(.*\): Job a1\*\* <!-- a1 -->\n/)
 })
 
 test('an agent that ends writes its entry at once, and the session end does not repeat it', async ($, on) => {

@@ -17,9 +17,9 @@ import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
-import type { SetupStep } from '../types'
+import type { RoleModelRow, SetupStep } from '../types'
 import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf } from './state'
-import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, shortstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import type { HandoverReason, HandoverRecord } from '../types'
@@ -34,7 +34,7 @@ import type { SubTabs } from '../types'
 import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
-import { checkLightAfter, MEASURE_KEY, NO_CHECKS } from './state'
+import { checkLightAfter, MEASURE_KEY, NO_CHECKS, reviewLines, roleModelRows } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -61,6 +61,7 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
+const restAfter = atom({ plugin: 'agent-team', key: 'restAfter' } as const, DEFAULT_REST_MIN)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
@@ -122,8 +123,39 @@ export async function noteUse($: EngineInterface, name: string): Promise<void> {
 }
 
 /** Updates the checks light after a finished call. Never throws. */
-export async function noteCheck($: EngineInterface, call: { tool: string; command?: unknown; isEdit: boolean; isError: boolean }): Promise<void> {
+export async function noteCheck(
+  $: EngineInterface,
+  call: { tool: string; command?: unknown; isEdit: boolean; isError: boolean; output?: string; isBackground?: boolean },
+): Promise<void> {
   await quietly(update($, checkLight, light => checkLightAfter(light, call)))
+}
+
+/**
+ * The uncommitted change a reviewer is sent on, read once per spawn for its
+ * brief and for its size: the change by file (`--numstat`: full paths, no
+ * bars), the files git does not track, and the commits the branch is ahead.
+ * Undefined outside a repository, for a reviewer working in another folder, and
+ * when the brief names committed work; a read that failed is left undefined.
+ */
+export type ReviewDiff = { numstat?: string; untracked?: string[]; ahead: number }
+
+export async function readReviewDiff($: EngineInterface, spawnCwd: string | undefined, brief: string): Promise<ReviewDiff | undefined> {
+  const g = await read($, git)
+  const isHere = spawnCwd === undefined || projectKeyOf(spawnCwd) === (await read($, project))
+  if (g.state !== 'ok' || !isHere || namesCommittedWork(brief)) return undefined
+  const runGit = (argv: string[]) => $.process.run(argv, { timeoutMs: 3000 }).catch(() => ({ exitCode: -1, stdout: '' }))
+  const [stat, fresh] = await Promise.all([runGit(['git', 'diff', '--numstat', 'HEAD']), runGit(['git', 'ls-files', '--others', '--exclude-standard'])])
+
+  return {
+    ...(stat.exitCode === 0 ? { numstat: stat.stdout } : {}),
+    ...(fresh.exitCode === 0 ? { untracked: fresh.stdout.split(/\r?\n/).filter(path => path.trim() !== '') } : {}),
+    ahead: g.ahead,
+  }
+}
+
+/** What a reviewer's brief adds: the change as `readReviewDiff` read it, and the session's last check. */
+export async function reviewBriefLines($: EngineInterface, diff: ReviewDiff | undefined): Promise<string[]> {
+  return reviewLines(diff?.numstat ?? '', diff?.untracked ?? [], await read($, checkLight), diff?.ahead ?? 0)
 }
 
 /** What the session used so far, by function. */
@@ -474,6 +506,14 @@ export async function toggleNotify($: EngineInterface): Promise<void> {
 export async function toggleMotion($: EngineInterface): Promise<void> {
   const isOn = await update($, motionOn, was => !was)
   await quietly($.store.set(MOTION_KEY, isOn))
+}
+
+/** Steps the quiet stretch after which the figures rest to the next choice (never, then 1 to 30 minutes); kept in the store. */
+export async function cycleRest($: EngineInterface): Promise<void> {
+  const next = await update($, restAfter, was => REST_CHOICES[(REST_CHOICES.indexOf(was as (typeof REST_CHOICES)[number]) + 1) % REST_CHOICES.length] ?? DEFAULT_REST_MIN)
+  await quietly($.store.set(REST_KEY, next))
+  // the rest's moment moved: the edge timer waits for the new one
+  await quietly(armEdge($))
 }
 
 // The models' changes, one after another: two quick presses each read the store after the other wrote.
@@ -940,23 +980,15 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
 
 /**
  * Marks a reviewer's row when the change it was sent on is small: the lines
- * `git diff --shortstat HEAD` counts, staged and not. Outside a repository, or
- * when git does not answer, nothing is said; nor when the work may be
- * committed (the branch is ahead, or the brief names a commit range or a PR),
- * which the uncommitted lines do not measure.
+ * `git diff --numstat HEAD` counts, staged and not, as `readReviewDiff` read
+ * them for the brief. Nothing is said when git was not read or did not answer,
+ * nor when the work may be committed (the branch is ahead, or the brief names a
+ * commit range or a PR), which the uncommitted lines do not measure, nor beside
+ * new files the diff does not count, which may be most of the change.
  */
-export async function checkReviewSize($: EngineInterface, id: string, spawnCwd?: string, brief = ''): Promise<void> {
-  const g = await read($, git)
-  if (g.state !== 'ok') return
-  if (g.ahead > 0 || namesCommittedWork(brief)) return
-  // A reviewer working in another folder reviews a tree git was not read in.
-  if (spawnCwd !== undefined && projectKeyOf(spawnCwd) !== (await read($, project))) return
-  // New files the diff does not count may be most of the change: then the size says nothing.
-  const fresh = await $.process.run(['git', 'ls-files', '--others', '--exclude-standard'], { timeoutMs: 5000 })
-  if (fresh.exitCode !== 0 || fresh.stdout.trim() !== '') return
-  const ran = await $.process.run(['git', 'diff', '--shortstat', 'HEAD'], { timeoutMs: 5000 })
-  if (ran.exitCode !== 0) return
-  const warn = reviewWarning(shortstatLines(ran.stdout))
+export async function checkReviewSize($: EngineInterface, id: string, diff: ReviewDiff | undefined): Promise<void> {
+  if (diff?.numstat === undefined || diff.untracked === undefined || diff.untracked.length > 0 || diff.ahead > 0) return
+  const warn = reviewWarning(numstatLines(diff.numstat))
   if (warn === undefined) return
   await update($, team, t => ({ ...t, agents: t.agents.map(a => (a.id === id && a.warn === undefined ? { ...a, warn } : a)) }))
 }
@@ -1568,7 +1600,9 @@ export async function armEdge($: EngineInterface): Promise<void> {
   // the time first, then the team: the read is the last wait, so the team is as fresh as it can be
   const at = await $.clock.now()
   const t = await read($, team)
-  const edges = [nextEdgeOf(t, at), holdEndOf(frames.values()), settleEdgeOf(frames.values(), at)].filter((edge): edge is number => edge !== undefined)
+  // the figures' rest is an edge too, while the drawing moves
+  const restMs = (await read($, motionOn)) ? restMsOf(await read($, restAfter)) : undefined
+  const edges = [nextEdgeOf(t, at), restEdgeOf(t, at, restMs), holdEndOf(frames.values()), settleEdgeOf(frames.values(), at)].filter((edge): edge is number => edge !== undefined)
   const next = edgeToArm(pendingEdge(), edges.length === 0 ? undefined : Math.min(...edges), at)
   if (next === edgeAt && edgeTimer !== undefined) return
   edgeTimer?.cancel()
@@ -1787,6 +1821,37 @@ export async function claudeMdPath($: EngineInterface): Promise<string | undefin
 
 /** Where the session log is, under the config folder: one file per session. A runs.md from 0.8.6 or before, beside it, is left as it is. */
 export const RUNS_DIR = 'agent-team/runs'
+
+/** Session log files the usage tab's role table reads, the newest first: enough history, bounded reads. */
+const ROLE_TABLE_FILES = 200
+const roleRows = atom({ plugin: 'agent-team', key: 'roleRows' } as const, { rows: [] as RoleModelRow[], sessions: 0 })
+let isReadingRoles = false
+
+/**
+ * Reads the session log into the usage tab's table by role and model: when
+ * the tab opens, never on a timer. A folder that cannot be listed, or a file
+ * that cannot be read, leaves the table as it was or without that file.
+ */
+export async function readRoleRows($: EngineInterface): Promise<void> {
+  if (isReadingRoles) return
+  isReadingRoles = true
+  try {
+    const dir = await configDir($)
+    if (dir === undefined) return
+    const folder = `${dir}/${RUNS_DIR}`
+    if (!(await $.fs.exists(folder).catch(() => false))) return
+    const names = (await $.fs.list(folder))
+      .filter(entry => entry.kind === 'file' && entry.name.endsWith('.md'))
+      .map(entry => entry.name)
+      .sort()
+      .reverse()
+      .slice(0, ROLE_TABLE_FILES)
+    const texts = (await Promise.all(names.map(name => $.fs.read(`${folder}/${name}`).catch(() => '')))).filter(text => text !== '')
+    await update($, roleRows, () => ({ rows: roleModelRows(texts), sessions: texts.length }))
+  } finally {
+    isReadingRoles = false
+  }
+}
 
 /** What the session end must have left to write the log: with less, nothing is written. */
 export const RUNS_MIN_MS = 400

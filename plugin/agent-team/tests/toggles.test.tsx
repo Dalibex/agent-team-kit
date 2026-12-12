@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { NOTIFY_KEY, SOUND_KEY } from '../hooks/state'
+import { NOTIFY_KEY, REST_KEY, SOUND_KEY } from '../hooks/state'
 import { PANE, SURFACES, boot, finish, spawn, start } from './support'
 
 const WINDOWS = { OS: 'Windows_NT' }
@@ -47,11 +47,11 @@ test('beside the drawing each switch has a hover card that says what it switches
   boot(on)
   await start($)
   const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  for (const key of ['toggle-sound', 'toggle-notify', 'toggle-motion']) expect(await desktop.findAll({ key: `${key}-wrap` })).toHaveLength(1)
+  for (const key of ['toggle-sound', 'toggle-notify', 'toggle-motion', 'cycle-rest']) expect(await desktop.findAll({ key: `${key}-wrap` })).toHaveLength(1)
   // each card hidden until the pointer is over its switch, opening to its right, over the drawing
   const cards = (await desktop.findAll({ type: 'Box' })).filter(box => box.props.display === 'none' && box.props.left === 5)
   // (the hover that reveals them is applied by the surface; the test kit does not expose it)
-  expect(cards.map(card => [card.props.position, card.props.left])).toEqual(Array(3).fill(['absolute', 5]))
+  expect(cards.map(card => [card.props.position, card.props.left])).toEqual(Array(4).fill(['absolute', 5]))
   for (const text of [/^(The pane's sounds are on|Los sonidos del panel están activados)$/, /^(System notifications are on|Las notificaciones del sistema están activadas)$/, /^(The drawing's animations are on|Las animaciones del dibujo están activadas)$/]) {
     expect(await desktop.find({ type: 'Text', text })).toBeDefined()
   }
@@ -111,7 +111,7 @@ for (const surface of SURFACES) {
     boot(on)
     await start($)
     const ui = await $.ui.mount({ ...PANE, surface })
-    for (const key of ['toggle-sound', 'toggle-notify', 'toggle-motion']) {
+    for (const key of ['toggle-sound', 'toggle-notify', 'toggle-motion', 'cycle-rest']) {
       const button = await ui.find({ type: 'Button', key })
       expect([...String(button?.props.label)].length).toBe(1)
       expect(button?.props.children ?? []).toEqual([])
@@ -240,4 +240,42 @@ test('a store that cannot be written does not break the toggle: it still flips f
   await press($, 'toggle-sound')
 
   expect((await toggle($, 'toggle-sound'))).toBe('🔇')
+})
+
+// ------------------------------------------------------------ the rest
+
+test('the rest button steps from two quiet minutes through 5, 10, 15 and 30 to never, then 1 and 2 again, kept in the store', async ($, on) => {
+  const world = boot(on)
+  await start($)
+  const card = async (text: RegExp): Promise<boolean> => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const found = (await ui.find({ type: 'Text', text })) !== undefined
+    await ui.unmount()
+
+    return found
+  }
+  expect(await toggle($, 'cycle-rest')).toBe('💤')
+  expect(await card(/(after 2 min|tras 2 min)/)).toBe(true)
+  const steps: [number, string][] = [[5, '💤'], [10, '💤'], [15, '💤'], [30, '💤'], [0, '♾'], [1, '💤'], [2, '💤']]
+  for (const [minutes, icon] of steps) {
+    await press($, 'cycle-rest')
+    expect(world.stored[REST_KEY]).toBe(minutes)
+    expect(await toggle($, 'cycle-rest')).toBe(icon)
+  }
+})
+
+test('a stored rest comes back in the next session, and one that is not a choice falls back to two minutes', async ($, on) => {
+  const world = boot(on, { store: { [REST_KEY]: 0 } })
+  await start($)
+  expect(await toggle($, 'cycle-rest')).toBe('♾')
+  world.stored[REST_KEY] = 7
+  await start($)
+  expect(await toggle($, 'cycle-rest')).toBe('💤')
+})
+
+test('with the animations off there is no rest to choose', async ($, on) => {
+  boot(on)
+  await start($)
+  await press($, 'toggle-motion')
+  expect(await toggle($, 'cycle-rest')).toBeUndefined()
 })

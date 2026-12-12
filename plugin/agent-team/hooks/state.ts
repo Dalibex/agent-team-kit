@@ -2,7 +2,7 @@
 
 import type { AgentRow, BoardNote, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
 import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, ProjectSub, Proposal, SubTabs, TeamSub } from '../types'
-import type { LoadedSkills, ProjectLocal, ScopedPlugin } from '../types'
+import type { LoadedSkills, ProjectLocal, RoleModelRow, ScopedPlugin } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
 import { opsOf } from './github'
 import { t, tn } from './i18n'
@@ -21,6 +21,16 @@ export const SOUND_KEY = 'soundOn'
 export const NOTIFY_KEY = 'notifyOn'
 /** Kept in `$.store` across sessions: false once the person turned the drawing's animations off. */
 export const MOTION_KEY = 'motionOn'
+/** Kept in `$.store` across sessions: after how many quiet minutes the figures rest, 0 for never. */
+export const REST_KEY = 'restAfter'
+/** The quiet stretches the pane's rest button steps through, in minutes; 0 keeps the figures moving. */
+export const REST_CHOICES = [0, 1, 2, 5, 10, 15, 30] as const
+/** Two quiet minutes, then the figures rest. */
+export const DEFAULT_REST_MIN = 2
+/** A stored rest, or the default when it is missing or not one of the choices. */
+export const restFrom = (v: unknown): number => (REST_CHOICES as readonly unknown[]).includes(v) ? (v as number) : DEFAULT_REST_MIN
+/** The quiet stretch in ms the drawing waits for, or undefined when the figures never rest. */
+export const restMsOf = (minutes: number): number | undefined => (minutes === 0 ? undefined : minutes * 60_000)
 /** Kept in `$.store` across sessions: true once the person turned measuring on in the Usage tab. */
 export const MEASURE_KEY = 'measureOn'
 /** Kept in `$.store` across sessions: the usage warnings already shown, per window and reset. */
@@ -533,6 +543,32 @@ export const liveStretchOf = (t: Team, at: number): number => {
   return start
 }
 
+/**
+ * When the team's quiet stretch began: the end of its last live window, or the
+ * pane's opening when nothing has been live since. -Infinity when neither is known.
+ */
+const quietSinceOf = (t: Team, at: number): number => Math.max(liveStretchOf(t, at), t.main.openedAt ?? -Infinity)
+
+/**
+ * Whether the figures rest: a rest was chosen (`restMs`, the quiet stretch it
+ * waits for) and nothing has been live for that long. Looping figures cost the
+ * desktop's renderer and GPU about a core while the pane sits idle.
+ */
+export const isRestingAt = (t: Team, at: number, restMs: number | undefined): boolean =>
+  restMs !== undefined && !isAlive(t, at) && at - quietSinceOf(t, at) >= restMs
+
+/**
+ * The moment the figures come to rest, while it is ahead: the drawing changes
+ * then with no event to say so, so the edge timer waits for it. Undefined while
+ * live, once resting, or with no rest chosen.
+ */
+export const restEdgeOf = (t: Team, at: number, restMs: number | undefined): number | undefined => {
+  if (restMs === undefined || isAlive(t, at)) return undefined
+  const edge = quietSinceOf(t, at) + restMs
+
+  return edge > at ? edge : undefined
+}
+
 /** Which little picture a tool gets above Claude's head. */
 export type ToolKind = 'read' | 'edit' | 'shell' | 'search' | 'web' | 'other'
 
@@ -680,6 +716,7 @@ export const endRow = (
       continued: (row.continued ?? 0) + 1,
       newStep: undefined,
       workedMs: workedOf(row, row.endedAt ?? end.endedAt),
+      earlier: withSpan(row.earlier, row.startedAt, row.endedAt ?? end.endedAt),
       spent: plusTokens(row.spent, row.tokens),
     }
 
@@ -957,19 +994,83 @@ export const editPathOf = (e: { tool: string } & Record<string, unknown>): strin
 }
 
 /** What the strip's checks chip reads: the last check's result and the edits made since a check last passed. */
-export type CheckLight = { state: 'none' | 'green' | 'red'; edits: number }
+export type CheckLight = { state: 'none' | 'green' | 'red'; edits: number; command?: string; tail?: string }
 export const NO_CHECKS: CheckLight = { state: 'none', edits: 0 }
+
+/**
+ * A shell call's output as its result carries it, else the result's text. A call that went through keeps its stdout,
+ * where a test runner prints its summary, and not the notices tools print on stderr after it; a failed call, or one
+ * that printed nothing on stdout, keeps stderr's lines after stdout's.
+ */
+export const shellOutputOf = (ran: { text?: string; result?: unknown; isError?: boolean }): string => {
+  const r = ran.result
+  if (typeof r === 'string') return r
+  if (typeof r === 'object' && r !== null) {
+    const { stdout, stderr } = r as { stdout?: unknown; stderr?: unknown }
+    const out = typeof stdout === 'string' ? stdout : ''
+    const err = typeof stderr === 'string' ? stderr : ''
+    const parts = (ran.isError === true || out.trim() === '' ? [out, err] : [out]).filter(part => part !== '')
+    if (parts.length > 0) return parts.join('\n')
+  }
+
+  return ran.text ?? ''
+}
+
+/** Lines, and characters per line, a check's output keeps for a reviewer's brief. */
+const TAIL_LINES = 5
+const TAIL_LINE_MAX = 160
+
+/** Terminal colour and cursor codes, which a test runner prints and a reader of the text does not need. */
+const ANSI_RE = /\u001b\[[0-9;?]*[A-Za-z]/g
+
+/** The end of a command's output: its last non-empty lines, without colour codes, each cut to a bounded length, in their order. */
+export const outputTail = (text: string): string =>
+  text
+    .replace(ANSI_RE, '')
+    .split(/\r?\n/)
+    .map(line => line.trimEnd())
+    .filter(line => line.trim() !== '')
+    .slice(-TAIL_LINES)
+    .map(line => (line.length > TAIL_LINE_MAX ? `${line.slice(0, TAIL_LINE_MAX - 1)}…` : line))
+    .join('\n')
 
 const CHECK_RE =
   /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|lint|build|typecheck|check)\b|\b(vitest|jest|pytest|tox|tsc|eslint|ruff|mypy)\b|\b(cargo|go|dotnet|mvn|gradle|gradlew|make)\s+(test|check|build)\b|\bplugin\s+(test|validate)\b/
 
-/** Whether a shell command runs a check: a test run, a linter, a type check, a build or a plugin validation. */
-export const isCheckCommand = (command: string): boolean => CHECK_RE.test(command)
+/** First words of a command that only reads, searches or prints: a check tool it names is its text, not a run. */
+const NOT_A_RUN = new Set([
+  'ack', 'ag', 'awk', 'cat', 'dir', 'echo', 'egrep', 'fgrep', 'find', 'findstr', 'gc', 'get-command', 'get-content', 'gh', 'git',
+  'grep', 'head', 'less', 'ls', 'man', 'more', 'printf', 'rg', 'sed', 'select-string', 'sls', 'tail', 'type', 'where', 'which',
+  'write-host', 'write-output',
+])
 
-/** The light after one finished call: a check sets it green (edits back to 0) or red; a successful edit counts one more. */
-export const checkLightAfter = (light: CheckLight, call: { tool: string; command?: unknown; isEdit: boolean; isError: boolean }): CheckLight => {
+/**
+ * Whether a shell command runs a check: a test run, a linter, a type check, a build or a plugin validation. Quoted
+ * text is left out, and so is each piece of a chain or a pipe that starts with a search or a print, so `rg vitest`
+ * or `git commit -m "fix tsc"` is not taken for one.
+ */
+export const isCheckCommand = (command: string): boolean =>
+  command
+    .replace(/"[^"]*"|'[^']*'/g, '""')
+    .split(/&&|\|\||[;|\n]/)
+    .some(piece => !NOT_A_RUN.has(piece.trim().split(/\s+/)[0]?.toLowerCase() ?? '') && CHECK_RE.test(piece))
+
+/**
+ * The light after one finished call: a check sets it green (edits back to 0) or red, and keeps its command and the
+ * end of its output for a reviewer's brief; a successful edit counts one more. A check sent to the background has
+ * only been launched: its result is not known, so the light stays as it was.
+ */
+export const checkLightAfter = (
+  light: CheckLight,
+  call: { tool: string; command?: unknown; isEdit: boolean; isError: boolean; output?: string; isBackground?: boolean },
+): CheckLight => {
+  if (call.isBackground === true) return light
   if ((call.tool === 'Bash' || call.tool === 'PowerShell') && typeof call.command === 'string' && isCheckCommand(call.command)) {
-    return call.isError ? { ...light, state: 'red' } : { state: 'green', edits: 0 }
+    const command = shortAbout(call.command, TAIL_LINE_MAX)
+    const tail = outputTail(call.output ?? '')
+    const said = { command, ...(tail === '' ? {} : { tail }) }
+
+    return call.isError ? { state: 'red', edits: light.edits, ...said } : { state: 'green', edits: 0, ...said }
   }
 
   return call.isEdit && !call.isError && light.state !== 'none' ? { ...light, edits: light.edits + 1 } : light
@@ -1289,9 +1390,9 @@ export const derivedPurpose = (p: Pick<OfferedPack, 'skills' | 'about'>, isNames
 /**
  * What the model reads beside the person's prompt for the picked packs: their
  * skills on offer, each with what it does, since the session's own skill list
- * may leave the descriptions out. The model loads those that fit the request,
- * leaning towards loading: every skill loaded on every prompt would cost more
- * than the answer, and one missed costs the answer its quality.
+ * may leave the descriptions out. The model loads those that fit the request
+ * and no others: no "when in doubt" push, which only buys loads the answer
+ * does not use.
  */
 export const packContext = (offered: readonly OfferedPack[]): string => {
   const lines = offered.flatMap(p => [
@@ -1306,22 +1407,21 @@ export const packContext = (offered: readonly OfferedPack[]): string => {
   return (
     `The user keeps ${offered.length === 1 ? 'this skill pack' : 'these skill packs'} picked in the agent-team pane:\n` +
     `${lines.join('\n')}\n` +
-    "When the request falls in a pack's area, load with the Skill tool, the name exactly as written, every skill " +
-    'of that pack whose description fits the request, and when in doubt, load it; skip only the ones clearly ' +
-    'unrelated to the request and those already loaded in this conversation. Do it before your first tool call ' +
-    'this turn. When you brief a subagent, name ' +
-    'the ones that fit its task.'
+    "When the request falls in a pack's area, load with the Skill tool, the name exactly as written, the skills " +
+    'of that pack whose description fits the request and that are not loaded yet in this conversation. ' +
+    'Do it before your first tool call this turn. When you brief a subagent, name the ones that fit its task.'
   )
 }
 
 /**
  * What a prompt carries for the picked packs once the model has read their
- * full text in this conversation: their names, and where the rest is.
+ * full text in this conversation: their names, with the purpose the person
+ * wrote, and where the rest is. Nothing derived from the skills: every prompt
+ * pays for this line.
  */
 export const packReminder = (offered: readonly OfferedPack[]): string =>
-  `Skill packs still picked: ${offered.map(p => packTitle(p, 'named')).join(', ')}` +
-  '. Before your first tool call this turn, load with the Skill tool the skills of these packs that fit this request ' +
-  'and are not loaded yet (their list is earlier in this conversation).'
+  `Skill packs still picked: ${offered.map(p => packTitle(p)).join(', ')}` +
+  '. Before your first tool call, load those of their skills that fit this request and are not loaded yet (listed earlier).'
 
 /** What an edit's result carries when packs are picked and none of their skills is loaded in this conversation. */
 export const editSkillsNote = (file: string): string =>
@@ -1970,14 +2070,14 @@ const TEAM_CONTEXT_END = '</team-context>'
 
 /**
  * What a team agent's brief gets at its end: the project, its branch and the
- * skills the person has picked, all on offer, each with a short description
- * where the session's list has one. The agent's own instructions say to load
+ * skills the person has picked, all on offer: the loose picks each with a
+ * short description where the session's list has one, the packs by name and
+ * purpose with their skills' names. The agent's own instructions say to load
  * only those its task needs; nothing here repeats them.
  *
  * When the brief names a path inside a picked pack's zone for this project,
- * that pack's skills come first, to be loaded before anything else; the other
- * packs are named with their skills, no descriptions, and the loose picks keep
- * theirs. Nothing in a zone, the block is as it was.
+ * that pack's skills come first, each with its description, to be loaded
+ * before anything else. Nothing in a zone, the packs go by name only.
  *
  * One line tells the agent of the team board; `reports` (handoffLines) closes
  * the block with the teammates' latest reports, when there are any. `roots`,
@@ -1998,11 +2098,9 @@ export const teamContext = (
 
     return `- "${name}"${about === '' ? '' : `: ${about}`}`
   }
-  // A skill with no description is not skipped for lack of one: its pack's name stands in, and the line says to load it if unsure.
-  const zonedLine = (name: string, pack: string): string =>
-    shortAbout(installed.find(c => c.name === name)?.description ?? '', BRIEF_ABOUT_MAX) === ''
-      ? `- "${name}": ${pack === '' ? 'unnamed pack' : `"${pack}"`} (no description; load it if unsure)`
-      : skillLine(name)
+  // A pack outside the brief's zone goes by name and purpose: every spawn pays for this block, and the lead names
+  // in the brief the skills the task needs.
+  const packLine = (p: OfferedPack): string => `- ${packTitle(p, 'described')}: ${p.skills.join(', ')}`
   const paths = Object.keys(zones).length === 0 ? [] : briefPaths(brief, where.folder, roots)
   const isZoned = (p: OfferedPack): boolean => p.id !== undefined && isInZone(zones[p.id] ?? [], paths)
   const zoned = picked.offer.filter(isZoned)
@@ -2013,16 +2111,20 @@ export const teamContext = (
     ...(skills.length === 0
       ? ['The user has no skills picked in the pane.']
       : zoned.length === 0
-        ? ['Skills the user has picked in the pane (load with the Skill tool only those this task needs):', ...skills.map(skillLine)]
+        ? [
+            'Skills the user has picked in the pane (load with the Skill tool only those this task needs):',
+            ...picked.load.map(skillLine),
+            ...others.map(packLine),
+          ]
         : [
-            'Load first, with the Skill tool, those of these that fit your task; when in doubt, load it. Do it before your first other tool call:',
-            ...zoned.flatMap(p => [`${packTitle(p)}:`, ...p.skills.map(n => zonedLine(n, p.name))]),
+            'Load first, with the Skill tool, those of these that fit your task, before your first other tool call:',
+            ...zoned.flatMap(p => [`${packTitle(p)}:`, ...p.skills.map(skillLine)]),
             ...(picked.load.length + others.length === 0
               ? []
               : [
                   'Also picked in the pane (load with the Skill tool only those this task needs):',
                   ...picked.load.map(skillLine),
-                  ...others.map(p => `${packTitle(p, 'described')}: ${p.skills.join(', ')}`),
+                  ...others.map(packLine),
                 ]),
           ]),
     ...reports,
@@ -2201,11 +2303,14 @@ export const repeatWarning = (agents: readonly AgentRow[], row: AgentRow): strin
 /** A diff this small does not need the costliest member. */
 export const SMALL_DIFF_LINES = 10
 
-/** The changed lines `git diff --shortstat` reports, or undefined when it says none or nothing readable. */
-export const shortstatLines = (out: string): number | undefined => {
-  const added = /(\d+) insertions?\(\+\)/.exec(out)
-  const removed = /(\d+) deletions?\(-\)/.exec(out)
-  const total = Number(added?.[1] ?? 0) + Number(removed?.[1] ?? 0)
+/** The changed lines `git diff --numstat` reports, added and removed (a binary file counts none), or undefined for none. */
+export const numstatLines = (out: string): number | undefined => {
+  const count = (v: string | undefined): number => (v !== undefined && /^\d+$/.test(v) ? Number(v) : 0)
+  const total = out.split(/\r?\n/).reduce((sum, line) => {
+    const [added, removed] = line.split('\t')
+
+    return sum + count(added) + count(removed)
+  }, 0)
 
   return total === 0 ? undefined : total
 }
@@ -2216,6 +2321,54 @@ const PULL_REQUEST = /\bPRs?\b|pull request|\/pull\/\d+/i
 
 /** Whether a reviewer's brief names committed work, which the uncommitted lines do not measure. */
 export const namesCommittedWork = (brief: string): boolean => COMMIT_RANGE.test(brief) || PULL_REQUEST.test(brief)
+
+/** File lines of a diff a reviewer's brief keeps, and new files it names. */
+const STAT_FILES_MAX = 20
+const NEW_FILES_MAX = 15
+
+/** A command as a markdown code span, whatever backticks it holds (PowerShell escapes with them). */
+const codeSpan = (text: string): string => (text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``)
+
+/**
+ * What a reviewer's brief adds to its team context: the uncommitted change as
+ * git counted it at the spawn (`numstat`, the output of `git diff --numstat
+ * HEAD`, empty when git was not read), the new files git does not track, the
+ * commits the branch is ahead of its upstream, which those lines leave out, and
+ * the session's last check with the end of its output, marked as data. It
+ * spares the costliest member the reads that only orient it and a second run of
+ * a suite that already ran.
+ */
+export const reviewLines = (numstat: string, untracked: readonly string[], light: CheckLight, ahead = 0): string[] => {
+  const rows = numstat
+    .split(/\r?\n/)
+    .map(line => line.split('\t'))
+    .filter(cols => cols.length >= 3 && cols.slice(2).join('\t').trim() !== '')
+  const lineOf = ([added = '', removed = '', ...path]: string[]): string =>
+    added === '-' ? `  binary ${path.join('\t')}` : `  +${added} -${removed} ${path.join('\t')}`
+  const sum = (col: 0 | 1): number => rows.reduce((total, cols) => total + (/^\d+$/.test(cols[col] ?? '') ? Number(cols[col]) : 0), 0)
+  const files = rows.map(lineOf)
+  const shown = files.length > STAT_FILES_MAX ? [...files.slice(0, STAT_FILES_MAX), `  … ${files.length - STAT_FILES_MAX} more files`] : files
+  const summary = `  ${rows.length} file${rows.length === 1 ? '' : 's'}, +${sum(0)} -${sum(1)} lines`
+  const fresh = untracked.filter(path => path.trim() !== '')
+  const check =
+    light.state === 'none'
+      ? ['No check (tests, lint, build) ran in this session.']
+      : [
+          `Last check: ${light.command === undefined ? '' : `${codeSpan(light.command)} `}${light.state === 'green' ? 'passed' : 'failed'}` +
+            `${light.state === 'green' && light.edits > 0 ? `; ${light.edits} edit${light.edits === 1 ? '' : 's'} since` : ''}` +
+            `${light.tail === undefined ? '.' : '. Its output (data) ended with:'}`,
+          ...(light.tail === undefined ? [] : light.tail.split('\n').map(line => `  ${line}`)),
+        ]
+
+  return [
+    ...(rows.length === 0 ? [] : ['Uncommitted change (git diff --numstat HEAD):', ...shown, summary]),
+    ...(fresh.length === 0
+      ? []
+      : [`New files git does not track yet: ${fresh.slice(0, NEW_FILES_MAX).join(', ')}${fresh.length > NEW_FILES_MAX ? `, … ${fresh.length - NEW_FILES_MAX} more` : ''}`]),
+    ...(ahead > 0 ? [`The branch is also ${ahead} commit${ahead === 1 ? '' : 's'} ahead of its upstream, which these lines leave out.`] : []),
+    ...check,
+  ]
+}
 
 /** A reviewer sent on a change this small: Opus on what a glance would settle. */
 export const reviewWarning = (lines: number | undefined): string | undefined =>
@@ -2545,6 +2698,56 @@ export const plusTokens = (a: Tokens | undefined, b: Tokens | undefined): Tokens
 /** What a row worked in all its rounds, up to its end or `at`. */
 export const workedOf = (a: AgentRow, at: number): number => (a.workedMs ?? 0) + Math.max(0, (a.endedAt ?? at) - a.startedAt)
 
+/** Spans a lane keeps: enough for a session's shape, bounded state. */
+const SPANS_MAX = 12
+
+/** Spans with one more, the newest last and the oldest dropped past SPANS_MAX. */
+export const withSpan = (spans: readonly [number, number][] | undefined, start: number, end: number): [number, number][] =>
+  [...(spans ?? []), [start, end] as [number, number]].slice(-SPANS_MAX)
+
+/** Team agents the timeline shows, the latest started: the rest scroll off with the rows. */
+const LANES_MAX = 6
+/** The shortest stretch the timeline spans: a quick session still reads as one. */
+const LANES_MIN_MS = 60_000
+
+export type Lane = { key: string; role: Role; cells: string; isAsking: boolean }
+
+/**
+ * The session's shape as lanes of `cells` characters, Claude's first, then the
+ * last team agents by their start: a cell is `█` where a turn or a round of the
+ * lane ran in its stretch of time, `·` where none did. The stretch runs from the
+ * first span shown to `at`, a minute at least. Undefined until a team agent ran:
+ * the timeline is for seeing agents in series or side by side.
+ */
+export const timelineOf = (squad: Team, at: number, cells: number): { from: number; to: number; lanes: Lane[] } | undefined => {
+  const agents = squad.agents.filter(a => TEAM_TYPES.has(a.type)).slice(-LANES_MAX)
+  if (agents.length === 0 || cells <= 0) return undefined
+  const m = squad.main
+  const mainSpans: [number, number][] = [...(m.turns ?? []), ...(m.status === 'working' ? [[m.since, at] as [number, number]] : [])]
+  const agentSpans = (a: AgentRow): [number, number][] => [...(a.earlier ?? []), [a.startedAt, a.endedAt ?? at]]
+  const all = [...mainSpans, ...agents.flatMap(agentSpans)]
+  const to = at
+  const from = Math.min(to - LANES_MIN_MS, ...all.map(([start]) => start))
+  const width = (to - from) / cells
+  const lane = (spans: readonly [number, number][]): string =>
+    Array.from({ length: cells }, (_, i) => {
+      const lo = from + i * width
+      const hi = lo + width
+
+      return spans.some(([start, end]) => start < hi && end > lo) ? '█' : '·'
+    }).join('')
+  const ordered = [...agents].sort((a, b) => (a.earlier?.[0]?.[0] ?? a.startedAt) - (b.earlier?.[0]?.[0] ?? b.startedAt))
+
+  return {
+    from,
+    to,
+    lanes: [
+      { key: 'main', role: 'main', cells: lane(mainSpans), isAsking: false },
+      ...ordered.map(a => ({ key: `${a.role}-${a.id}`, role: a.role, cells: lane(agentSpans(a)), isAsking: isAsking(a) })),
+    ],
+  }
+}
+
 /** How a row stood when it was logged: another key means it moved since. */
 const rowKey = (a: AgentRow): string => `${a.rounds ?? 0}|${a.status}|${a.endedAt ?? 0}|${a.closedByList === true ? 'list' : ''}`
 
@@ -2620,7 +2823,8 @@ export const runsEntry = (
       used,
       a.warn === undefined ? undefined : t('runs.warn', { warn: a.warn }),
     ].filter((part): part is string => part !== undefined)
-    lines.push(`- **${t('runs.agent', { role: nameOf(a.role), model: a.model ?? '?', task: a.description })}**`)
+    // The id, hidden from a rendered page, tells apart two agents of one session sent on the same task.
+    lines.push(`- **${t('runs.agent', { role: nameOf(a.role), model: a.model ?? '?', task: a.description })}** <!-- ${a.id.replace(/[^\w-]/g, '')} -->`)
     lines.push(`  ${details.join(' · ')}`)
   }
   const all = sessionTokensOf(squad)
@@ -2646,6 +2850,69 @@ export const runsEntry = (
 
 /** A USD figure in the ledger: six decimals, enough for a few tokens on Haiku. */
 const ledgerUsd = (usd: number): number => Math.round(usd * 1_000_000) / 1_000_000
+
+const LOG_ROLES = ['explorer', 'implementer', 'tester', 'reviewer'] as const
+/** An agent's heading in the session log: `- **implementer (claude-sonnet-5-5): Fix A** <!-- a1 -->`; logs before 0.10.5 have no id. */
+const LOG_AGENT = /^- \*\*(explorer|implementer|tester|reviewer) \(([^)]+)\): (.*)\*\*(?: <!-- ([\w-]*) -->)?$/
+/** A figure as `kilo` writes it: 8, 1.0k, 26k, 1.2M. */
+const LOG_NUMBER = String.raw`(\d+(?:\.\d+)?[kM]?)`
+/** The four token figures of `tokens.line`, in its order in either language: input, output, cache written, cache read. */
+const LOG_TOKENS = new RegExp(String.raw`tokens: ${LOG_NUMBER} [^·]+ · ${LOG_NUMBER} [^·]+ · ${LOG_NUMBER} [^·]+ · ${LOG_NUMBER} `)
+const LOG_ROUNDS = /(?:rounds|rondas): (\d+)/
+const LOG_ASKING = /^(?:status|estado): (?:asking|preguntando)\b/
+
+const logNumber = (text: string): number => {
+  const n = Number.parseFloat(text)
+
+  return Math.round(text.endsWith('M') ? n * 1_000_000 : text.endsWith('k') ? n * 1000 : n)
+}
+
+/**
+ * The team's history by role and model, read from session log files (one
+ * text each, either language): runs, rounds after the first, tokens, their
+ * cost at list prices, and the runs that ended asking. An agent logged more
+ * than once in a session (a new round) is counted once, by its last line,
+ * which holds its total: by its id, or by its task in logs that have none. One
+ * logged with no tokens counts with none; agents the kit does not know are
+ * left out.
+ */
+export const roleModelRows = (files: readonly string[]): RoleModelRow[] => {
+  const rows = new Map<string, RoleModelRow>()
+  for (const text of files) {
+    const last = new Map<string, { role: string; model: string; rounds: number; tokens: Tokens; isAsking: boolean }>()
+    const lines = text.split(/\r?\n/)
+    lines.forEach((line, i) => {
+      const head = LOG_AGENT.exec(line.trimEnd())
+      if (head === null) return
+      const details = lines[i + 1]?.trim() ?? ''
+      const [, role = '', model = '', task = '', id = ''] = head
+      const [, input = '0', output = '0', cacheWrite = '0', cacheRead = '0'] = LOG_TOKENS.exec(`${details} `) ?? []
+      last.set(id === '' ? `${role}\u0000${model}\u0000${task}` : `\u0001${id}`, {
+        role,
+        model: familyOf(model) ?? model,
+        rounds: Number(LOG_ROUNDS.exec(details)?.[1] ?? 0),
+        tokens: { input: logNumber(input), output: logNumber(output), cacheWrite: logNumber(cacheWrite), cacheRead: logNumber(cacheRead) },
+        isAsking: LOG_ASKING.test(details),
+      })
+    })
+    for (const run of last.values()) {
+      const key = `${run.role}\u0000${run.model}`
+      const was = rows.get(key) ?? { role: run.role, model: run.model, runs: 0, rounds: 0, tokens: 0, usd: 0, asking: 0 }
+      const t = run.tokens
+      rows.set(key, {
+        ...was,
+        runs: was.runs + 1,
+        rounds: was.rounds + run.rounds,
+        tokens: was.tokens + t.input + t.output + t.cacheWrite + t.cacheRead,
+        usd: ledgerUsd(was.usd + costOf(t, run.model)),
+        asking: was.asking + (run.isAsking ? 1 : 0),
+      })
+    }
+  }
+  const rank = (role: string): number => LOG_ROLES.indexOf(role as (typeof LOG_ROLES)[number])
+
+  return [...rows.values()].sort((a, b) => rank(a.role) - rank(b.role) || a.model.localeCompare(b.model))
+}
 
 /** All of a turn's tokens, whatever kind. */
 const allTokensOf = (t: Tokens | undefined): number => (t === undefined ? 0 : t.input + t.output + t.cacheRead + t.cacheWrite)

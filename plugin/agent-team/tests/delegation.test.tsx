@@ -41,11 +41,11 @@ test("a team agent's brief ends with the session's folder as it is, its branch a
   expect(brief.startsWith('Goal: add the endpoint.')).toBe(true)
   expect(brief).toContain('<team-context>')
   expect(brief).toContain('Project folder: C:\\Repo, git branch feat/x.')
-  expect(brief).toContain('only those this task needs):\n- "code-review"\n- "frontend-design:frontend-design"\n')
+  expect(brief).toContain('only those this task needs):\n- "code-review"\n- "Web": frontend-design:frontend-design\n')
   expect(brief.endsWith('</team-context>')).toBe(true)
 })
 
-test("a team agent's brief lists each picked skill with its description cut to about 80 characters, or bare without one", async ($, on) => {
+test("a team agent's brief lists each loose pick with its description cut to about 80 characters, or bare without one, and the packs by name", async ($, on) => {
   const long = `Guidance for distinctive, intentional visual design ${'when building new UI '.repeat(6)}and more.`
   const world = boot(on, {
     store: {
@@ -67,7 +67,9 @@ test("a team agent's brief lists each picked skill with its description cut to a
   const cut = shortAbout(long, 80)
   expect(cut.length).toBeLessThanOrEqual(80)
   expect(cut.endsWith('…')).toBe(true)
-  expect(brief).toContain(`- "code-review": Reviews a diff.\n- "bare"\n- "frontend-design:frontend-design": ${cut}\n`)
+  expect(brief).toContain('- "code-review": Reviews a diff.\n- "bare"\n- "Web" (Guidance for distinctive')
+  expect(brief).toContain('): frontend-design:frontend-design\n')
+  expect(brief).not.toContain(`: ${cut}`)
   expect(brief).toContain('(load with the Skill tool only those this task needs):')
 })
 

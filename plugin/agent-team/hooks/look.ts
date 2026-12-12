@@ -46,6 +46,9 @@ export const NOTIFY_OFF = '🔕'
 /** The animations switch's label, on and off: a film strip while the drawing moves, a pause while it holds still. */
 export const MOTION_ON = '🎞'
 export const MOTION_OFF = '⏸'
+/** The rest button: the figures hold still after a quiet stretch (its minutes on the hover card), or keep moving. */
+export const REST_ON = '💤'
+export const REST_NEVER = '♾'
 
 export const STATUS_MARK: Record<AgentStatus, string> = { running: '●', done: '✓', failed: '✗', stopped: '■' }
 export const statusText = (status: AgentStatus): string => t(`status.${status}`)

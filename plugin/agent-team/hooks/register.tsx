@@ -2,14 +2,15 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AgentRow, MainLoop } from '../types'
 import { ciPollMs } from './github'
-import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, usesOf, writeLedger } from './actions'
+import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, readReviewDiff, readRoleRows, reviewBriefLines, usesOf, writeLedger } from './actions'
+import type { ReviewDiff } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
 import { agentCallNotes, mainCallNotes, runBoardTool, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, DEFAULT_REST_MIN, REST_KEY, restFrom, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
 import { forgetLimit } from './actions'
@@ -24,7 +25,7 @@ import { NO_PENDING } from './state'
 import { autoCompact, dropRedProposal, noteMeasured, noteTypedPrompt, propose, takeHandover, writeHandover } from './actions'
 import { compactInstructions, HANDOVER_SAVED, HANDOVER_TOOL_SPEC, handoverInputOf, NO_PROPOSAL } from './state'
 import { FIRST_SUB_TABS, isFixRound, isNewStep, SUB_TABS_KEY, subTabsFrom } from './state'
-import { GIT_WRITE_DENY, isGitWrite, isProtectedPath, isTestPath, PROTECTED_DENY } from './state'
+import { GIT_WRITE_DENY, isGitWrite, isProtectedPath, isTestPath, PROTECTED_DENY, shellOutputOf, withSpan } from './state'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -45,6 +46,7 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
+const restAfter = atom({ plugin: 'agent-team', key: 'restAfter' } as const, DEFAULT_REST_MIN)
 const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { shape: USAGE_SHAPE })
@@ -178,6 +180,9 @@ export const register: Register = (on, options) => {
     // When the session opened: an idle Claude's loops and the header's epoch are timed from it, before the pane's first frame.
     const openedAt = await $.clock.now()
     await quietly(update($, team, t => ({ ...t, main: { ...t.main, openedAt } })))
+    // The figures' rest as the person left it, read before the first edge is timed: the rest is one of its edges.
+    const storedRest = await $.store.get(REST_KEY).then(restFrom, () => DEFAULT_REST_MIN)
+    await quietly(update($, restAfter, () => storedRest))
     // The drawing's next edge is timed now, not at the ticker's first second: a reload or a resume may be close to one.
     await quietly(armEdge($))
     // Opened straight away, before the agent list is read, so the first frame already holds the team; not when the
@@ -207,7 +212,7 @@ export const register: Register = (on, options) => {
     const storedSubTabs = await $.store.get(SUB_TABS_KEY).then(subTabsFrom, () => undefined)
     if (storedSubTabs !== undefined) await quietly(update($, subTabs, () => storedSubTabs))
     // The usage tab, when it is the one shown, has its figures from the start.
-    if (storedTab === 'usage') void quietly(refreshContext($))
+    if (storedTab === 'usage') void Promise.all([quietly(refreshContext($)), quietly(readRoleRows($))])
     // The 0.7 slots are kept as they were: they are the loose skills now.
     const storedSlots = await $.store.get(SLOTS_KEY).then(slotsFrom, () => undefined)
     if (storedSlots !== undefined) await quietly(update($, slots, () => storedSlots))
@@ -515,8 +520,12 @@ export const register: Register = (on, options) => {
     const board = spawnBoard((await read($, team)).board ?? [], paths)
     // The team context the brief gets: counted as coordination once the spawn went through.
     let added = ''
+    // A reviewer's change is read once, beside the spawn's other reads: its brief shows it and its size is judged from it.
+    const isReviewer = isNew && roleOf(e.subagentType) === 'reviewer'
+    let reviewDiff: Promise<ReviewDiff | undefined> = Promise.resolve(undefined)
     if (isTeam) {
       await quietly(followProject($))
+      if (isReviewer) reviewDiff = readReviewDiff($, e.cwd, e.prompt).catch(() => undefined)
       await quietly(ensureChoices($, namesPicked(await read($, armed), await read($, packs), await read($, armedPacks))))
       const picked = pickedSkills(await read($, armed), await read($, packs), await read($, armedPacks), await read($, choices), (await read($, plugins)).hidden)
       const where = whereOf(e.cwd, await read($, cwd), await read($, git))
@@ -526,8 +535,13 @@ export const register: Register = (on, options) => {
       // What the other roles reported this session goes with the brief, so Claude need not retell it.
       const squadNow = await read($, team)
       const reports = handoffLines(squadNow.agents, roleOf(e.subagentType), squadNow.handoffSince)
-      added = teamContext(where, picked, await read($, choices), zones, e.prompt, [...board.lines, ...reports], teamRoots)
+      // A reviewer starts from the change and the last check as the session left them, not from reads that only orient it.
+      const review = isReviewer ? await reviewBriefLines($, await reviewDiff).catch(() => []) : []
+      added = teamContext(where, picked, await read($, choices), zones, e.prompt, [...board.lines, ...reports, ...review], teamRoots)
       brief = { ...e, prompt: `${e.prompt}${added}` }
+    } else if (isReviewer) {
+      // another plugin's reviewer gets no brief from the kit: its change is read off the spawn's path, for its size alone
+      reviewDiff = readReviewDiff($, e.cwd, e.prompt).catch(() => undefined)
     }
     // The main session's context as last measured: what the agent's calls did not carry, for the savings estimate.
     const mainContext = isNew ? (await read($, usage)).context?.tokens : undefined
@@ -572,7 +586,10 @@ export const register: Register = (on, options) => {
     await quietly(update($, now, () => at))
     await quietly(refreshStatus($))
     // A reviewer on a small diff is said once git has counted it, off the spawn's path.
-    if (isNew && row.role === 'reviewer' && warn === undefined) void quietly(checkReviewSize($, started.agentId, e.cwd, e.prompt))
+    if (isNew && row.role === 'reviewer' && warn === undefined) {
+      const id = started.agentId
+      void quietly(reviewDiff.then(diff => checkReviewSize($, id, diff)))
+    }
 
     return started
   }).catch(($, e, next) => next(e))
@@ -584,7 +601,14 @@ export const register: Register = (on, options) => {
       const ran = await run(input)
       if (ran.deny === undefined) await quietly(noteTool($, e.tool, ran))
       if (ran.deny === undefined) {
-        await noteCheck($, { tool: e.tool, command: (e as { command?: unknown }).command, isEdit: editPathOf(e) !== undefined, isError: ran.isError === true })
+        await noteCheck($, {
+          tool: e.tool,
+          command: (e as { command?: unknown }).command,
+          isEdit: editPathOf(e) !== undefined,
+          isError: ran.isError === true,
+          output: shellOutputOf(ran),
+          isBackground: (e as { run_in_background?: unknown }).run_in_background === true,
+        })
       }
       // A skill counts as loaded only once its load went through: a refused or failed one left no text above.
       if (skill !== undefined && ran.deny === undefined && ran.isError !== true) {
@@ -952,7 +976,7 @@ export const register: Register = (on, options) => {
       await quietly(
         update($, team, t => ({
           ...t,
-          main: { ...IDLE_MAIN, status: 'working', since: at, openedAt: t.main.openedAt, lastTokens: t.main.lastTokens } satisfies MainLoop,
+          main: { ...IDLE_MAIN, status: 'working', since: at, openedAt: t.main.openedAt, lastTokens: t.main.lastTokens, turns: t.main.turns } satisfies MainLoop,
         })),
       )
     } else {
@@ -997,6 +1021,7 @@ export const register: Register = (on, options) => {
                     continued: (a.continued ?? 0) + 1,
                     newStep: undefined,
                     workedMs: workedOf(a, at),
+                    earlier: withSpan(a.earlier, a.startedAt, a.endedAt ?? at),
                     spent: plusTokens(a.spent, a.tokens),
                   } satisfies AgentRow)
                 : a,
@@ -1048,6 +1073,7 @@ export const register: Register = (on, options) => {
             // Any end is a moment of activity; the check over Claude marks only a turn that answered, and an API error draws the shake instead.
             endedAt: at,
             endedOk: e.reason === 'answer',
+            ...(t.main.status === 'working' ? { turns: withSpan(t.main.turns, t.main.since, at) } : {}),
             ...(e.reason === 'error' && t.main.apiError === undefined ? { apiError: failure, apiErrorAt: at } : {}),
             lastTokens: tokens ?? t.main.lastTokens,
           } satisfies MainLoop,

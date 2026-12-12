@@ -6,6 +6,7 @@ import { FLIGHT_S, LANDING_S, figure, frozen, teamDrawing, transitionSeconds } f
 import type { Leaf, Pose } from '../hooks/drawing'
 import { setLanguage } from '../hooks/i18n'
 import {
+  REST_KEY,
   AFTERGLOW_MS,
   EMPTY,
   FRAME_HOLD_MS,
@@ -221,8 +222,8 @@ const waitsOf = (on: On, ms: number): number[] => {
   return seen
 }
 
-test('a quiet session arms no edge timer: nothing but the minute turning redraws it, no rest a minute on', async ($, on) => {
-  const world = boot(on)
+test('a quiet session that never rests arms no edge timer: nothing but the minute turning redraws it', async ($, on) => {
+  const world = boot(on, { store: { [REST_KEY]: 0 } })
   world.http = () => ({ status: 404, ok: false, headers: {}, text: '' })
   const writes: number[] = []
   on('state.set', (_$, e, next) => {
@@ -237,6 +238,24 @@ test('a quiet session arms no edge timer: nothing but the minute turning redraws
   // the old rest drew at the quiet minute and again as its settle ended; now only the clock's minute redraws
   expect(writes.filter(at => at > t0).every(at => Math.floor(at / 60_000) !== Math.floor((at - 1000) / 60_000))).toBe(true)
   expect(writes.filter(at => at > t0).length).toBeLessThanOrEqual(3)
+})
+
+test('a quiet session redraws as the minute turns and once more as its figures come to rest, two minutes after the pane opened', async ($, on) => {
+  const world = boot(on)
+  world.http = () => ({ status: 404, ok: false, headers: {}, text: '' })
+  const writes: number[] = []
+  on('state.set', (_$, e, next) => {
+    const at = e as { plugin?: string; key?: string }
+    if (at.plugin === 'agent-team' && at.key === 'now') writes.push(world.clock.now())
+
+    return next(e)
+  })
+  await start($)
+  const t0 = world.clock.now()
+  await world.clock.advance(3 * 60_000)
+  const offMinute = writes.filter(at => at > t0 && Math.floor(at / 60_000) === Math.floor((at - 1000) / 60_000))
+  expect(offMinute).toHaveLength(1)
+  expect(Math.abs((offMinute[0] ?? 0) - (t0 + 2 * 60_000))).toBeLessThan(1500)
 })
 
 test('a session that starts with a window pending arms its edge at once, before the first tick', async ($, on) => {

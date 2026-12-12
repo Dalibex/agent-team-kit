@@ -590,8 +590,7 @@ test('the packs go whole with the first prompt, then by name, and whole again wh
   expect(world.submitted.at(-1)?.context?.[0]).toContain('  - "code-review": Reviews')
   await ask($, 'dos')
   expect(world.submitted.at(-1)?.context).toEqual([
-    'Skill packs still picked: "Web" (Reviews; Design). Before your first tool call this turn, load with the Skill tool the skills of these packs ' +
-      'that fit this request and are not loaded yet (their list is earlier in this conversation).',
+    'Skill packs still picked: "Web". Before your first tool call, load those of their skills that fit this request and are not loaded yet (listed earlier).',
   ])
   // a skill taken out of the pack: the whole text again, then the short line
   await packTool($, { action: 'remove', pack: 'p1', skills: ['code-review'] })
