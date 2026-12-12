@@ -58,6 +58,12 @@ All notable changes to agent-team-kit. The format follows
   the Usage tab), each session end adds one JSON line of figures to
   `agent-team/runs/ledger.jsonl` in the config folder. It stays local.
 
+### Fixed
+
+- The usage tool could be missing in the desktop app, which can drop the last
+  of the kit's tools registered at session start. The first turn now
+  declares them again.
+
 ## [0.10.4] - 2026-12-05
 
 ### Added
