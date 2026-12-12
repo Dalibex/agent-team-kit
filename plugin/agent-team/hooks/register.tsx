@@ -139,7 +139,16 @@ function logLedger($: EngineInterface, sessionId: string | undefined, remainingM
   return run
 }
 
+// The kit's tools, each behind ToolSearch, so none costs a prompt until used: the packs the model can list and edit,
+// the team board between Claude and its running agents, the handover for the next conversation, the plan's usage.
+const declareTools = async ($: EngineInterface): Promise<void> => {
+  for (const spec of [PACK_TOOL_SPEC, BOARD_TOOL_SPEC, HANDOVER_TOOL_SPEC, USAGE_TOOL_SPEC]) await quietly($.tool.register(spec))
+}
+
 export const register: Register = (on, options) => {
+  // Whether this session's first main turn declared the tools again: the desktop app can drop the last of several
+  // registered in a row at session start (seen 2026-12-11, three of four kept), while the same calls later all land.
+  let toolsRedeclared = false
   setBranding(brandingOf(options.teamName))
   // An explicit `language` is known now; `auto` waits for the first hook that has the engine to read the environment with.
   beginLanguage(options.language)
@@ -159,14 +168,8 @@ export const register: Register = (on, options) => {
       description: t('command.description'),
       argumentHint: '[rules [off | slim [yes]] | update | ledger]',
     })
-    // The packs the model can list and edit itself, the pane's own; behind ToolSearch, so it costs no prompt until used.
-    await quietly($.tool.register(PACK_TOOL_SPEC))
-    // The team board: short notes between Claude and its running agents, served below like the packs.
-    await quietly($.tool.register(BOARD_TOOL_SPEC))
-    // The handover for the next conversation in this project; behind ToolSearch like the packs, served below.
-    await quietly($.tool.register(HANDOVER_TOOL_SPEC))
-    // The plan's usage for the model, on request: behind ToolSearch, so nothing rides on every prompt.
-    await quietly($.tool.register(USAGE_TOOL_SPEC))
+    await declareTools($)
+    toolsRedeclared = false
     // Open unless the person hid it with /agent-team, a choice kept across sessions.
     const wasHidden = await $.store.get(OPEN_KEY).then(
       v => v === false,
@@ -941,6 +944,10 @@ export const register: Register = (on, options) => {
     if (e.text.includes('<task-notification>')) await onNotice($, e.text, 'turn.start', e.agentId)
     await quietly(noteTurnStart($, e.text, e.agentId))
     const at = await $.clock.now()
+    if (e.agentId === undefined && !toolsRedeclared) {
+      toolsRedeclared = true
+      await declareTools($)
+    }
     if (e.agentId === undefined) {
       await quietly(
         update($, team, t => ({
