@@ -66,16 +66,16 @@ test('before any measurement the usage tool says there are no figures yet instea
 test("the first main turn declares the kit's tools again, once, so one dropped at session start comes back", async ($, on) => {
   const world = boot(on)
   await start($)
-  const names = ['skill_packs', 'team_board', 'handover', 'usage']
+  const names = ['skill_packs', 'handover', 'usage']
   const count = (name: string): number => world.tools.filter(one => one.name === name).length
-  expect(names.map(count)).toEqual([1, 1, 1, 1])
+  expect(names.map(count)).toEqual([1, 1, 1])
 
   await $.turn.start({ text: 'an agent turn', turnId: 'a-1', agentId: 'a1' } as never)
-  expect(names.map(count)).toEqual([1, 1, 1, 1])
+  expect(names.map(count)).toEqual([1, 1, 1])
 
   await $.turn.start({ text: 'first', turnId: 'main-1' } as never)
-  expect(names.map(count)).toEqual([2, 2, 2, 2])
+  expect(names.map(count)).toEqual([2, 2, 2])
 
   await $.turn.start({ text: 'second', turnId: 'main-2' } as never)
-  expect(names.map(count)).toEqual([2, 2, 2, 2])
+  expect(names.map(count)).toEqual([2, 2, 2])
 })

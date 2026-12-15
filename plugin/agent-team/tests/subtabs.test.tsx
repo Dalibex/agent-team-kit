@@ -36,7 +36,6 @@ const send = async ($: Engine, to: string, message: string): Promise<string[]> =
   ((await $.tool.call({ tool: 'SendMessage', to, message } as never)) as { context?: string[] }).context ?? []
 const ask = ($: Engine, id: string) =>
   $.turn.complete({ answer: 'QUESTIONS:\n1. Which file?', durationMs: 1000, isAborted: false, turnId: `q-${id}`, agentId: id, reason: 'answer' } as never)
-const post = ($: Engine, text: string) => $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text } as never)
 
 const row = (more: Partial<AgentRow>): AgentRow => ({
   id: 'a1',
@@ -140,18 +139,6 @@ test('a role sub-tab shows its header and only its rows; Claude shows its own ro
   expect(await has($, /^Claude · 0 turns · 0 tokens$/)).toBe(true)
   expect(await find($, { type: 'Button', key: 'main-row-x' })).toBeDefined()
   expect(await find($, { type: 'Button', key: 'agent-i1-x' })).toBeUndefined()
-})
-
-test('All ends with the last five board notes, author and text one line each', { options: { language: 'en' } }, async ($, on) => {
-  boot(on, { env: ENGLISH })
-  await startIn($)
-  expect(await has($, /^Recent board notes$/)).toBe(true)
-  expect(await has($, /^No notes on the board yet\.$/)).toBe(true)
-  for (let i = 1; i <= 6; i += 1) await post($, `note ${i}`)
-  expect(await has($, /^claude: note 1$/)).toBe(false)
-  for (let i = 2; i <= 6; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(true)
-  await press($, 'sub-team-tester')
-  expect(await has($, /^Recent board notes$/)).toBe(false)
 })
 
 // ------------------------------------------------------------ the Project card

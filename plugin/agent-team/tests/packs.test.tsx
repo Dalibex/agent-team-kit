@@ -591,7 +591,7 @@ test('a pack offers each skill with its description, cut on a word, or its bare 
   expect(line).toContain(
     `- "UrbanPulse":\n  - "urbanpulse-dev:urbanpulse-dev": Working guide for the UrbanPulse project.\n  - "code-review": ${cut}\n  - "bare"\n`,
   )
-  expect(line).toContain('whose description fits the request and that are not loaded yet in this conversation')
+  expect(line).toContain('whose description fits it and that are not loaded yet in this conversation')
   expect(line).not.toContain('when in doubt')
   expect(line).toContain('When you brief a subagent, name the ones that fit its task.')
 })

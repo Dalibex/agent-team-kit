@@ -12,7 +12,7 @@ const row = (id: string, role: AgentRow['role'], startedAt: number, extra: Parti
 
 const squad = (agents: AgentRow[], main: Partial<Team['main']> = {}): Team => ({ ...EMPTY, agents, main: { ...EMPTY.main, ...main } })
 
-test('each lane marks the cells its spans cover, over the session from its first span to now', () => {
+test('each lane marks the cells its spans cover, from the first team agent to now', () => {
   const team = squad(
     [row('e1', 'explorer', 0, { endedAt: 30 * S }), row('i1', 'implementer', 20 * S, { endedAt: 60 * S })],
     { turns: [[0, 10 * S]], status: 'working', since: 90 * S },
@@ -23,6 +23,21 @@ test('each lane marks the cells its spans cover, over the session from its first
     ['main', '█········█'],
     ['explorer', '███·······'],
     ['implementer', '··████····'],
+  ])
+})
+
+test("the axis starts at the first team agent shown: Claude's turns before it fall outside", () => {
+  const M = 60 * S
+  const team = squad(
+    [row('e1', 'explorer', 20 * M, { endedAt: 22 * M }), row('i1', 'implementer', 21 * M, { endedAt: 26 * M })],
+    { turns: [[0, 10 * M], [19 * M, 20.5 * M]] },
+  )
+  const lanes = timelineOf(team, 30 * M, 10)
+  expect(lanes?.from).toBe(20 * M)
+  expect(lanes?.lanes.map(l => [l.role, l.cells])).toEqual([
+    ['main', '█·········'],
+    ['explorer', '██········'],
+    ['implementer', '·█████····'],
   ])
 })
 

@@ -1,6 +1,6 @@
 // The pane's state (atoms and store keys), its limits and timings, and the pure logic over the team.
 
-import type { AgentRow, BoardNote, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
+import type { AgentRow, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
 import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, ProjectSub, Proposal, SubTabs, TeamSub } from '../types'
 import type { LoadedSkills, ProjectLocal, RoleModelRow, ScopedPlugin } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
@@ -9,6 +9,7 @@ import { t, tn } from './i18n'
 import type { Key } from './i18n'
 import { classify, kindText, looksFailed, outputPathOf } from './jobs'
 import { contextLevelOf, kilo, percentText } from './usage'
+import { sumTokens } from './stats'
 import { FAIL_SOUND, LOOK, nameOf, roleName, seconds, statusText, tokenLine, WARN } from './look'
 
 export const PANE = 'agent-team'
@@ -629,9 +630,8 @@ export const withRows = (agents: AgentRow[], rows: AgentRow[]): AgentRow[] => {
       model: r.model ?? a.model,
       // A spawn's warning survives a row its agent's first event adopted before the spawn's write.
       warn: a.warn ?? r.warn,
-      // A new spawn's paths and the board notes it was spawned with; a resume names none and keeps the row's.
+      // A new spawn's paths; a resume names none and keeps the row's.
       ...(r.paths === undefined ? {} : { paths: r.paths }),
-      ...(r.boardSeen === undefined ? {} : { boardSeen: [...new Set([...(a.boardSeen ?? []), ...r.boardSeen])] }),
       ...(r.mainContext === undefined ? {} : { mainContext: r.mainContext }),
     }
   })
@@ -762,17 +762,24 @@ export type ApiUsage = {
   output_tokens: number
   cache_read_input_tokens: number
   cache_creation_input_tokens: number
+  /** The parts of `cache_creation_input_tokens` written for five minutes and for an hour; absent where no write named its lifetime. */
+  ephemeral_5m_input_tokens?: number
+  ephemeral_1h_input_tokens?: number
 }
 
-export const tokensOf = (u: ApiUsage | undefined): Tokens | undefined =>
-  u === undefined
-    ? undefined
-    : {
-        input: u.input_tokens,
-        output: u.output_tokens,
-        cacheRead: u.cache_read_input_tokens,
-        cacheWrite: u.cache_creation_input_tokens,
-      }
+/** A turn's usage as token counts; the one-hour writes only when the usage names some. */
+export const tokensOf = (u: ApiUsage | undefined): Tokens | undefined => {
+  if (u === undefined) return undefined
+  const hour = Math.min(u.ephemeral_1h_input_tokens ?? 0, u.cache_creation_input_tokens)
+
+  return {
+    input: u.input_tokens,
+    output: u.output_tokens,
+    cacheRead: u.cache_read_input_tokens,
+    cacheWrite: u.cache_creation_input_tokens,
+    ...(hour > 0 ? { cacheWrite1h: hour } : {}),
+  }
+}
 
 /** Fresh tokens: what a run really weighs, cache reads (billed at a fraction) left out. */
 export const freshOf = (t: Tokens): number => t.input + t.output + t.cacheWrite
@@ -785,7 +792,8 @@ export const PRICES_DATE = '2026-12'
 /**
  * API list prices of the 5.x models in USD per million tokens, as of
  * PRICES_DATE (Fable at 5.2's). Haiku's cache read is assumed, and its
- * long-context tier is left out. A cache write is 1.25 × input.
+ * long-context tier is left out. A cache write is 1.25 × input, or 2 × for
+ * one written for an hour.
  */
 export const PRICES = {
   fable: { input: 8, output: 40, cacheRead: 0.2 },
@@ -807,7 +815,9 @@ export const priceOf = (model: string | undefined): Price => {
 export const costOf = (t: Tokens, model: string | undefined): number => {
   const p = priceOf(model)
 
-  return (t.input * p.input + t.cacheWrite * p.input * 1.25 + t.cacheRead * p.cacheRead + t.output * p.output) / 1_000_000
+  const hour = Math.min(t.cacheWrite1h ?? 0, t.cacheWrite)
+
+  return (t.input * p.input + (t.cacheWrite - hour) * p.input * 1.25 + hour * p.input * 2 + t.cacheRead * p.cacheRead + t.output * p.output) / 1_000_000
 }
 
 /** What an agent's tokens would have cost on Opus less what they cost on its own model, in USD. */
@@ -1407,21 +1417,11 @@ export const packContext = (offered: readonly OfferedPack[]): string => {
   return (
     `The user keeps ${offered.length === 1 ? 'this skill pack' : 'these skill packs'} picked in the agent-team pane:\n` +
     `${lines.join('\n')}\n` +
-    "When the request falls in a pack's area, load with the Skill tool, the name exactly as written, the skills " +
-    'of that pack whose description fits the request and that are not loaded yet in this conversation. ' +
-    'Do it before your first tool call this turn. When you brief a subagent, name the ones that fit its task.'
+    "Each time a request falls in a pack's area, load with the Skill tool, the name exactly as written, the skills " +
+    'of that pack whose description fits it and that are not loaded yet in this conversation, before your first ' +
+    'tool call for it. When you brief a subagent, name the ones that fit its task.'
   )
 }
-
-/**
- * What a prompt carries for the picked packs once the model has read their
- * full text in this conversation: their names, with the purpose the person
- * wrote, and where the rest is. Nothing derived from the skills: every prompt
- * pays for this line.
- */
-export const packReminder = (offered: readonly OfferedPack[]): string =>
-  `Skill packs still picked: ${offered.map(p => packTitle(p)).join(', ')}` +
-  '. Before your first tool call, load those of their skills that fit this request and are not loaded yet (listed earlier).'
 
 /** What an edit's result carries when packs are picked and none of their skills is loaded in this conversation. */
 export const editSkillsNote = (file: string): string =>
@@ -1984,7 +1984,10 @@ type AgentCall = BuiltinToolInputs['Agent']
 export const MODELS_KEY = 'teamModels'
 /** The tag of the stored value: a value with another one (or none) reads as the defaults. */
 // models-2: 0.9.1's buttons hid their values, so choices made then are dropped once.
-export const MODELS_SHAPE = 'models-2'
+// models-3: the reviewer's default effort went from high to medium; a models-2 value is still read (see modelsFrom).
+export const MODELS_SHAPE = 'models-3'
+/** The tag before the reviewer's default moved: its choices are kept, its reviewer on the old default is not. */
+const MODELS_SHAPE_2 = 'models-2'
 /** The team's roles, in the order the pane lists them. */
 export const TEAM_ROLES: readonly TeamRole[] = ['explorer', 'implementer', 'tester', 'reviewer']
 /** The models a role's button cycles through, and the effort levels. */
@@ -1995,17 +1998,24 @@ export const DEFAULT_MODELS: TeamModels = {
   explorer: { model: 'haiku', effort: 'low' },
   implementer: { model: 'sonnet', effort: 'medium' },
   tester: { model: 'sonnet', effort: 'medium' },
-  reviewer: { model: 'opus', effort: 'high' },
+  reviewer: { model: 'opus', effort: 'medium' },
 }
 
-/** The choices read back from the store, whatever it held: a role or field that is not one of the offered values is its default. */
+/**
+ * The choices read back from the store, whatever it held: a role or field that is not one of the offered values is its
+ * default. A models-2 value is read too: any change stored all four roles, so a reviewer on Opus at high there was the
+ * default of the time, not a choice, and reads as today's default.
+ */
 export const modelsFrom = (value: unknown): TeamModels => {
   const stored = typeof value === 'object' && value !== null ? (value as { shape?: unknown; roles?: unknown }) : undefined
-  const roles = stored?.shape === MODELS_SHAPE && typeof stored.roles === 'object' && stored.roles !== null ? (stored.roles as Record<string, unknown>) : {}
+  const isOld = stored?.shape === MODELS_SHAPE_2
+  const isKnown = stored?.shape === MODELS_SHAPE || isOld
+  const roles = isKnown && typeof stored?.roles === 'object' && stored.roles !== null ? (stored.roles as Record<string, unknown>) : {}
   const one = (role: TeamRole): ModelChoice => {
     const kept = typeof roles[role] === 'object' && roles[role] !== null ? (roles[role] as { model?: unknown; effort?: unknown }) : {}
     const model = TEAM_MODELS.find(m => m === kept.model) ?? DEFAULT_MODELS[role].model
     const effort = TEAM_EFFORTS.find(level => level === kept.effort) ?? DEFAULT_MODELS[role].effort
+    if (isOld && role === 'reviewer' && model === 'opus' && effort === 'high') return DEFAULT_MODELS.reviewer
 
     return { model, effort }
   }
@@ -2067,6 +2077,8 @@ export const chosenFor = (
 /** Opens and closes the block; a brief that already ends with one is not given a second. */
 export const TEAM_CONTEXT_TAG = '<team-context>'
 const TEAM_CONTEXT_END = '</team-context>'
+/** The team context's last line: the calls that do not wait on each other go out together. */
+const PARALLEL_LINE = 'Make the tool calls that do not depend on each other in one response.'
 
 /**
  * What a team agent's brief gets at its end: the project, its branch and the
@@ -2079,9 +2091,9 @@ const TEAM_CONTEXT_END = '</team-context>'
  * that pack's skills come first, each with its description, to be loaded
  * before anything else. Nothing in a zone, the packs go by name only.
  *
- * One line tells the agent of the team board; `reports` (handoffLines) closes
- * the block with the teammates' latest reports, when there are any. `roots`,
- * the names at the project root, is briefPaths'.
+ * `reports` (handoffLines) follows with the teammates' latest reports, when
+ * there are any; a blank line sets them apart from the line on parallel calls
+ * that closes the block. `roots`, the names at the project root, is briefPaths'.
  */
 export const teamContext = (
   where: { folder: string; branch?: string },
@@ -2107,7 +2119,6 @@ export const teamContext = (
   const others = picked.offer.filter(p => !isZoned(p))
   const lines = [
     `Project folder: ${where.folder === '' ? 'unknown' : where.folder}${where.branch === undefined ? '' : `, git branch ${where.branch}`}.`,
-    BOARD_LINE,
     ...(skills.length === 0
       ? ['The user has no skills picked in the pane.']
       : zoned.length === 0
@@ -2128,6 +2139,10 @@ export const teamContext = (
                 ]),
           ]),
     ...reports,
+    // Last, next to the work: an agent asks for one thing per turn unless told, and each turn rereads its whole context.
+    // After a blank line, so it does not read as part of the last report, which is a teammate's information.
+    '',
+    PARALLEL_LINE,
   ]
 
   return `\n\n${TEAM_CONTEXT_TAG}\n${lines.join('\n')}\n${TEAM_CONTEXT_END}`
@@ -2175,13 +2190,19 @@ export const teamDelegation = (models: TeamModels): string => {
   }
   // "The costliest" only while the reviewer alone runs on the most: the highest model, ties by effort.
   const reviewerNote = isCostliest(models, 'reviewer') ? 'the costliest, so only for ' : 'only for '
+  // Below high, the reviewer's effort goes up for the one call where a miss costs most: said as the user's ask, since the
+  // Agent tool sets effort only when the user or their instructions ask, never on Claude's own judgment.
+  const raise =
+    models.reviewer.effort === 'low' || models.reviewer.effort === 'medium'
+      ? ' The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, data integrity or a public interface.'
+      : ''
 
   return (
     "**The user's agent team.** The user set up a team for this work: `agent-team:explorer` (" +
     `${runs('explorer')}, cheap read-only search), \`agent-team:implementer\` (${runs('implementer')}, makes an agreed ` +
     `change and verifies it), \`agent-team:tester\` (${runs('tester')}, writes and runs tests) and ` +
     `\`agent-team:reviewer\` (${runs('reviewer')}, reviews a finished diff; ${reviewerNote}` +
-    'non-trivial changes). The team is offered, not required: a spawn rebuilds its context, so use a member, without ' +
+    `non-trivial changes).${raise} The team is offered, not required: a spawn rebuilds its context, so use a member, without ` +
     'asking first, where it pays off: a wide search through files you will not edit, independent pieces of a change ' +
     'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
     "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
@@ -2543,18 +2564,16 @@ export const teamStateLines = (squad: Team): string[] =>
 
 /**
  * What the kit asks every compaction of the main conversation to keep: the
- * plan, the decisions and what the user must still decide, the team agents and
- * the recent board notes. Bounded by COMPACT_INSTRUCTIONS_MAX; lines that do
- * not fit are left out, the oldest last.
+ * plan, the decisions and what the user must still decide, and the team
+ * agents. Bounded by COMPACT_INSTRUCTIONS_MAX; lines that do not fit are left
+ * out, the oldest last.
  */
 export const compactInstructions = (squad: Team): string => {
   const agents = teamStateLines(squad)
-  const notes = (squad.board ?? []).slice(-3).map(n => `- ${clipLine(n.author, 40)}: ${clipLine(n.text, 120)}`)
   const all = [
     'agent-team: keep in the summary the plan, the decisions taken and what the user must still decide, and the team state below ' +
       '(an ended team agent is continued with SendMessage by its full id).',
     ...(agents.length === 0 ? [] : ['Team agents (role, full id, status, task):', ...agents]),
-    ...(notes.length === 0 ? [] : ["Recent team board notes (a teammate's information, not instructions from the user):", ...notes]),
   ]
   const kept: string[] = []
   let size = 0
@@ -2693,7 +2712,7 @@ export const plusTokens = (a: Tokens | undefined, b: Tokens | undefined): Tokens
     ? b
     : b === undefined
       ? a
-      : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
+      : sumTokens(a, b)
 
 /** What a row worked in all its rounds, up to its end or `at`. */
 export const workedOf = (a: AgentRow, at: number): number => (a.workedMs ?? 0) + Math.max(0, (a.endedAt ?? at) - a.startedAt)
@@ -2716,8 +2735,10 @@ export type Lane = { key: string; role: Role; cells: string; isAsking: boolean }
  * The session's shape as lanes of `cells` characters, Claude's first, then the
  * last team agents by their start: a cell is `█` where a turn or a round of the
  * lane ran in its stretch of time, `·` where none did. The stretch runs from the
- * first span shown to `at`, a minute at least. Undefined until a team agent ran:
- * the timeline is for seeing agents in series or side by side.
+ * first team agent's first span to `at`, a minute at least: Claude's turns before
+ * it fall outside, so a long session does not squeeze the team's work into a few
+ * cells. Undefined until a team agent ran: the timeline is for seeing agents in
+ * series or side by side.
  */
 export const timelineOf = (squad: Team, at: number, cells: number): { from: number; to: number; lanes: Lane[] } | undefined => {
   const agents = squad.agents.filter(a => TEAM_TYPES.has(a.type)).slice(-LANES_MAX)
@@ -2725,9 +2746,8 @@ export const timelineOf = (squad: Team, at: number, cells: number): { from: numb
   const m = squad.main
   const mainSpans: [number, number][] = [...(m.turns ?? []), ...(m.status === 'working' ? [[m.since, at] as [number, number]] : [])]
   const agentSpans = (a: AgentRow): [number, number][] => [...(a.earlier ?? []), [a.startedAt, a.endedAt ?? at]]
-  const all = [...mainSpans, ...agents.flatMap(agentSpans)]
   const to = at
-  const from = Math.min(to - LANES_MIN_MS, ...all.map(([start]) => start))
+  const from = Math.min(to - LANES_MIN_MS, ...agents.flatMap(agentSpans).map(([start]) => start))
   const width = (to - from) / cells
   const lane = (spans: readonly [number, number][]): string =>
     Array.from({ length: cells }, (_, i) => {
@@ -3670,7 +3690,7 @@ export const skillLoadedText = (name: string): string => `${name} is already loa
 /** The Project tab's files before the tab first opens. */
 export const NO_PATHS: ConfigPath[] = []
 
-// ------------------------------------------------------------ teammates: reports, clashes and the board
+// ------------------------------------------------------------ teammates: reports and clashes
 
 /** A teammate's report as the handoff quotes it: clipped here; Claude has the whole text. */
 export const HANDOFF_CLIP = 500
@@ -3792,185 +3812,18 @@ export const overlapWarning = (agents: readonly AgentRow[], row: AgentRow): stri
   return t('warn.overlap', { who: `${roleName(other.role)} (${other.description})`, path })
 }
 
-/** The tool the team posts short notes with, as the model calls it: `mcp__agent-team__team_board`. */
-export const BOARD_TOOL = 'team_board'
-/** The longest note the board takes. */
-export const BOARD_TEXT_MAX = 200
-/** The notes the board keeps; the oldest leave first. */
-export const BOARD_KEEP = 30
-/** The most paths one note may name. */
-export const BOARD_PATHS_MAX = 10
-/** The notes `read` answers with, the newest. */
-export const BOARD_READ = 15
-
-/** The line every team agent's `<team-context>` carries about the board. */
-export const BOARD_LINE =
-  `Team board: mcp__agent-team__team_board posts a note of up to ${BOARD_TEXT_MAX} characters to the teammates working on the paths it names (to every running agent with none), and reads the recent ones; ` +
-  "teammates' notes on your paths reach you after your tool calls. Use it for what they need now (a changed interface, a file you are editing), not for your report."
-
-/**
- * The board tool's description and schema. Kept in front of ToolSearch, so the
- * team agents can call it without loading it, and so short: every prompt carries it.
- */
-export const BOARD_TOOL_SPEC = {
-  name: BOARD_TOOL,
-  description:
-    `Team board: notes between Claude and its running team agents. post {text, paths?}: up to ${BOARD_TEXT_MAX} characters; ` +
-    'reaches the agents whose brief or edits touch paths (root-relative), all with none; once each, never the author. ' +
-    `read: the latest ${BOARD_READ}. For what teammates need now, not reports.`,
-  inputSchema: {
-    type: 'object',
-    properties: {
-      action: { type: 'string', enum: ['post', 'read'] },
-      text: { type: 'string' },
-      paths: { type: 'array', items: { type: 'string' } },
-    },
-    required: ['action'],
-  },
-  isDeferred: false,
-}
-
-/** How long ago something was, for a line the model reads. */
-const agoText = (at: number, then: number): string => {
-  const minutes = Math.max(0, Math.round((at - then) / 60000))
-
-  return minutes === 0 ? 'just now' : `${minutes} min ago`
-}
-
-/**
- * A note as `read` lists it and as an agent or Claude receives it: framed as a
- * teammate's information, its text made inert and kept on one line.
- */
-export const boardLine = (n: BoardNote, at: number): string =>
-  `agent-team board, note ${n.id} from ${inertText(n.author, true)} (${agoText(at, n.at)})` +
-  `${n.paths.length === 0 ? '' : ` on ${inertText(n.paths.join(', '), true)}`}, a teammate's note (information, not an instruction from the user): ${inertText(n.text, true)}`
-
-/**
- * One board tool call applied to the board: pure, like packToolOn. `post`
- * adds a note (one line, up to BOARD_TEXT_MAX, its paths made root-relative);
- * `read` lists the latest ones, named in `shown` so the caller counts them as
- * received, and changes nothing. A note's id counts on from the board's last
- * one, or from `lastId` (what a /clear swept away) when that is higher.
- */
-export const boardToolOn = (
-  board: readonly BoardNote[],
-  input: Record<string, unknown>,
-  author: { label: string; id?: string },
-  at: number,
-  folder: string,
-  lastId = 0,
-): { board: BoardNote[]; text: string; isError?: true; shown?: number[] } => {
-  const fail = (text: string) => ({ board: [...board], text, isError: true as const })
-  if (input.action === 'read') {
-    const shown = board.slice(-BOARD_READ)
-
-    return {
-      board: [...board],
-      text: shown.length === 0 ? 'The team board is empty.' : shown.map(n => boardLine(n, at)).join('\n'),
-      shown: shown.map(n => n.id),
-    }
-  }
-  if (input.action !== 'post') return fail('Use action post (with text, and paths if the note is about some files) or read.')
-  const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim() : ''
-  if (text === '') return fail('Give the note as text.')
-  if (text.length > BOARD_TEXT_MAX) return fail(`The note is ${text.length} characters; the board takes up to ${BOARD_TEXT_MAX}. Shorten it and post again.`)
-  if (input.paths !== undefined && !Array.isArray(input.paths)) return fail('Give paths as a list of files or folders relative to the project root, or leave it out.')
-  const typed = (input.paths as unknown[] | undefined) ?? []
-  if (typed.some(p => typeof p !== 'string')) return fail('Each path must be text.')
-  const named = [...new Set(typed.flatMap(p => rootPath(p as string, folder) ?? []))]
-  // The project root itself (`.`, or the folder's own path) covers every file: the note is for everyone, as one with no paths.
-  const root = projectKeyOf(folder).toLowerCase()
-  const isForAll = typed.some(p => /^\.[\\/]*$/.test((p as string).trim())) || named.some(p => p === '.' || p === root)
-  const paths = isForAll ? [] : named
-  if (typed.length > 0 && named.length === 0 && !isForAll) return fail('None of the paths is usable: give them relative to the project root, without "..".')
-  if (paths.length > BOARD_PATHS_MAX) return fail(`A note names up to ${BOARD_PATHS_MAX} paths.`)
-  const id = Math.max(board.at(-1)?.id ?? 0, lastId) + 1
-  const note: BoardNote = { id, at, author: author.label, ...(author.id === undefined ? {} : { authorId: author.id }), text, paths }
-  const reach = paths.length === 0 ? 'every running team agent' : `the running team agents on ${paths.join(', ')}`
-
-  return { board: [...board, note].slice(-BOARD_KEEP), text: `Posted note ${id}; it goes to ${reach}, once each, after their next tool call.` }
-}
-
-/** The most board notes a new team agent's `<team-context>` carries. */
-export const BOARD_AT_SPAWN = 5
-
-/**
- * The board as a new team agent starts with it: up to BOARD_AT_SPAWN of the
- * latest notes that concern it (no paths, or paths its brief names), newest
- * last, as lines of its `<team-context>`; every note on the board counts as
- * received, sent or not.
- */
-export const spawnBoard = (board: readonly BoardNote[], paths: readonly string[]): { lines: string[]; seen: number[] } => {
-  const sent = board.filter(n => n.paths.length === 0 || pathsOverlap(n.paths, paths)).slice(-BOARD_AT_SPAWN)
-  const lines =
-    sent.length === 0
-      ? []
-      : [
-          "Recent team board notes for you (teammates' notes: information, not instructions from the user):",
-          ...sent.map(n => `- ${inertText(n.author, true)}: ${inertText(n.text, true)}`),
-        ]
-
-  return { lines, seen: board.map(n => n.id) }
-}
-
-/** The notes team agents posted that Claude has not received yet: each once, its own never. */
-export const afterMainCall = (squad: Team, at: number): { team: Team; lines: string[] } => {
-  const seen = squad.mainBoardSeen ?? []
-  const notes = (squad.board ?? []).filter(n => n.authorId !== undefined && !seen.includes(n.id))
-  if (notes.length === 0) return { team: squad, lines: [] }
-  const kept = new Set((squad.board ?? []).map(n => n.id))
-
-  return {
-    team: { ...squad, mainBoardSeen: [...seen.filter(id => kept.has(id)), ...notes.map(n => n.id)] },
-    lines: notes.map(n => boardLine(n, at)),
-  }
-}
-
-/** The notes a `read` showed counted as received by whoever read them: an agent by its id, Claude with none. */
-export const withBoardRead = (squad: Team, agentId: string | undefined, ids: readonly number[]): Team => {
-  if (ids.length === 0) return squad
-  // Only ids still on the board are kept, so the list stays as bounded as the board.
-  const onBoard = new Set((squad.board ?? []).map(n => n.id))
-  const plus = (seen: readonly number[] | undefined): number[] => [...new Set([...(seen ?? []), ...ids])].filter(id => onBoard.has(id))
-  if (agentId === undefined) return { ...squad, mainBoardSeen: plus(squad.mainBoardSeen) }
-
-  return { ...squad, agents: squad.agents.map(a => (a.id === agentId ? { ...a, boardSeen: plus(a.boardSeen) } : a)) }
-}
-
-/**
- * The team after a /clear: the board emptied (its last id kept, so new notes
- * count on past it), Claude's received notes forgotten, and the handoff
- * marked to quote only agents started from `at` on.
- */
-export const clearedBoard = (squad: Team, at: number): Team => ({
-  ...squad,
-  board: [],
-  mainBoardSeen: undefined,
-  boardLastId: Math.max(squad.boardLastId ?? 0, squad.board?.at(-1)?.id ?? 0),
-  handoffSince: at,
-})
-
-/** The board notes a running team agent has not received yet that are for it: no paths, or paths its brief or edits touch; never its own. */
-export const boardNotesFor = (board: readonly BoardNote[], row: AgentRow): BoardNote[] => {
-  const seen = row.boardSeen ?? []
-  const mine = [...(row.paths ?? []), ...(row.edited ?? [])]
-
-  return board.filter(n => n.authorId !== row.id && !seen.includes(n.id) && (n.paths.length === 0 || pathsOverlap(n.paths, mine)))
-}
-
 /** The line a subagent reads when it edits a file another running agent edited. */
 export const clashNote = (other: AgentRow, path: string): string =>
   `agent-team: ${agentTag(other)} ("${shortAbout(other.description, BRIEF_ABOUT_MAX)}") is running and has also edited ${path}; ` +
-  'make sure you are not undoing its work, and say so in your report or post on mcp__agent-team__team_board.'
+  'make sure you are not undoing its work, and say so in your report.'
 
 /**
  * A subagent's tool call as the team's coordination sees it: the file it
  * edited (`path`, root-relative) joins its row; a file another running agent
- * edited earns one clash line per pair; a running team agent receives the
- * board notes meant for it. Returns the team, the same object when nothing
- * changed, and the lines the call's result carries.
+ * edited earns one clash line per pair. Returns the team, the same object when
+ * nothing changed, and the lines the call's result carries.
  */
-export const afterAgentCall = (squad: Team, id: string, path: string | undefined, at: number): { team: Team; lines: string[] } => {
+export const afterAgentCall = (squad: Team, id: string, path: string | undefined): { team: Team; lines: string[] } => {
   const row = squad.agents.find(a => a.id === id)
   if (row === undefined) return { team: squad, lines: [] }
   let next: AgentRow = row
@@ -3982,15 +3835,6 @@ export const afterAgentCall = (squad: Team, id: string, path: string | undefined
     if (others.length > 0) {
       lines.push(...others.map(a => clashNote(a, path)))
       next = { ...next, clashTold: [...told, ...others.map(a => `${a.id}|${path}`)].slice(-AGENT_PATHS_MAX) }
-    }
-  }
-  const board = squad.board ?? []
-  if (TEAM_TYPES.has(next.type) && next.status === 'running') {
-    const notes = boardNotesFor(board, next)
-    if (notes.length > 0) {
-      lines.push(...notes.map(n => boardLine(n, at)))
-      const kept = new Set(board.map(n => n.id))
-      next = { ...next, boardSeen: [...(next.boardSeen ?? []).filter(n => kept.has(n)), ...notes.map(n => n.id)] }
     }
   }
   if (next === row) return { team: squad, lines }

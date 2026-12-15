@@ -42,7 +42,8 @@ test("a team agent's brief ends with the session's folder as it is, its branch a
   expect(brief).toContain('<team-context>')
   expect(brief).toContain('Project folder: C:\\Repo, git branch feat/x.')
   expect(brief).toContain('only those this task needs):\n- "code-review"\n- "Web": frontend-design:frontend-design\n')
-  expect(brief.endsWith('</team-context>')).toBe(true)
+  // last, next to the work it is about: the calls that do not wait on each other go out together
+  expect(brief.endsWith('\n\nMake the tool calls that do not depend on each other in one response.\n</team-context>')).toBe(true)
 })
 
 test("a team agent's brief lists each loose pick with its description cut to about 80 characters, or bare without one, and the packs by name", async ($, on) => {

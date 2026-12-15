@@ -582,22 +582,20 @@ const PICKED = {
   armedByProject: { '/': { skills: [], packs: ['p1'], at: 1 } },
 }
 
-test('the packs go whole with the first prompt, then by name, and whole again when they change or after a compaction', async ($, on) => {
+test('the packs go whole with the first prompt, then not at all, and whole again when they change or after a compaction', async ($, on) => {
   const world = boot(on, { store: PICKED })
   world.commands = COMMANDS as never
   await start($)
   await ask($, 'uno')
   expect(world.submitted.at(-1)?.context?.[0]).toContain('  - "code-review": Reviews')
   await ask($, 'dos')
-  expect(world.submitted.at(-1)?.context).toEqual([
-    'Skill packs still picked: "Web". Before your first tool call, load those of their skills that fit this request and are not loaded yet (listed earlier).',
-  ])
-  // a skill taken out of the pack: the whole text again, then the short line
+  expect(world.submitted.at(-1)?.context).toEqual([])
+  // a skill taken out of the pack: the whole text again, then nothing
   await packTool($, { action: 'remove', pack: 'p1', skills: ['code-review'] })
   await ask($, 'tres')
   expect(world.submitted.at(-1)?.context?.[0]).toContain('  - "frontend-design:frontend-design": Design')
   await ask($, 'cuatro')
-  expect(world.submitted.at(-1)?.context?.[0]).toContain('Skill packs still picked')
+  expect(world.submitted.at(-1)?.context).toEqual([])
   // a description that changed counts too: the text, and so what was sent, differs
   const offered = { name: 'Web', skills: ['code-review'], about: { 'code-review': 'Reviews' } }
   expect(textHash(packContext([offered]))).not.toBe(textHash(packContext([{ ...offered, about: { 'code-review': 'Reviews, sharper' } }])))
@@ -605,7 +603,7 @@ test('the packs go whole with the first prompt, then by name, and whole again wh
   world.isCompacting = true
   await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
   await ask($, 'seis')
-  expect(world.submitted.at(-1)?.context?.[0]).toContain('When the request falls in a pack')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('Each time a request falls in a pack')
 })
 
 test('a /clear sends the packs whole again', async ($, on) => {
@@ -615,10 +613,10 @@ test('a /clear sends the packs whole again', async ($, on) => {
   await start($)
   await ask($, 'uno')
   await ask($, 'dos')
-  expect(world.submitted.at(-1)?.context?.[0]).toContain('Skill packs still picked')
+  expect(world.submitted.at(-1)?.context).toEqual([])
   await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
   await ask($, 'tres')
-  expect(world.submitted.at(-1)?.context?.[0]).toContain('When the request falls in a pack')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('Each time a request falls in a pack')
 })
 
 // ------------------------------------------------------------ the model is told when it works without the picked skills
@@ -694,6 +692,9 @@ test('a refused edit carries no note and leaves its line for the next call', asy
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([expect.stringContaining('editing /src/a.ts')])
 })
 
-test('the full pack note tells the model to load before its first tool call', () => {
-  expect(packContext([{ name: 'Web', skills: ['a'] }] as never)).toContain('Do it before your first tool call this turn.')
+test('the full pack note, sent once, tells the model to load before its first tool call for each request', () => {
+  const note = packContext([{ name: 'Web', skills: ['a'] }] as never)
+  expect(note).toContain("Each time a request falls in a pack's area")
+  expect(note).toContain('before your first tool call for it.')
+  expect(note).not.toContain('this turn')
 })

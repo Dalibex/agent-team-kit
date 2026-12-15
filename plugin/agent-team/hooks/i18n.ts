@@ -447,7 +447,9 @@ const en = {
   'usage.savings': 'Team savings (estimate)',
   'usage.savings.line': '≈ {percent} · ≈ {tokens} tokens · ≈ {usd} (est.)',
   'usage.savings.method':
-    'Estimate against the main loop doing it all on Opus: each agent repriced as Opus, plus the main context its calls did not carry (at the cache-read price, counted low), less the kit coordination; not counted: the always-loaded team_board schema; list prices of the 5.x models, {date}.',
+    'Estimate against the main loop doing it all on Opus: each agent repriced as Opus, plus the main context its calls did not carry (at the cache-read price, counted low), less the kit coordination; list prices of the 5.x models, {date}.',
+  'usage.measures':
+    "Claude Code's own measures: /usage (tokens by skill, subagent and plugin), /doctor prompt-audit (stale or conflicting instructions), /skill-doctor (what each skill costs).",
   'measure.title': 'Measurement',
   'measure.about': 'Each session end adds one line of figures (tokens, cost, team runs) to {file} on this computer. Nothing else is kept, nothing is sent.',
   'measure.on': 'Turn off',
@@ -479,8 +481,6 @@ const en = {
   'team.role.rounds.one': '{n} round',
   'team.role.rounds.other': '{n} rounds',
   'team.role.empty': 'No {role} runs this session.',
-  'team.board.title': 'Recent board notes',
-  'team.board.empty': 'No notes on the board yet.',
   'agent.view': 'View its conversation',
   'agent.copy': 'Copy report',
   'delegate.on': 'Delegate: yes',
@@ -1042,7 +1042,9 @@ const es: Record<Key, string> = {
   'usage.savings': 'Ahorro del equipo (estimado)',
   'usage.savings.line': '≈ {percent} · ≈ {tokens} tokens · ≈ {usd} (est.)',
   'usage.savings.method':
-    'Estimación frente a hacerlo todo en el bucle principal con Opus: cada agente repreciado como Opus, más el contexto principal que sus llamadas no arrastraron (a precio de lectura de caché, contado por lo bajo), menos la coordinación del kit; sin contar el esquema de team_board, siempre cargado; precios de lista de los modelos 5.x, {date}.',
+    'Estimación frente a hacerlo todo en el bucle principal con Opus: cada agente repreciado como Opus, más el contexto principal que sus llamadas no arrastraron (a precio de lectura de caché, contado por lo bajo), menos la coordinación del kit; precios de lista de los modelos 5.x, {date}.',
+  'usage.measures':
+    'Lo que mide el propio Claude Code: /usage (tokens por skill, subagente y plugin), /doctor prompt-audit (instrucciones viejas o en conflicto), /skill-doctor (lo que cuesta cada skill).',
   'measure.title': 'Medición',
   'measure.about': 'Al cerrar cada sesión se añade una línea de cifras (tokens, coste, agentes del equipo) a {file} en este ordenador. No se guarda nada más ni se envía nada.',
   'measure.on': 'Desactivar',
@@ -1073,8 +1075,6 @@ const es: Record<Key, string> = {
   'team.role.rounds.one': '{n} ronda',
   'team.role.rounds.other': '{n} rondas',
   'team.role.empty': 'Ninguna ejecución de {role} en esta sesión.',
-  'team.board.title': 'Notas recientes del tablero',
-  'team.board.empty': 'Aún no hay notas en el tablero.',
   'agent.view': 'Ver su conversación',
   'agent.copy': 'Copiar informe',
   'delegate.on': 'Delegar: sí',

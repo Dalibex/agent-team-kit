@@ -886,7 +886,7 @@ test('a fresh conversation (startup, clear, resume) forgets what was loaded and 
     await load()
     await ask($, 'uno')
     await ask($, 'dos')
-    expect(world.submitted.at(-1)?.context?.[0]).toContain('Skill packs still picked')
+    expect(world.submitted.at(-1)?.context).toEqual([])
     await fresh()
     expect(await load()).toBeUndefined()
     await ask($, 'tres')

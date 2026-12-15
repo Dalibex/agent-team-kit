@@ -5,12 +5,12 @@ import { ciPollMs } from './github'
 import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, readReviewDiff, readRoleRows, reviewBriefLines, usesOf, writeLedger } from './actions'
 import type { ReviewDiff } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
-import { agentCallNotes, mainCallNotes, runBoardTool, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { agentCallNotes, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { clearedBoard, spawnBoard, AGENT_PATHS_MAX, BOARD_TOOL_SPEC, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, packReminder, editSkillsNote, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, DEFAULT_REST_MIN, REST_KEY, restFrom, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { AGENT_PATHS_MAX, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, editSkillsNote, skillContext, textHash, withLoaded, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, DEFAULT_REST_MIN, REST_KEY, restFrom, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
 import { forgetLimit } from './actions'
@@ -54,6 +54,7 @@ const packsSent = atom({ plugin: 'agent-team', key: 'packsSent' } as const, '')
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, NO_IDS)
 const offSent = atom({ plugin: 'agent-team', key: 'offSent' } as const, '')
+const loadSent = atom({ plugin: 'agent-team', key: 'loadSent' } as const, '')
 const skillKinds = atom({ plugin: 'agent-team', key: 'skillKinds' } as const, NO_KINDS)
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
 const compact = atom({ plugin: 'agent-team', key: 'compact' } as const, NO_COMPACT)
@@ -141,10 +142,18 @@ function logLedger($: EngineInterface, sessionId: string | undefined, remainingM
   return run
 }
 
+// What the prompts carried once per conversation (the picked skills, the packs, the plugins that are off), forgotten
+// when the conversation no longer holds it: the next prompt carries it again.
+const forgetSent = async ($: EngineInterface): Promise<void> => {
+  await quietly(update($, packsSent, () => ''))
+  await quietly(update($, offSent, () => ''))
+  await quietly(update($, loadSent, () => ''))
+}
+
 // The kit's tools, each behind ToolSearch, so none costs a prompt until used: the packs the model can list and edit,
-// the team board between Claude and its running agents, the handover for the next conversation, the plan's usage.
+// the handover for the next conversation, the plan's usage.
 const declareTools = async ($: EngineInterface): Promise<void> => {
-  for (const spec of [PACK_TOOL_SPEC, BOARD_TOOL_SPEC, HANDOVER_TOOL_SPEC, USAGE_TOOL_SPEC]) await quietly($.tool.register(spec))
+  for (const spec of [PACK_TOOL_SPEC, HANDOVER_TOOL_SPEC, USAGE_TOOL_SPEC]) await quietly($.tool.register(spec))
 }
 
 export const register: Register = (on, options) => {
@@ -317,10 +326,10 @@ export const register: Register = (on, options) => {
     // After a /clear nobody waits for answers in the new conversation.
     // ...and the skills it had loaded are gone with the old one.
     if (e.reason === 'clear') await quietly(update($, team, t => ({ ...t, agents: withoutQuestions(t.agents) })))
-    // ...and the old topic's board notes and reports stay with it: the board is emptied and the handoff starts over.
+    // ...and the old topic's reports stay with it: the handoff starts over.
     if (e.reason === 'clear') {
       const at = await $.clock.now()
-      await quietly(update($, team, t => clearedBoard(t, at)))
+      await quietly(update($, team, t => ({ ...t, handoffSince: at })))
     }
     // ...and the new session it offered has begun; a resume leaves for another conversation, the offer with it.
     if (e.reason === 'clear' || e.reason === 'resume') {
@@ -329,16 +338,15 @@ export const register: Register = (on, options) => {
     }
     if (e.reason === 'clear' || e.reason === 'resume') {
       await quietly(update($, team, t => ({ ...t, loaded: undefined })))
-      await quietly(update($, packsSent, () => ''))
-      await quietly(update($, offSent, () => ''))
+      await forgetSent($)
     }
 
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // The skills picked in the slots ride along with every prompt the person
-  // sends while they stay picked: the model reads which to have loaded, the
-  // person's text stays as typed. The line under the drawing shows them.
+  // The skills picked in the slots ride along with the person's next prompt,
+  // and again once they change or the context is compacted: the model reads
+  // which to have loaded, the person's text stays as typed. The line under the drawing shows them.
   on('prompt.submit', async ($, e, next) => {
     await settleLanguage($, options.language)
     // This plugin's own send of the setup prompt (no prompt box) is recorded, though it is not the person's origin.
@@ -392,27 +400,44 @@ export const register: Register = (on, options) => {
     const packSkills = [...new Set(packList.flatMap(p => (p !== null && packIds.includes(p.id) ? p.skills : [])))]
     const offPicked = packSkills.filter(n => seen.off.some(o => o.skills.includes(n)))
     const hiddenPicked = packSkills.filter(n => hidden.includes(n))
-    // The packs' whole text, descriptions and all, is read once per conversation and again when it changes;
-    // the prompts between carry their names alone.
+    // The picked skills, the packs' whole text and the plugins that are off are each read once per conversation
+    // and again when they change; the prompts between carry none of them: what was said stays in the history.
     const packText = [
       ...(picked.offer.length === 0 ? [] : [packContext(picked.offer)]),
       ...(offPicked.length === 0 ? [] : [offSkillsNote(offPicked)]),
       ...(hiddenPicked.length === 0 ? [] : [hiddenSkillsNote(hiddenPicked)]),
     ].join('\n')
-    const sent = await read($, packsSent)
-    const packLine =
-      packText === '' ? [] : textHash(packText) !== sent ? [packText] : picked.offer.length > 0 ? [packReminder(picked.offer)] : []
-    if (packText === '' ? sent !== '' : textHash(packText) !== sent) await quietly(update($, packsSent, () => (packText === '' ? '' : textHash(packText))))
-    // The plugins that are off here, by name: once per conversation and again when they change.
+    const hashOf = (text: string): string => (text === '' ? '' : textHash(text))
+    const packHash = hashOf(packText)
+    const packWas = await read($, packsSent)
+    const packLine = packText === '' || packHash === packWas ? [] : [packText]
     const offText = offPluginsNote(seen) ?? ''
+    const offHash = hashOf(offText)
     const offWas = await read($, offSent)
-    const offLine = offText === '' || textHash(offText) === offWas ? [] : [offText]
-    if ((offText === '' ? '' : textHash(offText)) !== offWas) await quietly(update($, offSent, () => (offText === '' ? '' : textHash(offText))))
-    const lines = [...notes, ...(picked.load.length > 0 ? [skillContext(picked.load)] : []), ...packLine, ...offLine]
-    if (lines.length === 0) return pass(e)
-    await quietly(noteCoordination($, lines))
+    const offLine = offText === '' || offHash === offWas ? [] : [offText]
+    const loadText = picked.load.length > 0 ? skillContext(picked.load) : ''
+    const loadHash = hashOf(loadText)
+    const loadWas = await read($, loadSent)
+    const loadLine = loadText === '' || loadHash === loadWas ? [] : [loadText]
+    const lines = [...notes, ...loadLine, ...packLine, ...offLine]
+    if (lines.length > 0) await quietly(noteCoordination($, lines))
+    const passed = await pass(lines.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...lines] })
+    // Counted as sent only once the prompt went on: one dropped beneath (a settings hook's block) never reached the model.
+    if (passed.drop === undefined) {
+      if (packHash !== packWas) await quietly(update($, packsSent, () => packHash))
+      if (offHash !== offWas) await quietly(update($, offSent, () => offHash))
+      if (loadHash !== loadWas) await quietly(update($, loadSent, () => loadHash))
+    }
 
-    return pass({ ...e, context: [...(e.context ?? []), ...lines] })
+    return passed
+  }).catch(($, e, next) => next(e))
+
+  // A rewind or a /branch swaps in a conversation that may end before the prompt that carried the notes: they go again.
+  on('session.load', async ($, e, next) => {
+    const done = await next(e)
+    if (done.skip === undefined) await forgetSent($)
+
+    return done
   }).catch(($, e, next) => next(e))
 
   // The engine's own measurements: after each main turn, and when a limit
@@ -511,13 +536,11 @@ export const register: Register = (on, options) => {
     let brief = e
     const isTeam = isTeamBrief(e)
     const isNew = e.resume === undefined && !e.fork
-    // A new spawn keeps the paths its brief names, for the overlap checks and the board.
+    // A new spawn keeps the paths its brief names, for the overlap checks.
     const folder = whereOf(e.cwd, await read($, cwd), await read($, git)).folder
     // The project root, listed once per spawn, tells a folder in the brief from words like "and/or".
     const roots = isNew || isTeam ? await rootNamesOf($, folder) : undefined
     const paths = isNew ? briefPaths(e.prompt, folder, roots).map(path => path.toLowerCase()).slice(0, AGENT_PATHS_MAX) : []
-    // The board as it starts: the recent notes that concern a team agent go in its brief, and every note counts as received.
-    const board = spawnBoard((await read($, team)).board ?? [], paths)
     // The team context the brief gets: counted as coordination once the spawn went through.
     let added = ''
     // A reviewer's change is read once, beside the spawn's other reads: its brief shows it and its size is judged from it.
@@ -537,7 +560,7 @@ export const register: Register = (on, options) => {
       const reports = handoffLines(squadNow.agents, roleOf(e.subagentType), squadNow.handoffSince)
       // A reviewer starts from the change and the last check as the session left them, not from reads that only orient it.
       const review = isReviewer ? await reviewBriefLines($, await reviewDiff).catch(() => []) : []
-      added = teamContext(where, picked, await read($, choices), zones, e.prompt, [...board.lines, ...reports, ...review], teamRoots)
+      added = teamContext(where, picked, await read($, choices), zones, e.prompt, [...reports, ...review], teamRoots)
       brief = { ...e, prompt: `${e.prompt}${added}` }
     } else if (isReviewer) {
       // another plugin's reviewer gets no brief from the kit: its change is read off the spawn's path, for its size alone
@@ -571,7 +594,7 @@ export const register: Register = (on, options) => {
     }
     const isFromClaude = e.parentAgentId === undefined
     const squad = await read($, team)
-    const placed: AgentRow = isNew ? { ...row, paths, boardSeen: board.seen, ...(mainContext === undefined ? {} : { mainContext }) } : row
+    const placed: AgentRow = isNew ? { ...row, paths, ...(mainContext === undefined ? {} : { mainContext }) } : row
     // Waste the pane can see at the spawn: a brief sent again, one without its Goal and Why, or one on a running agent's files.
     const warn = isNew ? spawnWarning(squad.agents, placed, isTeam, e.prompt) : undefined
     const marked: AgentRow = warn === undefined ? placed : { ...placed, warn }
@@ -621,15 +644,9 @@ export const register: Register = (on, options) => {
           ),
         )
       }
-      // A subagent's edit is kept on its row; its result carries a clash with another running agent's edit
-      // and the board notes meant for it.
+      // A subagent's edit is kept on its row; its result carries a clash with another running agent's edit.
       if (e.agentId !== undefined && ran.deny === undefined) {
         const lines = await agentCallNotes($, e.agentId, ran.isError === true ? undefined : editPathOf(e)).catch(() => [])
-        if (lines.length > 0) return withNotes($, ran, lines)
-      }
-      // Claude's own successful call carries the notes its agents posted since.
-      if (e.agentId === undefined && ran.deny === undefined && ran.isError !== true) {
-        const lines = await mainCallNotes($).catch(() => [])
         if (lines.length > 0) return withNotes($, ran, lines)
       }
 
@@ -826,22 +843,7 @@ export const register: Register = (on, options) => {
     return done.isError ? { deny: done.text } : { result: done.text }
   }).catch(() => ({ deny: 'The skill packs could not be changed.' }))
 
-  // The team board, served here like the packs: Claude and its subagents alike may post and read.
-  on('tool.call', { tool: 'mcp__agent-team__team_board' }, async ($, e) => {
-    await settleLanguage($, options.language)
-    const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
-    // Served ahead of the permission check: a rule that denies the tool is still obeyed.
-    if (input.action === 'post') {
-      const verdict = await $.tool.check({ tool: String(tool), input }).catch(() => ({ decision: 'ask' as const, reason: undefined }))
-      if (verdict.decision === 'deny') return { deny: verdict.reason ?? 'A permission rule refuses posting on the team board.' }
-    }
-    // A post is its author's own output: its text counts as coordination only where it is delivered, as a note.
-    const done = await runBoardTool($, input, typeof agentId === 'string' ? agentId : undefined)
-
-    return done.isError ? { deny: done.text } : { result: done.text }
-  }).catch(() => ({ deny: 'The team board could not be used.' }))
-
-  // The usage tool: read-only figures the pane already holds, served here ahead of the permission check like the board's reads.
+  // The usage tool: read-only figures the pane already holds, served here ahead of the permission check.
   on('tool.call', { tool: 'mcp__agent-team__usage' }, async ($, e) => {
     const at = await $.clock.now()
     await noteUse($, 'usage')
@@ -856,7 +858,7 @@ export const register: Register = (on, options) => {
     const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
     // The session's handover is the lead's: a subagent reports to Claude instead.
     if (agentId !== undefined) return { deny: 'Only the main session can write the handover; a subagent reports to Claude instead.' }
-    // Served ahead of the permission check: a rule that denies the tool is obeyed; one that would ask lets it through, as the board does.
+    // Served ahead of the permission check: a rule that denies the tool is obeyed; one that would ask lets it through.
     const verdict = await $.tool.check({ tool: String(tool), input }).catch(() => ({ decision: 'ask' as const, reason: undefined }))
     if (verdict.decision === 'deny') return { deny: verdict.reason ?? 'A permission rule refuses writing the handover.' }
     const checked = handoverInputOf(input)
@@ -898,8 +900,7 @@ export const register: Register = (on, options) => {
     // Any conversation but a compacted one starts without the skills, packs and plugins the last one read.
     if (e.source !== 'compact') {
       await quietly(update($, team, t => ({ ...t, loaded: undefined })))
-      await quietly(update($, packsSent, () => ''))
-      await quietly(update($, offSent, () => ''))
+      await forgetSent($)
     }
     if (e.source !== 'compact' && e.source !== 'startup' && e.source !== 'clear') return done
     await settleLanguage($, options.language)
@@ -931,8 +932,7 @@ export const register: Register = (on, options) => {
       await quietly(forgetContext($))
       // A context compacted is no longer red: an offer made for that reason goes (a topic offer stays).
       await quietly(dropRedProposal($))
-      await quietly(update($, packsSent, () => ''))
-      await quietly(update($, offSent, () => ''))
+      await forgetSent($)
       // The figures of the usage tab, when it is shown, are those of the conversation now.
       void refreshIfShown($)
     }

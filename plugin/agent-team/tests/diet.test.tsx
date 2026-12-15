@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './support'
 
-import { packContext, packReminder, shortAbout, teamContext } from '../hooks/state'
+import { packContext, shortAbout, teamContext } from '../hooks/state'
 import { boot, onTab, PANE, spawn, start, usage } from './support'
 
 // Five packs of seven skills, each described at the length the pane keeps: about what a real pick holds.
@@ -18,17 +18,9 @@ const INSTALLED = PACKS.flatMap(p => p.skills.map(name => ({ name, description: 
 test('no text the kit injects pushes the model to load a skill when in doubt', () => {
   const brief = teamContext({ folder: '/work' }, { load: [], offer: PACKS }, INSTALLED)
   const zoned = teamContext({ folder: '/work' }, { load: [], offer: PACKS }, INSTALLED, { p0: ['web/**'] }, 'Goal: edit web/a.ts')
-  for (const text of [packContext(PACKS), packReminder(PACKS), brief, zoned]) {
+  for (const text of [packContext(PACKS), brief, zoned]) {
     expect(text).not.toMatch(/when in doubt|if unsure/i)
   }
-})
-
-test('the per-prompt reminder names the packs alone, whatever their skills say', () => {
-  const reminder = packReminder(PACKS)
-  // measured before the diet: 446 characters for these packs
-  expect(reminder.length).toBeLessThan(320)
-  expect(reminder).toContain('"Pack 0" (What pack 0 is for)')
-  expect(reminder).not.toContain('pack0-skill-0')
 })
 
 test("a team brief names the packs' skills without their descriptions; a loose pick keeps its own", () => {
@@ -61,4 +53,14 @@ test('the usage tab says what the kit injected per Claude turn on average', asyn
   const figure = (text: string | undefined): number => Number(/≈ (\d+)$/.exec(text ?? '')?.[1] ?? Number.NaN)
   expect(figure(total?.text)).toBeGreaterThan(0)
   expect(figure(row?.text)).toBe(Math.round(figure(total?.text) / 2))
+})
+
+test("the usage tab points to Claude Code's own measures", async ($, on) => {
+  boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  await start($)
+  await onTab($, 'usage')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const line = await ui.find({ type: 'Text', text: /\/usage.*\/doctor prompt-audit.*\/skill-doctor/ })
+  await ui.unmount()
+  expect(line).toBeDefined()
 })

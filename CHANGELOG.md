@@ -8,6 +8,10 @@ All notable changes to agent-team-kit. The format follows
 
 ### Changed
 
+- The marketplace installs the plugin from a `dist` branch that each
+  release publishes: the plugin folder without its tests (about 1 MB less),
+  and only released versions, not whatever is on `main`. Nothing changes
+  for you: `/plugin` and `claude plugin update` work as before.
 - The team is offered, not required. The rules and the Agent tool's team
   paragraph say when an agent pays off (a wide search, independent pieces in
   parallel, a long test run, an independent review of a finished change) and
@@ -21,12 +25,30 @@ All notable changes to agent-team-kit. The format follows
   and the lead decides what to act on.
 - The agents' descriptions say when each one pays off.
 - The kit injects less text. The skill-pack note no longer tells Claude to
-  load a skill "when in doubt", and the per-prompt reminder names the packs
-  with the purpose you gave them and nothing derived from their skills. A
-  team agent's `<team-context>` lists each pack on one line with its skills'
-  names instead of one line per skill with its description; the loose picks
-  keep theirs. For five packs of seven skills, a brief's block went from
-  about 3,900 to 1,300 characters and the reminder from about 450 to 300.
+  load a skill "when in doubt". A team agent's `<team-context>` lists each
+  pack on one line with its skills' names instead of one line per skill with
+  its description; the loose picks keep theirs. For five packs of seven
+  skills, a brief's block went from about 3,900 to 1,300 characters.
+- The skill notes are sent once. The picked loose skills' note, the packs'
+  text and the note about plugins that are off are each added to your prompt
+  once per conversation, again when they change, and again after a
+  compaction, a `/clear`, a resume or a new session. The per-prompt reminder
+  is gone.
+- The reviewer's default effort is `medium`, not `high`. Choices saved in the
+  Models block are kept, except a reviewer still on the old default (Opus at
+  high), which moves to the new one. The Agent tool's team paragraph says
+  the user asks for `effort: "high"` on the reviewer's call when
+  the change touches security, data integrity or a public interface, and
+  leaves the sentence out when the reviewer is already at high or above. On a
+  re-review the reviewer reviews only the fix's diff and whether it closes the
+  earlier findings, and reports repeats of one pattern as one finding with
+  all their locations.
+- Every team brief's `<team-context>` ends with "Make the tool calls that do
+  not depend on each other in one response.", and the implementer, tester and
+  reviewer prompts carry the same advice.
+- The explorer starts without your `CLAUDE.md` files (`omitClaudeMd: true`,
+  Claude Code 2.1.271 or later), and its prompt no longer mentions the
+  skill-loading lists in them.
 - The drawing rests: after 2 minutes with nothing running, Claude and the
   agents hold their still poses until something runs again. The new 💤
   button beside 🎞 sets the wait to 1, 2, 5, 10, 15 or 30 minutes, or ♾ to
@@ -40,6 +62,8 @@ All notable changes to agent-team-kit. The format follows
 
 ### Added
 
+- The Usage tab ends with a dim line that points to Claude Code's own
+  measures: `/usage`, `/doctor prompt-audit` and `/skill-doctor`.
 - A checks chip in the strip: after a test, lint, type-check, build or
   validate command, ✔ (it passed, with how many edits were made since) or ✘
   (it failed). It counts any such command, so a partial run turns it green too.
@@ -66,8 +90,8 @@ All notable changes to agent-team-kit. The format follows
   role on each model. The log's agent headings now carry the agent's id in
   an HTML comment, so two agents sent on the same task count as two runs.
 - A **Timeline** in the Team tab: Claude's turns and each team agent's
-  rounds as text lanes on one time axis, to see whether agents ran one after
-  another or side by side.
+  rounds as text lanes on one time axis, from the first team agent to now,
+  to see whether agents ran one after another or side by side.
 
 - `/agent-team ledger` sums up the trial ledger: sessions with and without
   the team, each role on each model with its average rounds and tokens, and
@@ -88,8 +112,21 @@ All notable changes to agent-team-kit. The format follows
   the Usage tab), each session end adds one JSON line of figures to
   `agent-team/runs/ledger.jsonl` in the config folder. It stays local.
 
+### Removed
+
+- The team board (the `mcp__agent-team__team_board` tool, its notes, the
+  board line in a brief's `<team-context>`, the "recent board notes" section
+  in the Team tab and the notes in the compaction instructions), because it
+  went unused. A team agent whose edit touches a file another running agent
+  edited still gets the clash note in its tool result.
+
 ### Fixed
 
+- Costs came out about 30 % low: every cache write was priced at 1.25 ×
+  input, the price of a five-minute write, while Claude Code mostly writes
+  one-hour caches, billed at 2 ×. The kit now keeps the one-hour part of each
+  turn's cache writes (`cacheWrite1h` in the ledger's tokens) and prices it
+  at 2 ×; counts saved before keep the old price.
 - The usage tool could be missing in the desktop app, which can drop the last
   of the kit's tools registered at session start. The first turn now
   declares them again.

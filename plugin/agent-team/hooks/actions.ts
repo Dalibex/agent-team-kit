@@ -19,7 +19,7 @@ import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
 import type { RoleModelRow, SetupStep } from '../types'
 import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf } from './state'
-import { withBoardRead, afterAgentCall, afterMainCall, boardToolOn, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import type { HandoverReason, HandoverRecord } from '../types'
@@ -110,7 +110,7 @@ export async function isMeasuring($: EngineInterface): Promise<boolean> {
 }
 
 /**
- * Counts one use of a pane function (a board post, a usage read, a compaction...) for the trial ledger.
+ * Counts one use of a pane function (a usage read, a compaction...) for the trial ledger.
  * Counted only while measuring, so a session that is not measured writes nothing to state for it. Never throws.
  */
 export async function noteUse($: EngineInterface, name: string): Promise<void> {
@@ -431,8 +431,6 @@ export async function adopt(
         lastActiveAt: at,
         calls: 0,
         status: 'running',
-        // Nothing on the board counts as received: the spawn's brief may hold fewer notes than the board holds now,
-        // and a note sent twice costs less than one never sent. The spawn's row adds what its brief carried.
       }))
 
     return rows.length === 0 ? squad : { ...squad, agents: withRows(squad.agents, rows) }
@@ -2930,56 +2928,19 @@ export async function leadContext($: EngineInterface): Promise<string> {
 
 /**
  * After a subagent's tool call: the file it edited joins its row, and the lines
- * its result should carry come back (a clash with another running agent's edit,
- * board notes meant for it). `edit` is the call's path as editPathOf reads it.
+ * its result should carry come back (a clash with another running agent's
+ * edit). `edit` is the call's path as editPathOf reads it.
  */
 export async function agentCallNotes($: EngineInterface, id: string, edit: string | undefined): Promise<string[]> {
-  const at = await $.clock.now()
   const path = edit === undefined ? undefined : rootPath(edit, await read($, cwd))
   // Set inside the write, which runs over the team as it stands then.
   const made: { lines: string[] } = { lines: [] }
   await update($, team, t => {
-    const outcome = afterAgentCall(t, id, path, at)
+    const outcome = afterAgentCall(t, id, path)
     made.lines = outcome.lines
 
     return outcome.team
   })
 
   return made.lines
-}
-
-/** After Claude's own successful tool call: the notes its agents posted that it has not read yet, each once. */
-export async function mainCallNotes($: EngineInterface): Promise<string[]> {
-  const at = await $.clock.now()
-  const made: { lines: string[] } = { lines: [] }
-  await update($, team, t => {
-    const outcome = afterMainCall(t, at)
-    made.lines = outcome.lines
-
-    return outcome.team
-  })
-
-  return made.lines
-}
-
-/** One team board call, by Claude (`agentId` absent) or a subagent: posts a note or reads the recent ones. */
-export async function runBoardTool($: EngineInterface, input: Record<string, unknown>, agentId: string | undefined): Promise<{ text: string; isError: boolean }> {
-  const at = await $.clock.now()
-  const folder = await read($, cwd)
-  const row = agentId === undefined ? undefined : (await read($, team)).agents.find(a => a.id === agentId)
-  const author = agentId === undefined ? { label: 'claude' } : { label: `${row?.role ?? 'agent'} ${agentId}`, id: agentId }
-  const made: { outcome?: ReturnType<typeof boardToolOn> } = {}
-  await update($, team, t => {
-    made.outcome = boardToolOn(t.board ?? [], input, author, at, folder, t.boardLastId)
-    if (made.outcome.isError === true) return t
-    // What a read showed counts as received: it does not come back as context after the call.
-    if (made.outcome.shown !== undefined) return withBoardRead(t, agentId, made.outcome.shown)
-
-    return input.action === 'post' ? { ...t, board: made.outcome.board } : t
-  })
-  const outcome = made.outcome
-  if (outcome === undefined) return { text: 'The team board could not be read.', isError: true }
-  if (outcome.isError !== true) await noteUse($, input.action === 'post' ? 'board.post' : 'board.read')
-
-  return { text: outcome.text, isError: outcome.isError === true }
 }

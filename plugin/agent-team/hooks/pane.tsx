@@ -28,7 +28,7 @@ import { FIRST_SUB_TABS, agentCacheShare, costCauseOf, lastRoundCost, usdText, P
 import { NO_LOCAL } from './state'
 import { isOwnPlugin } from './state'
 import { DEFAULT_REST_MIN, restMsOf } from './state'
-import type { AgentRow, BoardNote, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
+import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -82,8 +82,6 @@ const ROLE_COLS = 12
 /** The widths of the model and effort buttons, so the columns line up: the longest value ("Sonnet", "medium") and the button's chrome. */
 const MODEL_COLS = 10
 const EFFORT_COLS = 10
-/** The board notes the Team card's All sub-tab shows, the newest last. */
-const BOARD_SHOWN = 5
 /** The `expanded` ids of the Team tab's two sections; there an id means folded, so both start unfolded. */
 const FOLD_CONFIG = 'fold-config'
 const FOLD_ACTIONS = 'fold-actions'
@@ -762,28 +760,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     )
   }
 
-  /** The last notes on the team board, one line each: who posted it and what it says. */
-  const boardRows = (): RenderChildren => {
-    const notes: BoardNote[] = (squad.board ?? []).slice(-BOARD_SHOWN)
-
-    return (
-      <Box key="board-notes" flexDirection="column">
-        <Text bold>{t('team.board.title')}</Text>
-        {notes.length === 0 ? (
-          <Text dimColor>{t('team.board.empty')}</Text>
-        ) : (
-          notes.map(note => (
-            <Text key={`board-${note.id}`} wrap="truncate-end">
-              <Text dimColor>{`${note.author}: `}</Text>
-              {note.text}
-            </Text>
-          ))
-        )}
-      </Box>
-    )
-  }
-
-  /** The Team card: its sub-tabs, then everything (settings, timeline, board) or one role's header and rows. */
+  /** The Team card: its sub-tabs, then everything (settings, actions, timeline) or one role's header and rows. */
   // The session's shape: Claude's turns and the team's rounds on one time axis, as text (no image to redraw).
   const lanesSection = () => {
     const cells = Math.max(10, Math.min(48, e.props.bodyColumns - LANE_LABEL_COLS - 2))
@@ -819,13 +796,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     const row = subRow('team', TEAM_SUBS, teamSubLabel)
     const sub = subs.team
     if (sub === 'all') {
-      // The team's settings first, under the card's title; then what Claude and its agents do; then the board.
+      // The team's settings first, under the card's title; then what Claude and its agents do, and when.
       return [
         row,
         section(FOLD_CONFIG, t('section.config'), configRows()),
         section(FOLD_ACTIONS, t('section.actions'), [mainRow(), ...recent.map(agentRow)]),
         lanesSection(),
-        boardRows(),
       ]
     }
     if (sub === 'main') return [row, roleHeader(sub), mainRow()]
@@ -2006,6 +1982,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       )
     }
 
+    // Where the tab's counts and estimates end, what Claude Code measures itself.
+    const measuresRow = () => (
+      <Text key="usage-measures" dimColor wrap="wrap">
+        {t('usage.measures')}
+      </Text>
+    )
     const measureRow = () => {
       const isForced = isMeasuringForced()
 
@@ -2034,7 +2016,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     const tools = toolItems(counted.tools)
     const hasSpend = spend.parts.length > 0 || tools.length > 0 || counted.top.length > 0
     if (!hasTokens && !hasSpend && counted.context === undefined) {
-      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>, rolesRow(), measureRow()]
+      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>, rolesRow(), measureRow(), measuresRow()]
     }
 
     // 1. What the session moved: tokens in and out, how much came from the cache.
@@ -2184,6 +2166,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
     // 6. Measurement: the trial ledger's switch.
     rows.push(measureRow())
+
+    // 7. What Claude Code measures itself, where the figures above are the kit's own counts and estimates.
+    rows.push(measuresRow())
 
     return rows
   }

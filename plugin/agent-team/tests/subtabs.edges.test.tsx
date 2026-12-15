@@ -36,7 +36,6 @@ const send = async ($: Engine, to: string, message: string): Promise<string[]> =
   ((await $.tool.call({ tool: 'SendMessage', to, message } as never)) as { context?: string[] }).context ?? []
 const ask = ($: Engine, id: string) =>
   $.turn.complete({ answer: 'QUESTIONS:\n1. Which file?', durationMs: 1000, isAborted: false, turnId: `q-${id}`, agentId: id, reason: 'answer' } as never)
-const post = ($: Engine, text: string) => $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text } as never)
 
 const row = (more: Partial<AgentRow>): AgentRow => ({
   id: 'a1',
@@ -141,18 +140,6 @@ test('one running and one asking agent of a role: the label shows the dot, and ?
   expect(await labelOf($, 'sub-team-tester')).toBe('Tester ?1')
   // the tab still counts the question
   expect(await labelOf($, 'tab-team')).toBe('Team ?1')
-})
-
-test('the board shows all of five notes and only the newest five of twelve', { options: { language: 'en' } }, async ($, on) => {
-  boot(on, { env: ENGLISH })
-  await startIn($)
-  expect(await has($, /^No notes on the board yet\.$/)).toBe(true)
-  for (let i = 1; i <= 5; i += 1) await post($, `note ${i}`)
-  for (let i = 1; i <= 5; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(true)
-  expect(await has($, /^No notes on the board yet\.$/)).toBe(false)
-  for (let i = 6; i <= 12; i += 1) await post($, `note ${i}`)
-  for (let i = 1; i <= 7; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(false)
-  for (let i = 8; i <= 12; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(true)
 })
 
 // ------------------------------------------------------------ the cost warning at its edges
@@ -326,10 +313,10 @@ test('the sub-tab rows wrap at 20 columns, in Spanish too', { options: { languag
 
 // ------------------------------------------------------------ the texts
 
-const NEW_KEYS = (Object.keys(CATALOG.en) as Key[]).filter(key => /^(sub\.|team\.(role|board)\.|warn\.cost|session\.|project\.summary\.|project\.plugin)/.test(key))
+const NEW_KEYS = (Object.keys(CATALOG.en) as Key[]).filter(key => /^(sub\.|team\.role\.|warn\.cost|session\.|project\.summary\.|project\.plugin)/.test(key))
 const slots = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort()
 
-test('the sub-tab, role, board, session and cost-warning texts exist in English and Spanish with the same slots', () => {
+test('the sub-tab, role, session and cost-warning texts exist in English and Spanish with the same slots', () => {
   expect(NEW_KEYS.length).toBeGreaterThan(20)
   for (const key of [
     'sub.project.summary',
@@ -338,8 +325,6 @@ test('the sub-tab, role, board, session and cost-warning texts exist in English 
     'sub.project.session',
     'sub.team.all',
     'team.role.empty',
-    'team.board.title',
-    'team.board.empty',
     'warn.cost',
     'warn.cost.last',
     'warn.cost.brief',

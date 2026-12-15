@@ -22,7 +22,7 @@ Watch your agents work, tune each one's model and effort, and keep token use lea
 | 👥 **A real team** | Explorer, implementer, tester and reviewer, each with its own model, job and limits. |
 | 👀 **See them work** | Round little figures stand up, work, hand back a report and sit down, with the time and date in the header; a raised hand and a **?** when one stops to ask. |
 | 🪙 **Lean on tokens** | The explorer reads on Haiku, briefs carry their context, and the pane flags spawns that waste tokens or cost too much. |
-| 🤝 **A team that talks** | A shared board for notes, reports passed on to new agents, warnings when two agents edit the same file, and an estimate of what the team saves. |
+| 🤝 **A team that talks** | Reports passed on to new agents, warnings when two agents edit the same file, and an estimate of what the team saves. |
 | 🎛️ **Yours to tune** | Pick each role's model (Haiku, Sonnet, Opus) and effort (low to max) from the pane. |
 | 📊 **Usage at a glance** | 5-hour and weekly limits, when you will hit them at this pace, and the context window. |
 | 🎒 **Skill packs** | Group skills into packs, with a zone and a line on what each is for, and pick them per project; Claude loads only what each request needs. |
@@ -156,7 +156,7 @@ happening in it, and the open tab is remembered.
 
 | Tab | What it shows |
 | --- | --- |
-| 👥 **Team** | Two sections that fold. **Team**: the Delegate button and the Models block. **Team actions**: one row for Claude and one per agent with its task, time, model and the skills it loaded; unfolded, its brief, tokens and report. An agent that asked reads "asking (N)" and lists its questions. Sub-tabs filter it: All (with the latest board notes), Claude, or one role with its model, effort, runs, tokens and rounds. |
+| 👥 **Team** | Two sections that fold. **Team**: the Delegate button and the Models block. **Team actions**: one row for Claude and one per agent with its task, time, model and the skills it loaded; unfolded, its brief, tokens and report. An agent that asked reads "asking (N)" and lists its questions. Sub-tabs filter it: All, Claude, or one role with its model, effort, runs, tokens and rounds. |
 | 🎒 **Skills** | Your packs and loose skills ([below](#-skill-packs)). |
 | ⚙️ **Jobs** | Installs, builds, tests and downloads with their time and, in the background, their real progress; a system notification when something long finishes. |
 | 🐙 **GitHub** | The branch, uncommitted changes, the PR with its checks and a link to the failing one, PRs waiting for your review, links to the repository; a notice when the CI it was watching finishes. |
@@ -170,10 +170,8 @@ happening in it, and the open tab is remembered.
 > for it), and an agent whose estimated cost, cache reads included, reaches
 > $3 (with advice to split the work into steps with fresh agents).
 
-**Working together.** Claude and the four agents share a team board
-(`team_board`): short notes, optionally tied to file paths, reach the agents
-they concern. A new agent's context carries the latest reports of the other
-roles and the notes that concern it. A subagent that edits a file another
+**Working together.** A new agent's context carries the latest reports of
+the other roles. A subagent that edits a file another
 running agent edited is told, and a new implementer or tester whose brief
 names files a running one works on gets a warning row.
 
@@ -314,7 +312,7 @@ then:
 ## 🧰 Development
 
 ```text
-.claude-plugin/marketplace.json   the marketplace /plugin reads
+.claude-plugin/marketplace.json   the marketplace /plugin reads: it installs from the dist branch
 plugin/agent-team/                the plugin
   hooks/                          register.tsx (events), pane.tsx (UI), state.ts (pure logic),
                                   actions.ts (side effects), i18n.ts (English and Spanish),
@@ -322,6 +320,7 @@ plugin/agent-team/                the plugin
   agents/                         the four agents
   tests/                          the test suite
 docs/images/                      the README's pictures, drawn by scripts/readme-images/
+scripts/build-dist.sh             builds what people install: the committed plugin without tests/ (and evals/)
 ```
 
 ```bash

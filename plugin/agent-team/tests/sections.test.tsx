@@ -147,7 +147,7 @@ test('a model and an effort pressed together are both kept', async ($, on) => {
   expect(world.stored[MODELS_KEY]).toEqual(
     stored({
       tester: { model: 'opus', effort: 'high' },
-      reviewer: { model: 'haiku', effort: 'high' },
+      reviewer: { model: 'haiku', effort: 'medium' },
     }),
   )
 })

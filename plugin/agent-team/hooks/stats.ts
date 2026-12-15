@@ -13,7 +13,20 @@ export const COMPACT_KEY = 'autoCompactWindow'
 export const COMPACT_ENV = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
 export const NO_COMPACT: CompactState = { modelWindow: 0, window: 0, hasCommand: false }
 
-export const NO_STATS: Stats = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, turns: 0, compactions: 0, tools: {}, top: [] }
+/** Two token counts added up; the one-hour writes only where either has some, so counts without the split read the same. */
+export const sumTokens = (a: Tokens, b: Tokens): Tokens => {
+  const hour = (a.cacheWrite1h ?? 0) + (b.cacheWrite1h ?? 0)
+
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    ...(hour > 0 ? { cacheWrite1h: hour } : {}),
+  }
+}
+
+export const NO_STATS: Stats ={ input: 0, cacheWrite: 0, cacheRead: 0, output: 0, turns: 0, compactions: 0, tools: {}, top: [] }
 
 /** Items a list shows before the rest is summed into one line. */
 export const TOP_ITEMS = 5
@@ -97,7 +110,7 @@ export const withTurnEnd = (
     output: s.output + t.output,
     byModel: {
       ...s.byModel,
-      [model]: { input: was.input + t.input, output: was.output + t.output, cacheRead: was.cacheRead + t.cacheRead, cacheWrite: was.cacheWrite + t.cacheWrite },
+      [model]: sumTokens(was, t),
     },
   }
   if (!turn.isMain) return added

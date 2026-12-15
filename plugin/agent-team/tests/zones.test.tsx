@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { briefPaths, derivedPurpose, isInZone, packContext, packReminder, packsFrom, pickedSkills, teamContext, withoutPackZones, zoneBookFrom } from '../hooks/state'
+import { briefPaths, derivedPurpose, isInZone, packContext, packsFrom, pickedSkills, teamContext, withoutPackZones, zoneBookFrom } from '../hooks/state'
 import { boot, PANE, shows, spawn } from './support'
 
 const startIn = ($: Engine, cwd: string) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
@@ -75,7 +75,7 @@ test('with no zones, or a brief that touches none, the block is as it was', asyn
   expect(brief).not.toContain(LOAD_FIRST)
   expect(brief).toContain(
     'only those this task needs):\n- "loose": Loose does reviews.\n- "Web" (Web A does pages; Web B does forms): web-a, web-b\n' +
-      '- "Backend" (Java A does endpoints; Java B does queries): java-a, java-b\n</team-context>',
+      '- "Backend" (Java A does endpoints; Java B does queries): java-a, java-b\n\nMake the tool calls that do not depend on each other in one response.\n</team-context>',
   )
 
   // the pure output, zones or not, when nothing matches
@@ -447,12 +447,11 @@ test('the derived purpose is the skills\' descriptions joined and cut to 80, or 
   expect(derivedPurpose({ skills: ['a'], about: { a: 'word '.repeat(40) } }).length).toBeLessThanOrEqual(80)
 })
 
-test('the purpose rides beside the pack name in the three model texts, the stored one over the derived', () => {
+test('the purpose rides beside the pack name in the model texts, the stored one over the derived', () => {
   const stored = { id: 'p1', name: 'Web', skills: ['web-a'], about: { 'web-a': 'Web A does pages.' }, purpose: PURPOSE }
   const derived = { id: 'p2', name: 'Backend', skills: ['java-a'], about: { 'java-a': 'Java A does endpoints.' } }
   expect(packContext([stored, derived])).toContain(`- "Web" (${PURPOSE}):\n  - "web-a"`)
   expect(packContext([stored, derived])).toContain('- "Backend":\n  - "java-a"')
-  expect(packReminder([stored, derived])).toContain(`"Web" (${PURPOSE}), "Backend".`)
   const block = teamContext({ folder: '/work' }, { load: [], offer: [stored, derived] }, [], { p1: ['web/**'] }, 'Goal: edit web/a.ts')
   expect(block).toContain(`"Web" (${PURPOSE}):\n- "web-a"`)
   const bare = teamContext({ folder: '/work' }, { load: [], offer: [derived, { ...stored, purpose: undefined }] }, [], { p2: ['java/**'] }, 'Goal: edit java/a.ts')
@@ -569,7 +568,6 @@ test('the other packs of a team context get no names-only purpose', () => {
   expect(block).toContain('"Backend": java-a, java-b')
   expect(block).not.toContain('"Backend" (')
   expect(derivedPurpose({ skills: ['a'] }, false)).toBe('')
-  expect(packReminder(picked.offer)).toContain('"Web", "Backend".')
 })
 
 test('a pack change the store cannot save answers an error and changes nothing', async ($, on) => {

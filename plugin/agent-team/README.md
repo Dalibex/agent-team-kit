@@ -124,8 +124,7 @@ What you see:
     some ask, otherwise its runs this session. A role's sub-tab shows one
     line with its model, effort, runs, tokens and rounds, then only its rows
     (Claude's: its turns and tokens, then its own row). **Todo** ends with
-    "Notas recientes del tablero", the last 5 board notes, author and text
-    one line each, and above them has three sections (Team, Team actions and
+    has three sections (Team, Team actions and
     Timeline), each folded or unfolded with its header's arrow (all start
     unfolded). Once a team agent has run,
     a **Timeline** section under Team actions draws the session as text
@@ -133,8 +132,8 @@ What you see:
     each cell is a ━ in the lane's colour where a turn or a round of that
     lane ran in its stretch of time and a dim ━ where none did, so the lanes
     line up in any font, with ? after an agent that is asking. The
-    lanes span from the first turn or round shown to now, a minute at
-    least, and are as wide as the pane allows (10 to 48 cells). They show
+    lanes span from the first team agent's first round to now, a minute at
+    least, so Claude's earlier turns fall outside, and are as wide as the pane allows (10 to 48 cells). They show
     whether agents ran one after another or side by side. Each agent keeps
     its current round and the 12 before it, and Claude its last 12 turns. **Team** holds the Delegate switch and the
     Models block (see The team, below). **Team actions** has one line per
@@ -197,16 +196,16 @@ What you see:
     0.9.3 keeps working on its own copy and cannot cut a pack of more than 24
     skills. Changes to the packs, from the pane or the tool, are written one
     at a time, each over what the last one wrote; the picks are kept per project folder (`armedByProject`, the
-    40 most recent projects). Every prompt you type while something is
-    picked carries one context line per kind: the loose skills are to be
+    40 most recent projects). While something is picked, the kit adds one
+    note per kind to a prompt (see when below): the loose skills are to be
     loaded (unless already loaded), the packs' skills are offered one per
     line with their description (cut to about 120 characters; the bare name
     when the session gives none), and Claude loads those whose description
-    fits the request and that are not loaded yet. The packs' whole text goes
-    with the first prompt, again when the picked packs, their skills or the
-    descriptions change, and after a compaction or a `/clear`; the prompts
-    between carry one short line naming the packs still picked, each with the
-    purpose you gave it and nothing derived from its skills. A skill picked loose is not offered
+    fits the request and that are not loaded yet. Each note is added once
+    per conversation, again when it changes (the picked skills, the packs,
+    their skills or their descriptions), and again after a compaction, a
+    `/clear`, a resume or a new session. The prompts between carry nothing.
+    A skill picked loose is not offered
     again by a pack, and one in two picked packs is offered once. Prompts
     you did not type (notifications, peers, schedules) carry nothing.
   - **Instalaciones y procesos**: one line per job: its mark, what it is
@@ -264,10 +263,9 @@ What you see:
     (`/context`'s summary, never the token-count API), calls no model, and
     refreshes when the tab opens and after Claude's turns while it is shown.
     Last, two estimates. Kit coordination: the tokens the kit itself injects
-    (each brief's `<team-context>` with its board notes and handed-off
-    reports, the notes added to tool results and prompts, board notes where
-    they are delivered), counted as length / 4; the `team_board` tool's
-    schema, always loaded, is not counted. Team savings, as a percent, tokens and dollars,
+    (each brief's `<team-context>` with its handed-off
+    reports, the notes added to tool results and prompts), counted as
+    length / 4. Team savings, as a percent, tokens and dollars,
     each marked as an estimate: against the main loop doing everything on
     Opus, each team agent's tokens are repriced as Opus, plus the context
     isolation spared, (calls + 1) × (Claude's context at the agent's spawn −
@@ -287,7 +285,16 @@ What you see:
     per run, and how many runs were logged while asking. An agent logged more
     than once in a session counts once, by its last line. It is what to
     choose a role's default model on, with one caveat: the harder tasks tend
-    to go to Opus.
+    to go to Opus. The tab's figures are the kit's own counts and estimates;
+    Claude Code measures some of the same things itself. `/usage` shows the
+    session's tokens and, on paid plans, recent usage by skill, subagent,
+    plugin and MCP server, with `f` to apply its recommendations.
+    `/doctor prompt-audit` checks your `CLAUDE.md` files and skills for
+    outdated or conflicting instructions, and `/skill-doctor` shows what
+    each skill costs in context and how often it is used. A status line
+    script can read the cache figures from the `prompt_cache` object. The
+    tab ends with a dim line that points to `/usage`,
+    `/doctor prompt-audit` and `/skill-doctor`.
   - **Proyecto**: four sub-tabs (Resumen, Archivos, Plugins, Sesión), kept
     in the store like the tab. **Resumen**:
     the setup on top, where it stands, with "Set up again" (it opens the
@@ -442,11 +449,17 @@ What you see:
 
 The team: the four agents ship in `agents/` (`agent-team:explorer`,
 `agent-team:implementer`, `agent-team:tester`, `agent-team:reviewer`), each
-with its model, effort, the Skill tool and the team board tool. Their prompts read the brief's Goal
+with its model, effort and the Skill tool. The explorer also has
+`omitClaudeMd: true` (Claude Code 2.1.271 or later), so it starts without
+your user, project and local `CLAUDE.md` files. Their prompts read the brief's Goal
 and Why first, load only the picked skills their task needs (not the
 skill-loading lists of the person's CLAUDE.md, which are for the lead), stop
 with a `QUESTIONS:` block when they lack something, and report in a short,
-fixed form. An `agent.spawn` hook appends a `<team-context>` block to the
+fixed form. The implementer, tester and reviewer prompts also tell the agent
+to make the tool calls that do not depend on each other in one response, and
+the reviewer's, on a re-review, to review only the fix's diff and whether it
+closes the earlier findings, and to report repeats of one pattern as one
+finding with all their locations. An `agent.spawn` hook appends a `<team-context>` block to the
 brief of a new spawn of those four types: the folder it runs in, the git
 branch when that is the session's folder and HEAD is on one, and the picked
 skills: each loose one on its own line with its description cut to about 80
@@ -463,13 +476,16 @@ passed, the edits made since, and the last 5 lines of its output (stdout's
 end; stderr's too when it failed), marked as data. With no check run, it says
 so. A check sent to the background leaves it as it was (its launch is not its
 result), and a search
-or a print that only names a test tool is not a check.
+or a print that only names a test tool is not a check. Every block ends with
+"Make the tool calls that do not depend on each other in one response."
 Forks, resumes,
 workflow agents, other types and a brief that already ends with the block are
 left alone. A `tool.describe` hook on the Agent tool puts the team's
 paragraph, which presents the team as offered and says when an agent pays
 off, in place of the engine's advice not to delegate unasked (or appends it, if the engine words it
-otherwise); the Delegate switch stores `delegation` and drops the cached
+otherwise). When the reviewer's effort is low or medium, the paragraph also
+tells Claude to pass `effort: "high"` on the reviewer's call when the change
+touches security, data integrity or a public interface. The Delegate switch stores `delegation` and drops the cached
 answer, so a change reaches the next conversation without breaking the
 prompt cache.
 
@@ -479,7 +495,7 @@ Opus) and an effort button (low → medium → high → xhigh → max), each
 button showing its value and each press
 moving to the next value, the columns lined up from row to row; "por defecto" marks a role still on what its agent
 file says (explorer Haiku/low, implementer and tester Sonnet/medium, reviewer
-Opus/high), and "Restablecer", shown once a role was moved, puts all four
+Opus/medium), and "Restablecer", shown once a role was moved, puts all four
 back. A role moved up to Opus, or to an effort above its default, adds a
 dim line: it uses more of the 5-hour and weekly limits. The
 choice is yours, not a project's: it is kept in the plugin's store
@@ -537,7 +553,7 @@ meanwhile. A line holds `v` (1), `at` (ISO time), `sessionId`, `folder`,
 `branch`, `hasTeam`, `roles` (`runs`, `rounds` and `tokens` per team role, and the same per `models` entry),
 `byModel` (each model's `tokens` and `usd` at list prices), `usd`, `turns`,
 `compactions`, `coordination` (tokens the kit injected), `uses` (how many times
-each pane function ran: `board.post`, `board.read`, `skillPacks`, `handover`,
+each pane function ran: `skillPacks`, `handover`,
 `usage`, `compact`) and `estimatedSavings` (the Usage tab's estimate, not a measurement). No prompt
 text or file contents, and nothing is sent. A session id that ends twice (a
 `/clear`, then the end) writes two lines: the last line of a session id wins.
@@ -595,7 +611,7 @@ the pane's; not a precompute, not a subagent's) carries instructions from the
 kit, after any you typed after `/compact`: keep the plan, the decisions and
 what you must still decide, and the team: each team agent with its role, full
 id, status (asking when its `QUESTIONS:` wait), fix round, task and the files
-it edited, then the last three board notes, quoted text made inert, all
+it edited, quoted text made inert, all
 within 1500 characters. A compaction the engine had precomputed may reuse a
 summary made without these instructions. When a turn ends with nothing
 running (the engine's `session.state` turns `idle`) in an interactive session
@@ -611,7 +627,7 @@ your last prompt. Handover: the pane registers
 context is red or you change topic, with a `text` (decisions, current state,
 what is pending; up to 4000 characters, longer is refused) and a `reason`
 (`red` or `topic`); its description tells Claude to write every file outside
-the project with its full absolute path. Only the main session may call it. Like the board, it
+the project with its full absolute path. Only the main session may call it. It
 obeys a permission rule that denies it, and one that would ask lets it
 through. The pane adds the date, folder, branch, uncommitted files and the
 team's lines, and writes `agent-team/handover/<project>-<hash>.md` in the
@@ -716,8 +732,9 @@ the tool, in your `settings.json` (`delete` always asks on the card, unless a
   `"permissions": { "deny": ["mcp__agent-team__skill_packs"] }`
 
 `list` also names the skill plugins that
-are off here, with their skills, and every prompt names them once per
-conversation (again after a change, a compaction or a `/clear`); a picked
+are off here, with their skills, and your prompt names them once per
+conversation (again after a change, a compaction, a `/clear`, a resume or a
+new session); a picked
 pack holding skills that are off adds one line naming them. `enable` (a
 `plugin` as `name@marketplace`, `scope` local or user, local by default)
 enables nothing: it checks the plugin is installed and puts a card in the
@@ -756,10 +773,10 @@ token counts when it has a file extension, ends in `/`, starts with `./` or
 Pack purpose: a pack can also keep one line saying what it is for, up to 80
 characters, set or cleared (empty text) with the pack tool's `about` action
 (`pack` and `text`; a longer or multi-line text is refused) and shown by `list`.
-It goes beside the pack's name in the prompt note, the reminder and the team
+It goes beside the pack's name in the prompt note and the team
 agent's `<team-context>`. In `<team-context>`, where a pack's skills are listed
 without their descriptions, a pack with no purpose gets one made from its
-skills' descriptions; the reminder names such a pack alone. The
+skills' descriptions. The
 Skills tab shows it in the pack's tooltip, before its skills, and the
 Project tab's Summary as a dim line under the pack. Project setup proposes
 one for each pack it suggests.
@@ -781,31 +798,10 @@ its edits touched (a folder covers what is under it) gets a row warning naming
 that agent, when both may edit (implementer or tester); the earlier spawn
 warnings come first.
 
-Team board: the pane registers `mcp__agent-team__team_board`, which Claude and
-its subagents may call, and the four agents list it in their `tools:`. `post`
-takes a `text` of up to 200 characters (one line; a longer one is refused)
-and optional `paths`, relative to the project root; `read` lists the latest 15
-of the 30 notes kept. A note reaches each running team agent whose brief or
-edits touch its paths, or every one when it names none, as a line after one of
-its tool calls: once per agent and never to its author. A new team agent's
-`<team-context>` has one line about the board and, under "Recent team board
-notes for you", up to the last 5 notes already posted that concern it (no
-paths, or paths its brief names), newest last, each as its author and text;
-every note on the board at its spawn counts as received, sent or not. Notes
-the agents post reach Claude too, once each, after its next successful tool
-call; Claude's own notes are not sent back to it. Unlike the pack tool, the
-board waits in front of ToolSearch, so the agents can call it without loading
-it; its description is kept short, since every prompt carries it. A
-permission rule that denies the tool refuses a post. The notes a `read` shows
-count as received by whoever read them, and an agent whose first tool call
-came before its spawn was seen counts the board as it was then as received.
-A `/clear` empties the board (new notes count on from the last id) and
-forgets which notes Claude received.
-
-Notes and reports quoted to another model are framed as a teammate's
+Reports quoted to another model are framed as a teammate's
 information, not an instruction from the user, and their `<` and `>` become
 `‹` and `›`, so quoted text cannot close `<team-context>` or open a block of
-its own; a note is kept on one line, a report keeps its line breaks.
+its own; a report keeps its line breaks.
 
 Language: every text the person sees comes from `hooks/i18n.ts`, which holds
 an English and a Spanish table with the same keys. The `language` option picks

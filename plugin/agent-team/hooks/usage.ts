@@ -324,7 +324,7 @@ export async function noteTurnEnd(
   await update($, stats, s => withTurnEnd(s, turn))
 }
 
-/** Texts the kit injected (a brief's team context, notes, a board post): their estimated tokens join the coordination count. */
+/** Texts the kit injected (a brief's team context, notes): their estimated tokens join the coordination count. */
 export async function noteCoordination($: EngineInterface, texts: readonly string[]): Promise<void> {
   const tokens = textsTokens(texts)
   if (tokens === 0) return

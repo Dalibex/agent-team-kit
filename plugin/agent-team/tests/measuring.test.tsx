@@ -124,6 +124,18 @@ test('with measuring on, a session without the team still writes its line: the c
   expect((line.estimatedSavings as { usd: number }).usd).toBe(0)
 })
 
+test('with measuring on, the ledger prices one-hour cache writes at 2 × input and keeps them in the tokens', async ($, on) => {
+  const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
+  await start($)
+  await finish($, undefined, 'answer', { ...usage('claude-opus-5-5', 0, 0, 1000), ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 600 })
+  await endSession($)
+
+  const byModel = ledgerOf(world)[0]?.byModel as Record<string, { tokens: Record<string, number>; usd: number }>
+  expect(byModel['claude-opus-5-5']?.tokens).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 1000, cacheWrite1h: 600 })
+  // 400 five-minute writes at $5/M and 600 one-hour writes at $8/M
+  expect(byModel['claude-opus-5-5']?.usd).toBe(0.0068)
+})
+
 test('with measuring on, a session with the team writes each role\'s runs, rounds and tokens; later sessions add lines', async ($, on) => {
   const world = boot(on, { env: { ...env, AGENT_TEAM_MEASURE: '1' } })
   await start($)
@@ -155,22 +167,19 @@ test('a ledger write that fails is logged to the debug log, and the session end 
 
 // ------------------------------------------------------------ what was used
 
-const BOARD = 'mcp__agent-team__team_board'
 const PACKS = 'mcp__agent-team__skill_packs'
 const USAGE = 'mcp__agent-team__usage'
 
 test('with measuring on, the ledger counts the pane\'s functions the session used, and only those', async ($, on) => {
   const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
   await start($)
-  await $.tool.call({ tool: BOARD, action: 'post', text: 'a note' } as never)
-  await $.tool.call({ tool: BOARD, action: 'post', text: 'another' } as never)
-  await $.tool.call({ tool: BOARD, action: 'read' } as never)
   await $.tool.call({ tool: PACKS, action: 'list' } as never)
+  await $.tool.call({ tool: USAGE } as never)
   await $.tool.call({ tool: USAGE } as never)
   await endSession($)
 
   const [line] = ledgerOf(world)
-  expect(line?.uses).toEqual({ 'board.post': 2, 'board.read': 1, skillPacks: 1, usage: 1 })
+  expect(line?.uses).toEqual({ skillPacks: 1, usage: 2 })
 })
 
 test('a session that used none of them writes an empty count', async ($, on) => {
@@ -213,7 +222,7 @@ test('/agent-team ledger summarizes the sessions with and without the team, and 
           models: { 'claude-sonnet-5-5': { runs: 2, rounds: 3, tokens: 6000 } },
         },
       },
-      uses: { 'board.post': 2, usage: 1 },
+      uses: { handover: 2, usage: 1 },
     }) +
     // the same session ending twice counts once, by its last line
     line({ sessionId: 'a', usd: 5, turns: 50 })
@@ -225,7 +234,7 @@ test('/agent-team ledger summarizes the sessions with and without the team, and 
   expect(text).toMatch(/Sin equipo: 2 · media \$4\.00 · 40 vueltas/)
   expect(text).toMatch(/Con equipo: 1 · media \$2\.00 · 20 vueltas/)
   expect(text).toMatch(/implementer en claude-sonnet-5-5: 2 ejecuciones · 1\.5 rondas de media · 3\.0k tokens de media/)
-  expect(text).toContain('board.post 2')
+  expect(text).toContain('handover 2')
   expect(text).toContain('usage 1')
 })
 

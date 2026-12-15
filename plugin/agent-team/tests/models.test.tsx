@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { DEFAULT_MODELS, MODELS_KEY, MODELS_SHAPE, TEAM_DELEGATION, chosenFor, isCostlier, isCostliest, modelsFrom, teamDelegation, withTeamDelegation } from '../hooks/state'
+import { DEFAULT_MODELS, MODELS_KEY, MODELS_SHAPE, TEAM_DELEGATION, chosenFor, isCostlier, isCostliest, modelsEntry, modelsFrom, teamDelegation, withTeamDelegation } from '../hooks/state'
 import { PANE, SURFACES, boot, finish, spawn, start, usage } from './support'
 import type { World } from './support'
 
@@ -67,8 +67,21 @@ test('a missing, older or damaged stored value reads as the defaults; a good one
   ).toEqual({ ...DEFAULT_MODELS, tester: { model: 'opus', effort: 'medium' } })
 })
 
+test('a value stored under models-2 keeps its choices, and a reviewer left on the old default moves to the new one', () => {
+  expect(MODELS_SHAPE).toBe('models-3')
+  // any change stored all four roles: a reviewer on Opus at high was the default then, not a choice
+  expect(
+    modelsFrom({ shape: 'models-2', roles: { ...DEFAULT_MODELS, explorer: { model: 'sonnet', effort: 'low' }, reviewer: { model: 'opus', effort: 'high' } } }),
+  ).toEqual({ ...DEFAULT_MODELS, explorer: { model: 'sonnet', effort: 'low' } })
+  // a reviewer moved off that default is kept
+  expect(modelsFrom({ shape: 'models-2', roles: { reviewer: { model: 'opus', effort: 'xhigh' } } }).reviewer).toEqual({ model: 'opus', effort: 'xhigh' })
+  expect(modelsFrom({ shape: 'models-2', roles: { reviewer: { model: 'sonnet', effort: 'high' } } }).reviewer).toEqual({ model: 'sonnet', effort: 'high' })
+  // under models-3, Opus at high is the person's own choice
+  expect(modelsFrom({ shape: 'models-3', roles: { reviewer: { model: 'opus', effort: 'high' } } }).reviewer).toEqual({ model: 'opus', effort: 'high' })
+  expect(modelsEntry(DEFAULT_MODELS).shape).toBe('models-3')
+})
+
 test('a value stored under models-1 is ignored whole, and an effort that is not offered falls back to the role default', () => {
-  expect(MODELS_SHAPE).toBe('models-2')
   expect(
     modelsFrom({ shape: 'models-1', roles: { implementer: { model: 'sonnet', effort: 'xhigh' }, explorer: { model: 'opus', effort: 'low' } } }),
   ).toEqual(DEFAULT_MODELS)
@@ -91,7 +104,7 @@ test('the defaults are what the agent files say', () => {
     explorer: { model: 'haiku', effort: 'low' },
     implementer: { model: 'sonnet', effort: 'medium' },
     tester: { model: 'sonnet', effort: 'medium' },
-    reviewer: { model: 'opus', effort: 'high' },
+    reviewer: { model: 'opus', effort: 'medium' },
   })
 })
 
@@ -206,7 +219,7 @@ for (const [lang, env, words] of [
         explorer: { model: 'Haiku', effort: 'low' },
         implementer: { model: 'Sonnet', effort: 'medium' },
         tester: { model: 'Sonnet', effort: 'medium' },
-        reviewer: { model: 'Opus', effort: 'high' },
+        reviewer: { model: 'Opus', effort: 'medium' },
       })
       for (const role of ['Explorer', 'Implementer', 'Tester', 'Reviewer']) expect(fresh.texts).toContain(role)
       // each button is labelled with its value, which the desktop app draws
@@ -278,7 +291,8 @@ const DEFAULT_PARAGRAPH =
   "**The user's agent team.** The user set up a team for this work: `agent-team:explorer` (Haiku, cheap read-only " +
   'search), `agent-team:implementer` (Sonnet, makes an agreed change and verifies it), `agent-team:tester` (Sonnet, ' +
   'writes and runs tests) and `agent-team:reviewer` (Opus, reviews a finished diff; the costliest, so only for ' +
-  'non-trivial changes). The team is offered, not required: a spawn rebuilds its context, so use a member, without ' +
+  'non-trivial changes). The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, ' +
+  'data integrity or a public interface. The team is offered, not required: a spawn rebuilds its context, so use a member, without ' +
   'asking first, where it pays off: a wide search through files you will not edit, independent pieces of a change ' +
   'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
   "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
@@ -297,7 +311,7 @@ test('a moved role is named with its chosen model, and its effort when that move
     ...DEFAULT_MODELS,
     explorer: { model: 'sonnet', effort: 'low' },
     tester: { model: 'opus', effort: 'high' },
-    reviewer: { model: 'sonnet', effort: 'high' },
+    reviewer: { model: 'sonnet', effort: 'medium' },
   })
   expect(text).toContain('`agent-team:explorer` (Sonnet, cheap read-only search)')
   expect(text).toContain('`agent-team:implementer` (Sonnet, makes an agreed change')
@@ -305,6 +319,13 @@ test('a moved role is named with its chosen model, and its effort when that move
   // off Opus the reviewer is no longer called the costliest
   expect(text).toContain('`agent-team:reviewer` (Sonnet, reviews a finished diff; only for non-trivial changes)')
   expect(text).not.toContain('Haiku')
+})
+
+test('a reviewer already set to high effort or above is not told to raise it', () => {
+  for (const effort of ['high', 'xhigh', 'max'] as const) {
+    expect(teamDelegation({ ...DEFAULT_MODELS, reviewer: { model: 'opus', effort } })).not.toContain('effort: "high"')
+  }
+  expect(teamDelegation({ ...DEFAULT_MODELS, reviewer: { model: 'opus', effort: 'low' } })).toContain('The user asks that the reviewer\'s call pass `effort: "high"`')
 })
 
 test('the Agent tool is described with the models in the store, even before the session read them', async ($, on) => {
@@ -382,10 +403,12 @@ test('a role is costlier when moved up to Opus from below, or when its effort is
   // an effort rise counts for any role, the explorer's low → medium included
   expect(isCostlier('explorer', { model: 'haiku', effort: 'medium' })).toBe(true)
   expect(isCostlier('explorer', { model: 'haiku', effort: 'high' })).toBe(true)
+  // the reviewer's default is medium: high is a rise
+  expect(isCostlier('reviewer', { model: 'opus', effort: 'high' })).toBe(true)
   // the defaults, a reviewer lowered, or a model below Opus at its default effort
-  expect(isCostlier('reviewer', { model: 'opus', effort: 'high' })).toBe(false)
+  expect(isCostlier('reviewer', { model: 'opus', effort: 'medium' })).toBe(false)
   expect(isCostlier('reviewer', { model: 'opus', effort: 'low' })).toBe(false)
-  expect(isCostlier('reviewer', { model: 'haiku', effort: 'high' })).toBe(false)
+  expect(isCostlier('reviewer', { model: 'haiku', effort: 'medium' })).toBe(false)
   expect(isCostlier('implementer', { model: 'sonnet', effort: 'low' })).toBe(false)
   expect(isCostlier('explorer', { model: 'sonnet', effort: 'low' })).toBe(false)
 })
@@ -393,8 +416,8 @@ test('a role is costlier when moved up to Opus from below, or when its effort is
 test('a reviewer lowered to Opus at low says nothing of the limits', async ($, on) => {
   boot(on)
   await start($)
-  // high → xhigh → max → low
-  await press($, 'effort-reviewer', 3)
+  // medium → high → xhigh → max → low
+  await press($, 'effort-reviewer', 4)
   const shown = await block($)
   expect(shown.roles.reviewer).toEqual({ model: 'Opus', effort: 'low' })
   expect(shown.reset).toBe('Restablecer')
