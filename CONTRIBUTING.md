@@ -146,8 +146,10 @@ never commit to `dist` by hand. A release:
    release with the install commands and that version's changelog
    section. CI builds and validates the same tree on every change. The
    pane's update notice reads the latest release. The workflow never moves
-   `dist` back to an older version, and a re-run of a tag `dist` already
-   holds publishes nothing new.
+   `dist` back to an older version. A re-run of a tag `dist` already holds
+   publishes nothing new if it builds the same content and fails if it does
+   not (a moved tag), and an existing GitHub release is left as it is. Tags
+   are plain `vX.Y.Z`; push one at a time.
 
 `dist` has to exist before `marketplace.json` points at it on `main`. To
 create it once, from the latest release tag (here v0.10.4), in a terminal at

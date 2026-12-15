@@ -6,6 +6,8 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.5] - 2026-12-15
+
 ### Changed
 
 - The marketplace installs the plugin from a `dist` branch that each
