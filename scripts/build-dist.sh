@@ -21,3 +21,5 @@ fi
 
 git -C "$root" archive --format=tar "$ref:plugin/agent-team" | tar -x -C "$out"
 rm -rf "$out/tests" "$out/evals"
+# The plugin is published without the repo around it: ship the license with it.
+git -C "$root" show "$ref:LICENSE" > "$out/LICENSE"

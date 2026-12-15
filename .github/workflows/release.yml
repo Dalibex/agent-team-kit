@@ -11,7 +11,9 @@ on:
 permissions:
   contents: write
 
-# Two tags pushed together publish one after the other: dist only moves forward.
+# One release run at a time, so dist only moves forward. GitHub keeps a single pending run per group:
+# with three tags pushed together the middle one's run is cancelled while it waits. Push one tag at a
+# time, or re-run a cancelled tag's workflow.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -21,10 +23,15 @@ jobs:
     name: release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check the tag matches the plugin version
         run: |
           version="${GITHUB_REF_NAME#v}"
+          # Plain versions only: sort -V would rank a pre-release such as 0.10.5-rc.1 above 0.10.5.
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag $GITHUB_REF_NAME is not a plain vX.Y.Z version"
+            exit 1
+          fi
           declared=$(python3 -c "import json; print(json.load(open('plugin/agent-team/.claude-plugin/plugin.json'))['version'])")
           if [ "$version" != "$declared" ]; then
             echo "::error::Tag $GITHUB_REF_NAME but plugin.json says $declared"
@@ -60,14 +67,16 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           out="$RUNNER_TEMP/dist"
           # Each release is one commit on dist, on top of the previous one. dist never goes back
-          # to an older version, and a re-run of a tag it already holds publishes nothing new.
+          # to an older version. A re-run of a tag dist already holds publishes nothing new if it
+          # builds the same content, and fails if it does not (a tag moved to another commit).
+          published=""
           if git fetch --no-tags --depth=1 origin dist; then
             published=$(git show FETCH_HEAD:.claude-plugin/plugin.json | python3 -c "import json, sys; print(json.load(sys.stdin)['version'])")
-            if [ "$published" = "$VERSION" ]; then
-              echo "dist already holds $VERSION"
-              exit 0
+            if ! printf '%s' "$published" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::dist holds $published, not a plain X.Y.Z version"
+              exit 1
             fi
-            if [ "$(printf '%s\n%s\n' "$published" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            if [ "$published" != "$VERSION" ] && [ "$(printf '%s\n%s\n' "$published" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
               echo "::error::dist holds $published, newer than $VERSION"
               exit 1
             fi
@@ -80,10 +89,24 @@ jobs:
           git -C "$out" clean -fdxq
           bash scripts/build-dist.sh "$out"
           git -C "$out" add -A
+          if [ "$published" = "$VERSION" ]; then
+            if [ "$(git -C "$out" write-tree)" != "$(git rev-parse 'FETCH_HEAD^{tree}')" ]; then
+              echo "::error::dist already holds $VERSION, but this tag builds different content (was the tag moved?)"
+              exit 1
+            fi
+            echo "dist already holds $VERSION with identical content"
+            exit 0
+          fi
           git -C "$out" commit -qm "agent-team $VERSION"
           # Pushed from the main checkout, which holds the token and shares the worktree's objects.
           git push origin "$(git -C "$out" rev-parse HEAD):refs/heads/dist"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "agent-team-kit $VERSION" --notes-file notes.md --latest
+        run: |
+          # A re-run after the release was made leaves it as it is.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "agent-team-kit $VERSION" --notes-file notes.md --latest
+          fi
