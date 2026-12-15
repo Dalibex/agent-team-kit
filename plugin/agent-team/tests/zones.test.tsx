@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
-import { briefPaths, derivedPurpose, isInZone, packContext, packReminder, packsFrom, pickedSkills, teamContext, withoutPackZones, zoneBookFrom } from '../hooks/state'
+import { briefPaths, derivedPurpose, isInZone, packContext, packsFrom, pickedSkills, teamContext, withoutPackZones, zoneBookFrom } from '../hooks/state'
 import { boot, PANE, shows, spawn } from './support'
 
 const startIn = ($: Engine, cwd: string) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
@@ -35,7 +35,7 @@ const COMMANDS = [
   { name: 'java-b', description: 'Java B does queries.', source: 'plugin' },
   { name: 'loose', description: 'Loose does reviews.', source: 'user' },
 ]
-const LOAD_FIRST = 'Load first, with the Skill tool, those of these that fit your task; when in doubt, load it. Do it before your first other tool call:'
+const LOAD_FIRST = 'Load first, with the Skill tool, those of these that fit your task, before your first other tool call:'
 
 /** A session in `cwd` with both packs and the loose skill picked there, and `zones` kept for `key`. */
 const bootPicked = (on: Parameters<typeof boot>[0], key: string, zones?: Record<string, string[]>) => {
@@ -62,7 +62,7 @@ test("a brief touching a pack's zone gets that pack's skills first, the other pa
 
   const brief = world.spawned.at(-1)?.prompt ?? ''
   expect(brief).toContain(`${LOAD_FIRST}\n"Web":\n- "web-a": Web A does pages.\n- "web-b": Web B does forms.\n`)
-  expect(brief).toContain('Also picked in the pane (load with the Skill tool only those this task needs):\n- "loose": Loose does reviews.\n"Backend" (Java A does endpoints; Java B does queries): java-a, java-b\n')
+  expect(brief).toContain('Also picked in the pane (load with the Skill tool only those this task needs):\n- "loose": Loose does reviews.\n- "Backend" (Java A does endpoints; Java B does queries): java-a, java-b\n')
   expect(brief).not.toContain('- "java-a"')
   expect(brief.endsWith('</team-context>')).toBe(true)
 })
@@ -74,8 +74,8 @@ test('with no zones, or a brief that touches none, the block is as it was', asyn
   const brief = world.spawned.at(-1)?.prompt ?? ''
   expect(brief).not.toContain(LOAD_FIRST)
   expect(brief).toContain(
-    'only those this task needs):\n- "loose": Loose does reviews.\n- "web-a": Web A does pages.\n- "web-b": Web B does forms.\n' +
-      '- "java-a": Java A does endpoints.\n- "java-b": Java B does queries.\n</team-context>',
+    'only those this task needs):\n- "loose": Loose does reviews.\n- "Web" (Web A does pages; Web B does forms): web-a, web-b\n' +
+      '- "Backend" (Java A does endpoints; Java B does queries): java-a, java-b\n\nMake the tool calls that do not depend on each other in one response.\n</team-context>',
   )
 
   // the pure output, zones or not, when nothing matches
@@ -189,6 +189,8 @@ test("the Skills tab draws no zone line under a pack, in any mode; the Project S
   await startIn($, '/work')
   expect(await shows($, 'desktop', /backend\/\*\*/, 'Text', 'skills')).toBe(false)
   expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here):/, 'Text', 'skills')).toBe(false)
+  // the Summary's packs open folded
+  await press($, 'tab-project', 'fold-project-packs')
   expect(await shows($, 'desktop', /^backend\/\*\*, api\/\*\*$/, 'Text', 'project')).toBe(true)
   await packTool($, { action: 'zone', pack: 'p2', globs: [] })
   expect(await shows($, 'desktop', /^backend\/\*\*, api\/\*\*$/, 'Text', 'project')).toBe(false)
@@ -213,6 +215,7 @@ test("deleting a pack in the pane prunes its zones in every project", async ($, 
   await press($, 'skills-edit', 'pack-btn-0', 'pack-delete', 'pack-delete')
   expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
   expect(world.stored.packZones).toEqual({ '/work': { p2: ['backend/**'] } })
+  await press($, 'tab-project', 'fold-project-packs')
   expect(await shows($, 'desktop', /^backend\/\*\*$/, 'Text', 'project')).toBe(true)
   expect(await shows($, 'desktop', /web\/\*\*/, 'Text', 'project')).toBe(false)
 })
@@ -396,7 +399,7 @@ test('glob reach as documented: * stays in a segment, a match covers what is bel
   expect(isInZone(['**/*.ts'], ['src/a.ts'])).toBe(true)
 })
 
-test('the load-first list shows each skill with its description, or its pack and a load-if-unsure note without one', () => {
+test('the load-first list shows each skill with its description, or bare without one', () => {
   const installed = [
     { name: 'web-a', description: 'Web A does pages.', source: 'plugin' },
     { name: 'web-b', description: '', source: 'plugin' },
@@ -406,7 +409,7 @@ test('the load-first list shows each skill with its description, or its pack and
   expect(block).toContain(`${LOAD_FIRST}
 "Web":
 - "web-a": Web A does pages.
-- "web-b": "Web" (no description; load it if unsure)
+- "web-b"
 `)
 })
 
@@ -447,12 +450,11 @@ test('the derived purpose is the skills\' descriptions joined and cut to 80, or 
   expect(derivedPurpose({ skills: ['a'], about: { a: 'word '.repeat(40) } }).length).toBeLessThanOrEqual(80)
 })
 
-test('the purpose rides beside the pack name in the three model texts, the stored one over the derived', () => {
+test('the purpose rides beside the pack name in the model texts, the stored one over the derived', () => {
   const stored = { id: 'p1', name: 'Web', skills: ['web-a'], about: { 'web-a': 'Web A does pages.' }, purpose: PURPOSE }
   const derived = { id: 'p2', name: 'Backend', skills: ['java-a'], about: { 'java-a': 'Java A does endpoints.' } }
   expect(packContext([stored, derived])).toContain(`- "Web" (${PURPOSE}):\n  - "web-a"`)
   expect(packContext([stored, derived])).toContain('- "Backend":\n  - "java-a"')
-  expect(packReminder([stored, derived])).toContain(`"Web" (${PURPOSE}), "Backend" (Java A does endpoints)`)
   const block = teamContext({ folder: '/work' }, { load: [], offer: [stored, derived] }, [], { p1: ['web/**'] }, 'Goal: edit web/a.ts')
   expect(block).toContain(`"Web" (${PURPOSE}):\n- "web-a"`)
   const bare = teamContext({ folder: '/work' }, { load: [], offer: [derived, { ...stored, purpose: undefined }] }, [], { p2: ['java/**'] }, 'Goal: edit java/a.ts')
@@ -569,7 +571,6 @@ test('the other packs of a team context get no names-only purpose', () => {
   expect(block).toContain('"Backend": java-a, java-b')
   expect(block).not.toContain('"Backend" (')
   expect(derivedPurpose({ skills: ['a'] }, false)).toBe('')
-  expect(packReminder(picked.offer)).toContain('"Backend" (java-a, java-b)')
 })
 
 test('a pack change the store cannot save answers an error and changes nothing', async ($, on) => {

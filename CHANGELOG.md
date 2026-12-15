@@ -6,6 +6,157 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+## [0.10.5] - 2026-12-15
+
+### Changed
+
+- The marketplace installs the plugin from a `dist` branch that each
+  release publishes: the plugin folder without its tests (about 1 MB less),
+  and only released versions, not whatever is on `main`. Nothing changes
+  for you: `/plugin` and `claude plugin update` work as before.
+- The team is offered, not required. The rules and the Agent tool's team
+  paragraph say when an agent pays off (a wide search, independent pieces in
+  parallel, a long test run, an independent review of a finished change) and
+  tell Claude to work directly for the rest, in place of fixed thresholds
+  such as "the explorer past five files". This follows Anthropic's guidance
+  in [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/),
+  which measured mandatory delegation and fixed roles as extra cost with no
+  gain in accuracy. `/agent-team rules` upgrades a 0.10.4 block in place.
+- A fix loop stops and asks the user after 3 rounds instead of 5.
+- The reviewer reports every finding it can show, each with its severity,
+  and the lead decides what to act on.
+- The agents' descriptions say when each one pays off.
+- The kit injects less text. The skill-pack note no longer tells Claude to
+  load a skill "when in doubt". A team agent's `<team-context>` lists each
+  pack on one line with its skills' names instead of one line per skill with
+  its description; the loose picks keep theirs. For five packs of seven
+  skills, a brief's block went from about 3,900 to 1,300 characters.
+- The skill notes are sent once. The picked loose skills' note, the packs'
+  text and the note about plugins that are off are each added to your prompt
+  once per conversation, again when they change, and again after a
+  compaction, a `/clear`, a resume or a new session. The per-prompt reminder
+  is gone.
+- The reviewer's default effort is `medium`, not `high`. Choices saved in the
+  Models block are kept, except a reviewer still on the old default (Opus at
+  high), which moves to the new one. The Agent tool's team paragraph says
+  the user asks for `effort: "high"` on the reviewer's call when
+  the change touches security, data integrity or a public interface, and
+  leaves the sentence out when the reviewer is already at high or above. On a
+  re-review the reviewer reviews only the fix's diff and whether it closes the
+  earlier findings, and reports repeats of one pattern as one finding with
+  all their locations.
+- Every team brief's `<team-context>` ends with "Make the tool calls that do
+  not depend on each other in one response.", and the implementer, tester and
+  reviewer prompts carry the same advice.
+- The explorer starts without your `CLAUDE.md` files (`omitClaudeMd: true`,
+  Claude Code 2.1.271 or later), and its prompt no longer mentions the
+  skill-loading lists in them.
+- The drawing rests: after 2 minutes with nothing running, Claude and the
+  agents hold their still poses until something runs again. The new 💤
+  button beside 🎞 sets the wait to 1, 2, 5, 10, 15 or 30 minutes, or ♾ to
+  keep them moving as before. On one machine, the looping figures kept the
+  desktop app's renderer and GPU near a whole CPU core busy on an idle pane
+  (about 111 % of one core, against 16 % with the animations off; one
+  90-second sample each).
+- Reading more than five files in a turn is no longer flagged as waste:
+  Claude is no longer told to send the explorer, the drawing drops its
+  pulsing "!", and Claude's row shows the count as a dim line.
+
+### Added
+
+- The Usage tab ends with a dim line that points to Claude Code's own
+  measures: `/usage`, `/doctor prompt-audit` and `/skill-doctor`.
+- A checks chip in the strip: after a test, lint, type-check, build or
+  validate command, ✔ (it passed, with how many edits were made since) or ✘
+  (it failed). It counts any such command, so a partial run turns it green too.
+- A button in the Project tab's Summary that fills a closing `/goal` in your
+  prompt box: the checks ran after the last edit and their own output, with
+  counts, is in the conversation. Claude's `/goal` judge reads only the
+  conversation, so the condition asks for the output, not for "it works".
+- A team agent can no longer edit CI workflows (`.github/workflows`), Claude's
+  settings files or `.git` with the Edit and Write tools. It is a backstop,
+  not a sandbox: a shell command can still write there. The tester's edits
+  outside test files are not blocked, only counted in the trial ledger
+  (`guard.testerOutside`).
+- `maxTurns` on the explorer (60) and the tester (80), far above normal use,
+  as a safety net against a loop, not a budget.
+- A reviewer's `<team-context>` carries the change as git counted it at the
+  spawn (`git diff --numstat HEAD`, the untracked files and the commits the
+  branch is ahead) and the session's last check, with its command, its
+  result, the edits since and the last 5 lines of its output, marked as
+  data, so the reviewer starts from them instead of reading to orient itself
+  or running the suite again. A check sent to the background no longer counts
+  as passed, and a search or a print that only names a test tool (`rg
+  vitest`, `git commit -m "fix tsc"`) is no longer taken for a check.
+- The Usage tab shows the kit's average per Claude turn under kit
+  coordination, and a **Team by role and model** table read from the
+  session log: runs, rounds, tokens and list-price cost per run for each
+  role on each model. The log's agent headings now carry the agent's id in
+  an HTML comment, so two agents sent on the same task count as two runs.
+- A **Timeline** in the Team tab: Claude's turns and each team agent's
+  rounds as text lanes on one time axis, from the first team agent to now,
+  to see whether agents ran one after another or side by side. A line over
+  the lanes gives the start time, the span and how many runs overlapped
+  another; each lane ends with its working time.
+- The pane opens with less on screen: in the Team tab only the team's
+  settings are unfolded (Team actions and the Timeline fold); every Usage
+  section folds under its header except Tokens, and the context keeps its
+  bar and colours in sight with the item lists folded; the Project
+  Summary folds its packs and "This project", and names the files that
+  are not there on one line under the buttons of those that are.
+- Skills loaded more than once share one warning line per set of places
+  they come from, with one button per place, instead of a line and a row
+  of buttons for each name.
+
+- `/agent-team ledger` sums up the trial ledger: sessions with and without
+  the team, each role on each model with its average rounds and tokens, and
+  the pane functions used. The ledger line now carries `uses` and a `models`
+  entry per role.
+- A `usage` tool the model can call, behind ToolSearch (no prompt cost until
+  used): the 5-hour window and the week with their resets, the context, the
+  time of day and the team agents running.
+- A team agent's `git commit`, `push`, `pull`, `add`, `rm`, `reset`,
+  `stash`, `checkout`, `restore`, `clean`, `switch`, `merge`, `rebase`,
+  `cherry-pick`, `revert`, `am` or `update-ref` is denied by a hook, and so
+  are `branch` and `tag` with a delete, force or move flag, `worktree
+  remove`/`prune` and `reflog expire`/`delete` (`git stash list`, `git stash
+  show`, listing branches and tags, and `--help` pass): the team leaves
+  changes unstaged in the working tree and Claude proposes commits to you.
+  The rule left the brief template. A heredoc's body is text, not commands,
+  for this guard and for the checks chip.
+- Lane and run times past an hour read in hours and minutes.
+- The explorer is now the one for reading: Claude sends it to read, search
+  or summarise more than three files, or a long one, it will not edit, not
+  only for a wide search.
+- The tester runs each test command to its end in one foreground call, in
+  its one-shot mode and with its output in a file, instead of checking on a
+  run in progress, which rereads its whole context each time.
+- Claude wears a hard hat and sticks its tongue out in the pane while it
+  edits files itself.
+- A trial ledger for comparing sessions with and without the team: while
+  measuring is on (`AGENT_TEAM_MEASURE=1`, or the new Measurement switch in
+  the Usage tab), each session end adds one JSON line of figures to
+  `agent-team/runs/ledger.jsonl` in the config folder. It stays local.
+
+### Removed
+
+- The team board (the `mcp__agent-team__team_board` tool, its notes, the
+  board line in a brief's `<team-context>`, the "recent board notes" section
+  in the Team tab and the notes in the compaction instructions), because it
+  went unused. A team agent whose edit touches a file another running agent
+  edited still gets the clash note in its tool result.
+
+### Fixed
+
+- Costs came out about 30 % low: every cache write was priced at 1.25 ×
+  input, the price of a five-minute write, while Claude Code mostly writes
+  one-hour caches, billed at 2 ×. The kit now keeps the one-hour part of each
+  turn's cache writes (`cacheWrite1h` in the ledger's tokens) and prices it
+  at 2 ×; counts saved before keep the old price.
+- The usage tool could be missing in the desktop app, which can drop the last
+  of the kit's tools registered at session start. The first turn now
+  declares them again.
+
 ## [0.10.4] - 2026-12-05
 
 ### Added

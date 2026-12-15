@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { clampCompactWindow, compactLabel, COMPACT_PRESETS, compactMax, parseCompactWindow } from '../hooks/state'
-import { AGENT_TEAM_COMMAND, boot, onTab, PANE, start, test } from './support'
+import { AGENT_TEAM_COMMAND, boot, onTab, openUsageFolds, PANE, start, test } from './support'
 import type { World } from './support'
 
 const ENGLISH = { LANG: 'en_US.UTF-8' } as const
@@ -123,6 +123,7 @@ const has = async ($: Engine, text: RegExp): Promise<boolean> => (await texts($)
 const open = async ($: Engine) => {
   await start($)
   await onTab($, 'usage')
+  await openUsageFolds($)
 }
 const typeIn = async ($: Engine, key: string, text: string) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -130,6 +131,25 @@ const typeIn = async ($: Engine, key: string, text: string) => {
   await ui.unmount()
 }
 const variantOf = async ($: Engine, key: string) => (await find($, { type: 'Button', key }))?.props.variant
+
+// ------------------------------------------------------------ the folds
+
+test('the usage tab opens with the context bar and its colours shown and the other sections folded; a press unfolds one', async ($, on) => {
+  const world = boot(on, { env: ENGLISH })
+  engine(on, world)
+  await start($)
+  await onTab($, 'usage')
+  for (const key of ['fold-usage-context', 'fold-usage-compact', 'fold-usage-measure']) expect(await find($, { type: 'Button', key }), key).toBeDefined()
+  expect(await find($, { type: 'Box', key: 'usage-bar' })).toBeDefined()
+  expect(await find($, { type: 'Button', key: 'compact-200000' })).toBeUndefined()
+  expect(await find($, { type: 'Button', key: 'toggle-measure' })).toBeUndefined()
+
+  await press($, 'fold-usage-compact')
+  expect(await find($, { type: 'Button', key: 'compact-200000' })).toBeDefined()
+  expect(await find($, { type: 'Button', key: 'toggle-measure' })).toBeUndefined()
+  await press($, 'fold-usage-compact')
+  expect(await find($, { type: 'Button', key: 'compact-200000' })).toBeUndefined()
+})
 
 // ------------------------------------------------------------ the row
 

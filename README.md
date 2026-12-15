@@ -22,7 +22,7 @@ Watch your agents work, tune each one's model and effort, and keep token use lea
 | 👥 **A real team** | Explorer, implementer, tester and reviewer, each with its own model, job and limits. |
 | 👀 **See them work** | Round little figures stand up, work, hand back a report and sit down, with the time and date in the header; a raised hand and a **?** when one stops to ask. |
 | 🪙 **Lean on tokens** | The explorer reads on Haiku, briefs carry their context, and the pane flags spawns that waste tokens or cost too much. |
-| 🤝 **A team that talks** | A shared board for notes, reports passed on to new agents, warnings when two agents edit the same file, and an estimate of what the team saves. |
+| 🤝 **A team that talks** | Reports passed on to new agents, warnings when two agents edit the same file, and an estimate of what the team saves. |
 | 🎛️ **Yours to tune** | Pick each role's model (Haiku, Sonnet, Opus) and effort (low to max) from the pane. |
 | 📊 **Usage at a glance** | 5-hour and weekly limits, when you will hit them at this pace, and the context window. |
 | 🎒 **Skill packs** | Group skills into packs, with a zone and a line on what each is for, and pick them per project; Claude loads only what each request needs. |
@@ -63,12 +63,21 @@ without it the tab still shows the local git state.
 ## 👥 The team
 
 Four agents ship inside the plugin; Claude sees them as `agent-team:<name>`.
+The team is offered, not required. Claude does most of the work itself and
+uses an agent where one pays off: reading or searching more than three files
+it will not edit, independent pieces of a change in parallel, a long test run it needs
+only as failures, or an independent review of a finished change. This follows
+Anthropic's published guidance on agent harnesses, which measured fixed
+roles and mandatory delegation as extra cost with no gain in accuracy:
+[Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/),
+[Best practices for Claude Code](https://code.claude.com/docs/en/best-practices)
+and [Create custom subagents](https://code.claude.com/docs/en/sub-agents).
 
 | | Agent | Model | Does |
 | --- | --- | --- | --- |
-| 🔦 | `explorer` | Haiku | Searches and reads code, never edits. Sent instead of Claude reading many files. |
-| 🔨 | `implementer` | Sonnet | Makes an agreed change and verifies it with tests or a build. |
-| 🧪 | `tester` | Sonnet | Writes and runs tests; reports bugs in production code instead of fixing them. |
+| 🔦 | `explorer` | Haiku | Searches and reads code, never edits. Sent to read, search or summarise more than three files, or a long one, that Claude will not edit. |
+| 🔨 | `implementer` | Sonnet | Makes an agreed change and verifies it with tests or a build. Sent for independent pieces that run in parallel. |
+| 🧪 | `tester` | Sonnet | Writes and runs tests; reports bugs in production code instead of fixing them. Sent when a suite run would flood Claude's context. |
 | 🔍 | `reviewer` | Opus | Reviews a finished diff before a commit; the costliest, so only for non-trivial changes. |
 
 - ✂️ **Short reports.** Each agent leads with its result, keeps to a word
@@ -86,7 +95,8 @@ Four agents ship inside the plugin; Claude sees them as `agent-team:<name>`.
   defaults. A model Claude names for one task still wins.
 - 🤝 **Delegation.** Out of the box, Claude Code's Agent tool tells Claude
   not to delegate unless asked. The plugin replaces that paragraph with one
-  that presents the team and points to your rules. The Delegate button in
+  that presents the team as offered, says when an agent pays off and points
+  to your rules. The Delegate button in
   the Team tab turns it off, from the next conversation on.
 
 <p align="center">
@@ -98,7 +108,9 @@ Four agents ship inside the plugin; Claude sees them as `agent-team:<name>`.
 The drawing shows Claude and its agents as round figures with big eyes, each
 holding its role's tool: an agent sits at rest until it gets a task, works
 while it runs, raises a hand with a "?" when it asks, and finishes with a
-small check and a sound of its own. Each has its own loops and one-shot
+small check and a sound of its own. While Claude edits files itself, it
+wears a hard hat and sticks its tongue out, so you can tell its own work from
+an agent's. Each has its own loops and one-shot
 moves: an envelope drops into an agent's box with its task, and a paper
 plane leaves it with the report. The slots wrap onto more rows in a narrow
 pane. In the header, the time and the date beside the title, and under it
@@ -108,9 +120,12 @@ context; the limits turn amber at 80 % and red at 95 %, the context at
 85 % and 95 % of where auto-compaction runs (or of your compaction window),
 with details on hover and a button to compact the context.
 While the context is amber or red, each prompt you type tells Claude to
-finish the topic or to write a handover. At its left, three switches mute the
+finish the topic or to write a handover. At its left, switches mute the
 sounds (🔊/🔇), turn off system notifications (🔔/🔕) and stop the
-animations (🎞/⏸), leaving every figure in a still pose; all are remembered.
+animations (🎞/⏸), leaving every figure in a still pose. While the animations
+are on, 💤 sets how long the pane waits with nothing running before the
+figures hold still (1 to 30 minutes, 2 by default), or ♾ keeps them moving.
+All are remembered.
 
 <table align="center">
   <tr>
@@ -141,7 +156,7 @@ happening in it, and the open tab is remembered.
 
 | Tab | What it shows |
 | --- | --- |
-| 👥 **Team** | Two sections that fold. **Team**: the Delegate button and the Models block. **Team actions**: one row for Claude and one per agent with its task, time, model and the skills it loaded; unfolded, its brief, tokens and report. An agent that asked reads "asking (N)" and lists its questions. Sub-tabs filter it: All (with the latest board notes), Claude, or one role with its model, effort, runs, tokens and rounds. |
+| 👥 **Team** | Two sections that fold. **Team**: the Delegate button and the Models block. **Team actions**: one row for Claude and one per agent with its task, time, model and the skills it loaded; unfolded, its brief, tokens and report. An agent that asked reads "asking (N)" and lists its questions. Sub-tabs filter it: All, Claude, or one role with its model, effort, runs, tokens and rounds. |
 | 🎒 **Skills** | Your packs and loose skills ([below](#-skill-packs)). |
 | ⚙️ **Jobs** | Installs, builds, tests and downloads with their time and, in the background, their real progress; a system notification when something long finishes. |
 | 🐙 **GitHub** | The branch, uncommitted changes, the PR with its checks and a link to the failing one, PRs waiting for your review, links to the repository; a notice when the CI it was watching finishes. |
@@ -150,20 +165,18 @@ happening in it, and the open tab is remembered.
 > [!NOTE]
 > **Rows flag waste:** a brief without Goal or Why, a repeated brief that
 > could have continued an agent, an Opus review of a change of ten lines or
-> fewer, Claude reading more than five files without the explorer, an
+> fewer, an
 > implementer or tester report with no command output (Claude is told to ask
 > for it), and an agent whose estimated cost, cache reads included, reaches
 > $3 (with advice to split the work into steps with fresh agents).
 
-**Working together.** Claude and the four agents share a team board
-(`team_board`): short notes, optionally tied to file paths, reach the agents
-they concern. A new agent's context carries the latest reports of the other
-roles and the notes that concern it. A subagent that edits a file another
+**Working together.** A new agent's context carries the latest reports of
+the other roles. A subagent that edits a file another
 running agent edited is told, and a new implementer or tester whose brief
 names files a running one works on gets a warning row.
 
 When Claude continues a team agent with SendMessage it is told which fix
-round that starts, out of 5, and after a compaction it is told which skills
+round that starts, out of 3, and after a compaction it is told which skills
 it had loaded and which agents are on a fix round.
 
 `/agent-team` hides or shows the pane. In a terminal the pane is drawn as
@@ -176,10 +189,9 @@ tab:
 
 - **Packs**: twenty-four packs, each with a name you type and up to 99
   skills, shown twenty a page. When a pack is picked, every request you send
-  offers its skills to Claude with what each one does, and Claude loads every
-  one that fits the request, leaning towards loading when in doubt. The
-  full list goes once and again when it changes; the prompts between name
-  the packs in one short line.
+  offers its skills to Claude with what each one does, and Claude loads
+  those that fit the request. The full list goes once and again when it
+  changes; the prompts between name the packs in one short line.
 - **Loose skills**: eight slots behind the "Loose skills" button; a picked
   one is loaded whole with every request.
 
@@ -223,12 +235,13 @@ edits); the plugin then gives Claude the full rules at the start of each
 interactive conversation. Without that pointer the plugin adds no rules of
 its own. The rules tell Claude:
 
-- 🧭 when to use each agent: the explorer past five files, the implementer
-  for agreed changes beyond a couple of edits, the tester after non-trivial
-  changes, the reviewer before a non-trivial commit;
-- 📝 the brief template: Goal, Why, Files, Done when, Limits; and, before
-  changing existing behaviour, to have the explorer list the tests that pin
-  it and put them in the brief;
+- 🧭 when an agent pays off, and to work directly for the rest: a wide
+  search for the explorer, independent parallel pieces for implementers, a
+  long test run for the tester, an independent review of a finished,
+  non-trivial change for the reviewer;
+- 📝 the brief template: Goal, Why, Files (with the tests that pin the
+  behaviour a change touches), Done when, Limits;
+- 🛑 to stop a fix loop and ask you after three rounds;
 - 🔁 to answer `QUESTIONS:` by continuing the same agent, and to check what
   each agent returns before accepting it.
 
@@ -294,12 +307,12 @@ then:
 | No pane | Open a new session; `/agent-team` shows it if it was hidden. |
 | Two panes | Another copy of agent-team is enabled; keep one in `/plugin`. |
 | The GitHub tab says `gh` does not answer | Install GitHub CLI and run `gh auth login`. |
-| Claude does not delegate | Check that the rules are in your `CLAUDE.md` (`/agent-team rules`) and that Delegate is on in the Team tab. |
+| Claude does not delegate | The team is offered, not required: Claude works directly unless an agent pays off. If it never delegates, check that the rules are in your `CLAUDE.md` (`/agent-team rules`) and that Delegate is on in the Team tab. |
 
 ## 🧰 Development
 
 ```text
-.claude-plugin/marketplace.json   the marketplace /plugin reads
+.claude-plugin/marketplace.json   the marketplace /plugin reads: it installs from the dist branch
 plugin/agent-team/                the plugin
   hooks/                          register.tsx (events), pane.tsx (UI), state.ts (pure logic),
                                   actions.ts (side effects), i18n.ts (English and Spanish),
@@ -307,6 +320,7 @@ plugin/agent-team/                the plugin
   agents/                         the four agents
   tests/                          the test suite
 docs/images/                      the README's pictures, drawn by scripts/readme-images/
+scripts/build-dist.sh             builds what people install: the committed plugin without tests/ (and evals/)
 ```
 
 ```bash

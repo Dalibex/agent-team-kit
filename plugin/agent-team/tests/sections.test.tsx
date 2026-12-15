@@ -34,14 +34,17 @@ const valueOf = async ($: Engine, key: string): Promise<string | undefined> => {
 // ------------------------------------------------------------ the two sections
 
 for (const surface of SURFACES) {
-  test(`on ${surface} the team tab has a "Equipo" section over a "Acciones del equipo" one, both unfolded`, async ($, on) => {
+  test(`on ${surface} the team tab has a "Equipo" section, unfolded, over a "Acciones del equipo" one, folded until opened`, async ($, on) => {
     boot(on)
     await start($)
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Button', key: 'fold-config' }))?.props.label).toBe('Equipo')
     expect((await ui.find({ type: 'Button', key: 'fold-actions' }))?.props.label).toBe('Acciones del equipo')
+    expect(await ui.find({ type: 'Button', key: 'delegation' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'main-row-x' })).toBeUndefined()
     await ui.unmount()
 
+    await press($, 'fold-actions')
     const keys = await buttonKeys($, surface)
     const at = (key: string): number => keys.indexOf(key)
     for (const key of ['fold-config', 'delegation', 'model-explorer', 'model-reviewer', 'fold-actions', 'main-row-x']) expect(at(key)).toBeGreaterThanOrEqual(0)
@@ -66,6 +69,7 @@ test('the sections are titled in English when the pane is', { options: { languag
 test('folding the first section hides Delegate and Models and keeps the second; folding it again brings them back', async ($, on) => {
   boot(on)
   await start($)
+  await press($, 'fold-actions')
 
   await press($, 'fold-config')
   const folded = await buttonKeys($)
@@ -79,9 +83,10 @@ test('folding the first section hides Delegate and Models and keeps the second; 
   expect(await buttonKeys($)).toContain('delegation')
 })
 
-test('folding the second section hides Claude and the agents and keeps the first', async ($, on) => {
+test('folding the opened second section hides Claude and the agents again and keeps the first', async ($, on) => {
   boot(on)
   await start($)
+  await press($, 'fold-actions')
 
   await press($, 'fold-actions')
   const folded = await buttonKeys($)
@@ -147,7 +152,7 @@ test('a model and an effort pressed together are both kept', async ($, on) => {
   expect(world.stored[MODELS_KEY]).toEqual(
     stored({
       tester: { model: 'opus', effort: 'high' },
-      reviewer: { model: 'haiku', effort: 'high' },
+      reviewer: { model: 'haiku', effort: 'medium' },
     }),
   )
 })

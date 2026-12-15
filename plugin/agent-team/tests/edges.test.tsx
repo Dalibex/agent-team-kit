@@ -342,12 +342,12 @@ test('compactNotes lists each team agent in a round, and the loaded skills first
   const notes = compactNotes({
     ...EMPTY,
     loaded: ['a', 'b'],
-    agents: [row({ rounds: 2 }), row({ id: 'tester-1', type: 'agent-team:tester', role: 'tester', rounds: 4 })],
+    agents: [row({ rounds: 2 }), row({ id: 'tester-1', type: 'agent-team:tester', role: 'tester', rounds: 3 })],
   })
   expect(notes).toHaveLength(3)
   expect(notes[0]).toContain('Skills loaded before compaction: a, b.')
-  expect(notes[1]).toBe('agent-team: implementer implementer-1 is on fix round 2 of 5.')
-  expect(notes[2]).toContain('tester tester-1 is on fix round 4 of 5.')
+  expect(notes[1]).toBe('agent-team: implementer implementer-1 is on fix round 2 of 3.')
+  expect(notes[2]).toContain('tester tester-1 is on fix round 3 of 3.')
 })
 
 test('the notes name an agent by its full id, and by its name when it has one', () => {
@@ -377,8 +377,8 @@ test('the cost note names the task and counts cache reads in the cost', () => {
 })
 
 test('roundNote counts the next round, from 1 for an agent never woken', () => {
-  expect(roundNote(row({}))).toContain('starts fix round 1 of 5')
-  expect(roundNote(row({ rounds: 4 }))).toContain('starts fix round 5 of 5')
+  expect(roundNote(row({}))).toContain('starts fix round 1 of 3')
+  expect(roundNote(row({ rounds: 2 }))).toContain('starts fix round 3 of 3')
 })
 
 test('teamRowAddressed finds a team agent by id or name and nobody else', () => {

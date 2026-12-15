@@ -12,7 +12,7 @@ import {
   isOverCost,
   questionsOf,
 } from '../hooks/state'
-import { boot, finish, PANE, spawn, start, test, usage } from './support'
+import { boot, finish, PANE, spawn, start, test, usage, openActions } from './support'
 
 const ENGLISH = { LANG: 'en_US.UTF-8' } as const
 
@@ -86,6 +86,7 @@ for (const head of ACCEPTED) {
     boot(on, { env: ENGLISH })
     expect(questionsOf(`${head}\n1. Which file?`)).toEqual(['Which file?'])
     await start($)
+    await openActions($)
     await spawn($, 'a1', 'agent-team:implementer')
     await report($, 'a1', `${head}\n1. Which file?`)
     expect(await send($, 'a1', 'The file is a.ts.')).toEqual([])
@@ -110,9 +111,10 @@ for (const head of REJECTED) {
     boot(on, { env: ENGLISH })
     expect(questionsOf(`${head}\n1. Which file?`)).toBeUndefined()
     await start($)
+    await openActions($)
     await spawn($, 'a1', 'agent-team:implementer')
     await report($, 'a1', `${head}\n1. Which file?`)
-    expect(await send($, 'a1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+    expect(await send($, 'a1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   })
 }
 
@@ -276,6 +278,7 @@ test('a continued agent whose round still runs is not called continued', () => {
 test('the pane row of a woken agent still running says narrow the brief, not continued', { options: { language: 'en' } }, async ($, on) => {
   boot(on, { env: ENGLISH })
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await openActions($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1', 'answer', usage('claude-opus-5-5', 0, MARK_OUTPUT))
   await wake($, 'i1', 'agent-team:implementer')
@@ -288,6 +291,7 @@ test('the pane row of a woken agent still running says narrow the brief, not con
 test('the pane row names a cache-heavy agent in Spanish, with the cache share', { options: { language: 'es' } }, async ($, on) => {
   boot(on, { env: { LANG: 'es_ES.UTF-8' } })
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await openActions($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1', 'answer', usage('claude-opus-5-5', 0, 0, 0, 20_000_000))
   expect(await has($, /^⚠ Coste ≈ \$4\.00 est\., 100% por lecturas de caché: contexto largo releído en cada llamada: divide en pasos con agentes nuevos$/)).toBe(true)
@@ -296,6 +300,7 @@ test('the pane row names a cache-heavy agent in Spanish, with the cache share', 
 test('the cost note reaches the model once per agent, and an agent that crosses later is named alone', async ($, on) => {
   const world = boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1', 'answer', usage('claude-opus-5-5', 0, MARK_OUTPUT))
   await spawn($, 'i2', 'agent-team:implementer')
@@ -323,6 +328,7 @@ test('the cost note reaches the model once per agent, and an agent that crosses 
 test('an agent over the mark is told of once it ended, not while it runs, so its cause is the settled one', async ($, on) => {
   const world = boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1', 'answer', usage('claude-opus-5-5', 0, MARK_OUTPUT))
   // woken before the next prompt: running, past the mark
@@ -368,6 +374,7 @@ test('deleting a pack removes its zones from every project of the book and drops
     '/d/with space': { p1: ['x/**'], p3: ['docs/**'] },
   })
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
+  await openActions($)
   expect(answered(await deleteByCard($, 'p1'))).toContain('Asked the person to delete')
   expect(world.stored.packZones).toEqual({ '/a': { p2: ['api/**'] }, '/c': { p2: ['svc/**'] }, '/d/with space': { p3: ['docs/**'] } })
   expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
@@ -377,6 +384,7 @@ test('deleting a pack removes its zones from every project of the book and drops
 test('deleting every pack that has zones empties the book', async ($, on) => {
   const world = bootBook(on, { '/a': { p1: ['web/**'] }, '/b': { p1: ['site/**'], p2: ['api/**'] } })
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
+  await openActions($)
   await deleteByCard($, 'p1')
   await deleteByCard($, 'p2', 'Backend')
   expect(world.stored.packZones).toEqual({})
@@ -391,6 +399,7 @@ test('deleting a pack with no zones anywhere writes nothing to the zone book', a
     return false
   }
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
+  await openActions($)
   expect(answered(await deleteByCard($, 'p3'))).toContain('Asked the person to delete')
   expect((world.stored.skillPacks2 as unknown[])[2]).toBeNull()
   expect(writes).toBe(0)
@@ -402,6 +411,7 @@ test('a zone book write that fails leaves the book as it was and the delete done
   const world = bootBook(on, book)
   world.failStoreSet = key => key === 'packZones'
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
+  await openActions($)
   const ran = (await deleteByCard($, 'p1')) as { isError?: boolean }
   expect(answered(ran)).toContain('Asked the person to delete')
   expect(ran.isError).not.toBe(true)
@@ -414,6 +424,7 @@ test('a zone book write that fails leaves the book as it was and the delete done
 test('a zone book the store cannot read leaves the delete working', async ($, on) => {
   const world = bootBook(on, { '/a': { p1: ['web/**'] } })
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
+  await openActions($)
   world.stored.packZones = 'garbage'
   const ran = (await deleteByCard($, 'p1')) as { isError?: boolean }
   expect(answered(ran)).toContain('Asked the person to delete')

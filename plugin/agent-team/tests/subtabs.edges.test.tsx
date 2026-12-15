@@ -5,12 +5,15 @@ import type { AgentRow } from '../types'
 import { CATALOG } from '../hooks/i18n'
 import type { Key } from '../hooks/i18n'
 import { AGENT_COST_WARN, costNote, FIRST_SUB_TABS, isNewStep, isOverCost, subTabsFrom, SUB_TABS_KEY } from '../hooks/state'
-import { boot, finish, PANE, spawn, test, usage } from './support'
+import { boot, finish, PANE, spawn, test, usage, openActions } from './support'
 
 const ENGLISH = { LANG: 'en_US.UTF-8' } as const
 const FOLDER = '/work/app'
 
-const startIn = ($: Engine, cwd = FOLDER) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+const startIn = async ($: Engine, cwd = FOLDER) => {
+  await $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+  await openActions($)
+}
 const press = async ($: Engine, ...keys: string[]) => {
   for (const key of keys) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -36,7 +39,6 @@ const send = async ($: Engine, to: string, message: string): Promise<string[]> =
   ((await $.tool.call({ tool: 'SendMessage', to, message } as never)) as { context?: string[] }).context ?? []
 const ask = ($: Engine, id: string) =>
   $.turn.complete({ answer: 'QUESTIONS:\n1. Which file?', durationMs: 1000, isAborted: false, turnId: `q-${id}`, agentId: id, reason: 'answer' } as never)
-const post = ($: Engine, text: string) => $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text } as never)
 
 const row = (more: Partial<AgentRow>): AgentRow => ({
   id: 'a1',
@@ -143,18 +145,6 @@ test('one running and one asking agent of a role: the label shows the dot, and ?
   expect(await labelOf($, 'tab-team')).toBe('Team ?1')
 })
 
-test('the board shows all of five notes and only the newest five of twelve', { options: { language: 'en' } }, async ($, on) => {
-  boot(on, { env: ENGLISH })
-  await startIn($)
-  expect(await has($, /^No notes on the board yet\.$/)).toBe(true)
-  for (let i = 1; i <= 5; i += 1) await post($, `note ${i}`)
-  for (let i = 1; i <= 5; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(true)
-  expect(await has($, /^No notes on the board yet\.$/)).toBe(false)
-  for (let i = 6; i <= 12; i += 1) await post($, `note ${i}`)
-  for (let i = 1; i <= 7; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(false)
-  for (let i = 8; i <= 12; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(true)
-})
-
 // ------------------------------------------------------------ the cost warning at its edges
 
 test('the cost note at the mark: the total warns at the limit, and a last round at the limit blames the brief', () => {
@@ -209,7 +199,7 @@ test('"new step" in the middle of a message is a fix: it gets the round note', {
   await startIn($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1')
-  expect(await send($, 'i1', 'Please fix the test. New step later.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Please fix the test. New step later.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   expect(await find($, { type: 'Text', text: /↻1$/ })).toBeDefined()
 })
@@ -219,10 +209,10 @@ test('"New steps" and "Newstep" are fixes: each gets the round note', { options:
   await startIn($)
   await spawn($, 'i1', 'agent-team:implementer')
   await finish($, 'i1')
-  expect(await send($, 'i1', 'New steps are listed below.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'New steps are listed below.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   await finish($, 'i1')
-  expect(await send($, 'i1', 'Newstep: add X')).toEqual([expect.stringContaining('starts fix round 2 of 5')])
+  expect(await send($, 'i1', 'Newstep: add X')).toEqual([expect.stringContaining('starts fix round 2 of 3')])
 })
 
 test('"**New step**:" and "\\n__new step__" open a step: no round note, no round counted', { options: { language: 'en' } }, async ($, on) => {
@@ -265,7 +255,7 @@ test('a new-step SendMessage to a running agent is no step: nothing is marked', 
   expect(await send($, 'i1', 'New step: go.')).toEqual([])
   await finish($, 'i1')
   // it ended without a wake in between: the next fix is the first round
-  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
 })
 
 test('an agent continued twice with "New step" is continued too often, though it ran no fix round', { options: { language: 'en' } }, async ($, on) => {
@@ -298,7 +288,7 @@ test('a "New step" send that never woke the agent leaves no mark: the next fix c
   await finish($, 'i1')
   expect(await send($, 'i1', 'New step: go.')).toEqual([])
   // no wake: the next message is a fix and its wake is a round
-  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Fix the test.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   expect(await find($, { type: 'Text', text: /↻1$/ })).toBeDefined()
 })
@@ -326,10 +316,10 @@ test('the sub-tab rows wrap at 20 columns, in Spanish too', { options: { languag
 
 // ------------------------------------------------------------ the texts
 
-const NEW_KEYS = (Object.keys(CATALOG.en) as Key[]).filter(key => /^(sub\.|team\.(role|board)\.|warn\.cost|session\.|project\.summary\.|project\.plugin)/.test(key))
+const NEW_KEYS = (Object.keys(CATALOG.en) as Key[]).filter(key => /^(sub\.|team\.role\.|warn\.cost|session\.|project\.summary\.|project\.plugin)/.test(key))
 const slots = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort()
 
-test('the sub-tab, role, board, session and cost-warning texts exist in English and Spanish with the same slots', () => {
+test('the sub-tab, role, session and cost-warning texts exist in English and Spanish with the same slots', () => {
   expect(NEW_KEYS.length).toBeGreaterThan(20)
   for (const key of [
     'sub.project.summary',
@@ -338,8 +328,6 @@ test('the sub-tab, role, board, session and cost-warning texts exist in English 
     'sub.project.session',
     'sub.team.all',
     'team.role.empty',
-    'team.board.title',
-    'team.board.empty',
     'warn.cost',
     'warn.cost.last',
     'warn.cost.brief',

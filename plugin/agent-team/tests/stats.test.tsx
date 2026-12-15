@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openUsageFolds } from './support'
 import type { Engine } from 'claude-code/testing'
 import type { On, SessionContextBreakdown } from 'claude-code'
 
@@ -242,6 +242,19 @@ test('a stored tab id of the usage tab is read back; an unknown one is not', () 
 
 // ------------------------------------------------------------ the tab
 
+test('the usage tab opens with Tokens unfolded, the one section that does, and a press folds it', async ($, on) => {
+  const world = boot(on)
+  answerBreakdown(on, world)
+  await play($, world)
+  await onTab($, 'usage')
+  const line = /^.+ entrada · .+ salida$/
+  expect(await shows($, 'desktop', line, 'Text', 'usage')).toBe(true)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'fold-usage-tokens' })
+  await ui.unmount()
+  expect(await shows($, 'desktop', line, 'Text', 'usage')).toBe(false)
+})
+
 test('before any turn, and with no breakdown to read, the usage tab says there is nothing counted', async ($, on) => {
   boot(on)
   await start($)
@@ -258,6 +271,7 @@ for (const [lang, env, words] of [
       answerBreakdown(on, world)
       await play($, world)
       await onTab($, 'usage')
+      await openUsageFolds($)
 
       const texts = await cardTexts($, surface)
       const all = texts.join('\n')
@@ -291,6 +305,7 @@ test('English figures, and the costliest turn names its prompt', async ($, on) =
   answerBreakdown(on, world)
   await play($, world)
   await onTab($, 'usage')
+  await openUsageFolds($)
   const all = (await cardTexts($, 'desktop')).join('\n')
   expect(all).toContain('35k in · 5.5k out')
   expect(all).toContain('Biggest turns')
@@ -303,6 +318,8 @@ test('the spend line moved from the team tab to the usage tab', async ($, on) =>
   const world = boot(on)
   answerBreakdown(on, world)
   await play($, world)
+  await onTab($, 'usage')
+  await openUsageFolds($)
   expect(await shows($, 'desktop', /^Sesión$/, 'Text', 'usage')).toBe(true)
   expect(await shows($, 'desktop', /^Sesión$/, 'Text', 'team')).toBe(false)
 })
@@ -322,6 +339,7 @@ test('the breakdown is asked as a summary when the tab opens, and at Claude’s 
   await world.clock.advance(5000)
   expect(asked).toEqual(['summary'])
   await onTab($, 'usage')
+  await openUsageFolds($)
   expect(asked).toEqual(['summary', 'summary'])
   // shown: Claude's turn end reads again, an agent's does not, the ticker never
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 10, 10))
@@ -432,6 +450,7 @@ test('a compaction that ran is counted on the tab; one the engine skipped is not
   const count = async (): Promise<string> => {
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer', usage: usage('claude-opus-5-5', 1, 1) })
     await onTab($, 'usage')
+    await openUsageFolds($)
 
     return (await cardTexts($, 'desktop')).join('\n')
   }

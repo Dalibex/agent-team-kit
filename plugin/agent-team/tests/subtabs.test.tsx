@@ -3,14 +3,17 @@ import type { Engine } from 'claude-code/testing'
 
 import type { AgentRow } from '../types'
 import { AGENT_COST_WARN, agentCacheCost, agentCost, costCauseOf, costNote, FIRST_SUB_TABS, isNewStep, isOverCost, projectKeyOf, subTabsFrom, SUB_TABS_KEY } from '../hooks/state'
-import { boot, finish, PANE, spawn, test, usage } from './support'
+import { boot, finish, PANE, spawn, test, usage, openActions } from './support'
 
 const ENGLISH = { LANG: 'en_US.UTF-8' } as const
 const CONFIG = '/fake/config'
 const FOLDER = '/work/app'
 const MESSAGES = [{ role: 'user', text: 'hi', toolUses: [] }]
 
-const startIn = ($: Engine, cwd = FOLDER) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+const startIn = async ($: Engine, cwd = FOLDER) => {
+  await $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+  await openActions($)
+}
 const press = async ($: Engine, ...keys: string[]) => {
   for (const key of keys) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -36,7 +39,6 @@ const send = async ($: Engine, to: string, message: string): Promise<string[]> =
   ((await $.tool.call({ tool: 'SendMessage', to, message } as never)) as { context?: string[] }).context ?? []
 const ask = ($: Engine, id: string) =>
   $.turn.complete({ answer: 'QUESTIONS:\n1. Which file?', durationMs: 1000, isAborted: false, turnId: `q-${id}`, agentId: id, reason: 'answer' } as never)
-const post = ($: Engine, text: string) => $.tool.call({ tool: 'mcp__agent-team__team_board', action: 'post', text } as never)
 
 const row = (more: Partial<AgentRow>): AgentRow => ({
   id: 'a1',
@@ -140,18 +142,6 @@ test('a role sub-tab shows its header and only its rows; Claude shows its own ro
   expect(await has($, /^Claude · 0 turns · 0 tokens$/)).toBe(true)
   expect(await find($, { type: 'Button', key: 'main-row-x' })).toBeDefined()
   expect(await find($, { type: 'Button', key: 'agent-i1-x' })).toBeUndefined()
-})
-
-test('All ends with the last five board notes, author and text one line each', { options: { language: 'en' } }, async ($, on) => {
-  boot(on, { env: ENGLISH })
-  await startIn($)
-  expect(await has($, /^Recent board notes$/)).toBe(true)
-  expect(await has($, /^No notes on the board yet\.$/)).toBe(true)
-  for (let i = 1; i <= 6; i += 1) await post($, `note ${i}`)
-  expect(await has($, /^claude: note 1$/)).toBe(false)
-  for (let i = 2; i <= 6; i += 1) expect(await has($, new RegExp(`^claude: note ${i}$`))).toBe(true)
-  await press($, 'sub-team-tester')
-  expect(await has($, /^Recent board notes$/)).toBe(false)
 })
 
 // ------------------------------------------------------------ the Project card
@@ -345,7 +335,7 @@ test('a SendMessage that opens a new step counts no round and gets no fix-round 
   await finish($, 'i1')
   expect(await find($, { type: 'Text', text: /↻/ })).toBeUndefined()
   // a fix after them is the first round
-  expect(await send($, 'i1', 'Fix the failing test; this is not a new step.')).toEqual([expect.stringContaining('starts fix round 1 of 5')])
+  expect(await send($, 'i1', 'Fix the failing test; this is not a new step.')).toEqual([expect.stringContaining('starts fix round 1 of 3')])
   await wake($, 'i1', 'agent-team:implementer')
   expect(await find($, { type: 'Text', text: /↻1$/ })).toBeDefined()
 })

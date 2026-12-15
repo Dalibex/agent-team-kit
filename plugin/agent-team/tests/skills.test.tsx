@@ -142,7 +142,7 @@ test('the slots come back from the store, short names on the buttons', async ($,
   expect(await shows($, 'desktop', /^frontend-design$/, 'Button')).toBe(true)
 })
 
-test('a picked skill stays picked and rides with every prompt until it is unpicked', async ($, on) => {
+test('a picked skill stays picked until it is unpicked; its reminder goes once, not with every prompt', async ($, on) => {
   const world = boot(on, { store: { skillSlots: SLOTS } })
   await start($)
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -162,10 +162,10 @@ test('a picked skill stays picked and rides with every prompt until it is unpick
   // a skill already loaded is not loaded again on every prompt
   expect(said).toContain('unless it is already loaded')
 
-  // still picked: the next prompt carries it too
+  // still picked, but the reminder already sits in the conversation: the next prompt goes bare
   expect(await shows($, 'desktop', /^✦ code-review$/)).toBe(true)
   await ask($, 'y ahora otra cosa')
-  expect(world.submitted[1]?.context.join('\n')).toContain('"code-review"')
+  expect(world.submitted[1]?.context).toEqual([])
 
   // unpicked: the prompts after it go bare
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -174,6 +174,108 @@ test('a picked skill stays picked and rides with every prompt until it is unpick
   await ask($, 'sin skills')
   expect(world.submitted[2]?.context).toEqual([])
   expect(await shows($, 'desktop', /^✦ code-review$/)).toBe(false)
+})
+
+test('the picked skills reminder goes with the first prompt, again when the picks change, and again after a compaction', async ($, on) => {
+  const world = boot(on, { store: { skillSlots: SLOTS } })
+  await start($)
+  const pressSlot = async (key: string) => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key })
+    await ui.unmount()
+  }
+  const said = () => world.submitted.at(-1)?.context.join('\n') ?? ''
+  await pressSlot('slot-btn-0')
+
+  await ask($, 'uno')
+  expect(said()).toContain('"code-review"')
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+
+  // another skill picked: the reminder names both, once
+  await pressSlot('slot-btn-1')
+  await ask($, 'tres')
+  expect(said()).toContain('"code-review"')
+  expect(said()).toContain('"frontend-design:frontend-design"')
+  await ask($, 'cuatro')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+
+  // a compaction drops it from the conversation: the next prompt carries it again
+  world.isCompacting = true
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'hi', toolUses: [] }] } as never)
+  await ask($, 'cinco')
+  expect(said()).toContain('"code-review"')
+  await ask($, 'seis')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+})
+
+/** Picks the first slot and sends two prompts: the first carries the reminder, the second goes bare. */
+const pickedAndSent = async ($: Engine, world: World): Promise<void> => {
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'slot-btn-0' })
+  await ui.unmount()
+  await ask($, 'uno')
+  expect(world.submitted.at(-1)?.context.join('\n')).toContain('"code-review"')
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+}
+
+// A swap that goes through (a rewind, a /branch) forgets what was sent; the test engine cannot answer one ({ id } is
+// core's alone), so only the veto, which leaves the conversation and what it holds, is pinned here.
+test('a vetoed swap keeps the conversation, so the reminder is not sent again', async ($, on) => {
+  const world = boot(on, { store: { skillSlots: SLOTS } })
+  on('session.load', () => ({ skip: 'not now' }))
+  await pickedAndSent($, world)
+  await $.session.load({ id: 's1', messages: [] } as never)
+  await ask($, 'tres')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+})
+
+test('a prompt dropped beneath does not count as having carried the reminder', async ($, on) => {
+  const world = boot(on, { store: { skillSlots: SLOTS } })
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'slot-btn-0' })
+  await ui.unmount()
+  world.dropSubmit = 'blocked by a settings hook'
+  await ask($, 'uno')
+  world.dropSubmit = undefined
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context.join('\n')).toContain('"code-review"')
+})
+
+for (const [name, fresh] of [
+  ['a /clear', ($: Engine) => $.session.end({ reason: 'clear', sessionId: 's1' } as never)],
+  ['a resume', ($: Engine) => $.session.end({ reason: 'resume', sessionId: 's1' } as never)],
+  ['a startup', ($: Engine) => $.classic.SessionStart({ source: 'startup' } as never)],
+] as const) {
+  test(`${name} sends the picked skills reminder again`, async ($, on) => {
+    on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+    const world = boot(on, { store: { skillSlots: SLOTS } })
+    await pickedAndSent($, world)
+    await fresh($)
+    await ask($, 'tres')
+    expect(world.submitted.at(-1)?.context.join('\n')).toContain('"code-review"')
+  })
+}
+
+test('a skill unpicked and picked again is reminded again', async ($, on) => {
+  const world = boot(on, { store: { skillSlots: SLOTS } })
+  await start($)
+  const pressSlot = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'slot-btn-0' })
+    await ui.unmount()
+  }
+  await pressSlot()
+  await ask($, 'uno')
+  await pressSlot()
+  await ask($, 'dos')
+  expect(world.submitted.at(-1)?.context).toEqual([])
+  await pressSlot()
+  await ask($, 'tres')
+  expect(world.submitted.at(-1)?.context.join('\n')).toContain('"code-review"')
 })
 
 test('two picks ride together; pressing a pick again drops it', async ($, on) => {
@@ -252,8 +354,8 @@ test('a slot is wide enough for its name, and the pointer on it shows the whole 
   const cell = (await ui.findAll({ type: 'Box' })).find(box => box.key === 'slots-0')
   expect(cell?.props.width).toBe('50%')
   // the tooltip: hidden until the pointer rests on its slot, with the full name and the description
-  // (the three switches' cards and the drawing's own card, under the pointer over the drawing, come first: left out)
-  const tips = (await ui.findAll({ type: 'Box' })).filter(box => box.props.display === 'none').slice(4)
+  // (the four switches' cards and the drawing's own card, under the pointer over the drawing, come first: left out)
+  const tips = (await ui.findAll({ type: 'Box' })).filter(box => box.props.display === 'none').slice(5)
   expect(tips).toHaveLength(2)
   // (the hover that reveals them is applied by the surface; the test kit does not expose it)
   expect(await ui.find({ type: 'Text', text: new RegExp(`^${LONG}$`) })).toBeDefined()

@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { drawTeam, pulseColorOf } from '../hooks/drawing'
@@ -197,6 +197,7 @@ test('the message flies purple back from an agent that asks and out to one woken
 test('an agent whose report opens with QUESTIONS: stays asking after the afterglow, until a message wakes it', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore', { description: 'Map the repo' })
   await report($, 'a1', 'QUESTIONS:\n1. Which folder?\n2. Which depth?')
 
@@ -228,6 +229,7 @@ test('an agent whose report opens with QUESTIONS: stays asking after the aftergl
 test('a woken agent that is not asking again does not pulse purple, and one that asks again is asking again', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await report($, 'a1', 'QUESTIONS:\n- first?')
   await $.turn.start({ text: 'answer', turnId: 't2', agentId: 'a1' } as never)
@@ -240,6 +242,7 @@ test('a woken agent that is not asking again does not pulse purple, and one that
 test('the pane row reads "pregunta (N)" with a "?" mark, and unfolding lists the questions first', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore', { description: 'Map the repo' })
   await report($, 'a1', 'QUESTIONS:\n1. Which folder?\n2. Which depth?')
 
@@ -266,6 +269,7 @@ test('the pane row reads "pregunta (N)" with a "?" mark, and unfolding lists the
 test('the row says "asking (N)" in English', { options: { language: 'en' } }, async ($, on) => {
   boot(on, { env: { LANG: 'en_US.UTF-8' } })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await report($, 'a1', 'QUESTIONS:\n- one\n- two\n- three')
 
@@ -275,6 +279,7 @@ test('the row says "asking (N)" in English', { options: { language: 'en' } }, as
 test('a report that is not asking, or an end that is not an answer, leaves no questions', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await finish($, 'a1', 'answer')
   expect(explorerSlot(await drawingOf($)).slot).not.toContain(QMARK)
@@ -289,6 +294,7 @@ test('a report that is not asking, or an end that is not an answer, leaves no qu
 test('questions are read from the whole report, not from its clipped copy', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   // a header far below the first 2000 characters would be lost to the clip; the header opens the report, the list is long
   const items = Array.from({ length: 5 }, (_, i) => `${i + 1}. ${'y'.repeat(600)}`).join('\n')
@@ -302,6 +308,7 @@ test('questions are read from the whole report, not from its clipped copy', asyn
 test('a long run that ends asking raises "tiene preguntas", not "terminó"; a short one raises nothing', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await report($, 'a1', 'QUESTIONS:\n- quick?')
   expect(world.notified).toEqual([])

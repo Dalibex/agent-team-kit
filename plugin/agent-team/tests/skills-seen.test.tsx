@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { boot, finish, shows, spawn, start } from './support'
@@ -10,6 +10,7 @@ const loadSkill = ($: Engine, skill: string, agentId?: string) =>
 test("the skills Claude loads this turn show under its row, and a new turn starts clean", async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'hola', turnId: 't1' } as never)
   await loadSkill($, 'urbanpulse-dev:urbanpulse-dev')
   await loadSkill($, 'engineering:debug')
@@ -24,6 +25,7 @@ test("the skills Claude loads this turn show under its row, and a new turn start
 test("an agent's row says which skills it loaded, and keeps them once it ends", async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await loadSkill($, 'code-quality:code-quality', 'a1')
   await loadSkill($, 'ponytail', 'a1')
@@ -34,6 +36,7 @@ test("an agent's row says which skills it loaded, and keeps them once it ends", 
 test('an agent woken again starts its list over', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await loadSkill($, 'ponytail', 'a1')
   await finish($, 'a1')

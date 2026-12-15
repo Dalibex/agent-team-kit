@@ -5,7 +5,7 @@ import { clockParts } from './clock'
 import { t } from './i18n'
 import { contextLevelOf, levelOf, percentText, projectionOf, resetClock, roundTokens, windowName } from './usage'
 import { ASK, BRAND, branding, CARD, CONTEXT_COLOR, EASE, EASE_OUT, esc, INK, LEVEL_COLOR, LOOK, neonTint, neonWord, pixelWord, roleName, SOFT, spline, starfield, statusText, WARN, wordWidth } from './look'
-import { AFTERGLOW_MS, apiErrorAtOf, attrOf, familyOf, FRAME_HOLD_MS, isAlive, isAsking, isLoop, isOverReading, isShellRunning, MAIN_END_MS, PULSE_MS, SHELL_DONE_MS, SETTLE_MS, SHELL_MS, SMIL_TAG, liveStretchOf, toolKindOf } from './state'
+import { AFTERGLOW_MS, apiErrorAtOf, attrOf, familyOf, FRAME_HOLD_MS, isAlive, isAsking, isLoop, isRestingAt, isShellRunning, MAIN_END_MS, PULSE_MS, SHELL_DONE_MS, SETTLE_MS, SHELL_MS, SMIL_TAG, liveStretchOf, toolKindOf } from './state'
 import type { ToolKind } from './state'
 
 // ---------------------------------------------------------------- figures
@@ -159,13 +159,33 @@ const drowse = (m: Mo, B: string, eyes: readonly Eye[], dur = 5): string =>
 const glance = (dx: number, dur: number): string => loop('translate', ['0 0', `${dx} 0`, '0 0', `${-dx} 0`, '0 0'], dur)
 
 /**
+ * Claude's hard hat, worn in place of its antenna while it edits files itself:
+ * a ribbed dome pulled down over the headset, a brim all round with its shadow
+ * underneath, tipped a little to one side.
+ */
+const hardHat =
+  '<g transform="rotate(-5 30 16)">' +
+  `<path d="M 11 16 C 11 4 18 0.5 30 0.5 C 42 0.5 49 4 49 16 Z" fill="${Y}"/>` +
+  stroke('M 20 15.5 C 20 8 23 3.5 27 2', O, 1.4) +
+  stroke('M 40 15.5 C 40 8 37 3.5 33 2', O, 1.4) +
+  rr(27, 0.6, 6, 15.4, 3, O) +
+  stroke('M 15.5 11 C 16.5 6.5 19.5 4 23.5 3.2', '#ffffff', 1.6, 0.5) +
+  seg(8.5, 19.2, 51.5, 19.2, 1.2, '#000000') +
+  rr(6, 14.5, 48, 4.6, 2.3, O) +
+  '</g>'
+/** The tongue poking out of the corner of its smile, the smile's line drawn over its root: concentration. */
+const tongue = `<path d="M 29.8 34.6 Q 29.4 39.8 31.7 39.8 Q 34 39.8 33.5 34.2 Z" fill="#ff6b9a"/>` + seg(31.7, 35.6, 31.7, 38.2, 0.8, '#d94f7d')
+/** The tongue's little wag while it builds, about its root. */
+const tongueWag = (busy: boolean): string => loop('rotate', ['0 31.7 34.5', '-8 31.7 34.5', '0 31.7 34.5', '6 31.7 34.5', '0 31.7 34.5'], busy ? 1.1 : 2.4)
+
+/**
  * Standing, eyes open, its tool raised: a role at work. Moving, its working
  * loop: a blink, and the tool at work (Claude's waves, light and waving arm,
  * the lantern's sway, the hammer and its sparks, the tube's bubbles, the
  * reviewer's reading eyes, scan line and glint); calmer while it only waits
  * (`busy` false, when it asks).
  */
-const standing = (role: Role, m: Mo = STILL): string => {
+const standing = (role: Role, m: Mo = STILL, isBuilding = false): string => {
   const B = LOOK[role].color
   const { D, L } = TONES[role]
   // the calm loops run about twice as slow
@@ -174,22 +194,25 @@ const standing = (role: Role, m: Mo = STILL): string => {
     case 'main':
       // antenna signal waves, four legs, an arm up and one at the side, a headset with its mic, a smile
       return (
-        part(
+        (isBuilding
+          ? ''
+          : part(
           m,
           stroke('M 23 6.5 Q 20 3 23 -0.5', Y, 1.4, 0.8) +
             stroke('M 37 6.5 Q 40 3 37 -0.5', Y, 1.4, 0.8) +
             stroke('M 19 2 Q 14 3.5 19 9', Y, 1.2, 0.45) +
             stroke('M 41 2 Q 46 3.5 41 9', Y, 1.2, 0.45),
           loop('opacity', [1, 0.15, 1], m.busy ? 0.9 : 2.4, undefined, SOFT),
-        ) +
+        )) +
         [13, 21, 35, 43].map(x => rr(x, 42, 4.5, 10, 2, B)).join('') +
         rr(47, 29, 10, 7, 3.5, B) +
         part(m, seg(12, 29, 4, 17, 6.5, B) + dot(4, 15.5, 3.8, B), loop('rotate', ['0 12 29', '-20 12 29', '6 12 29', '-20 12 29', '0 12 29'], 1.4 * f)) +
         rr(9, 12, 42, 33, 11, B) +
         rr(13, 15, 34, 4, 2, L, 0.35) +
         stroke('M 10 19 Q 30 1 50 19', V, 2.4) +
-        seg(30, 13, 30, 5, 2.6, '#f3a56b') +
-        part(m, dot(30, 3.5, 3.2, Y), loop('opacity', [1, 0.3, 1], m.busy ? 0.5 : 1.6, undefined, SOFT)) +
+        (isBuilding
+          ? hardHat
+          : seg(30, 13, 30, 5, 2.6, '#f3a56b') + part(m, dot(30, 3.5, 3.2, Y), loop('opacity', [1, 0.3, 1], m.busy ? 0.5 : 1.6, undefined, SOFT))) +
         rr(46.5, 17, 6, 10, 3, V) +
         stroke('M 49 26 Q 48 35 37 36.5', V, 1.6) +
         dot(36, 36.6, 2, V) +
@@ -199,6 +222,7 @@ const standing = (role: Role, m: Mo = STILL): string => {
         blink(m, B, [[17, 19, 10, 11, 5], [31, 19, 10, 11, 5]], 4.2) +
         seg(18, 16.5, 25, 15.5, 1.6, D) +
         seg(33, 15.5, 40, 16.5, 1.6, D) +
+        (isBuilding ? part(m, tongue, tongueWag(m.busy)) : '') +
         stroke('M 24.5 33 Q 29 37 33.5 33', K, 1.7) +
         dot(16, 32, 2.8, '#ff4fa3', 0.3) +
         dot(42, 32, 2.8, '#ff4fa3', 0.3)
@@ -636,14 +660,14 @@ const SWITCH_S = 0.2
  * its still frame, which is also the first frame of every loop: a loop
  * starting from its state's start moves off the still pose without a jump.
  */
-export const figure = (role: Role, pose: Pose, cx: number, base: number, k = 1, motion?: FigureMotion): string => {
+export const figure = (role: Role, pose: Pose, cx: number, base: number, k = 1, motion?: FigureMotion, isBuilding = false): string => {
   const ox = Number((cx - 32 * k).toFixed(2))
   const oy = Number((base - 58 * k).toFixed(2))
   const t = motion?.transition
   const posed = (p: Pose, m: Mo): string => {
     const isUp = p === 'working' || p === 'asking'
     const bob = isUp ? loop('translate', ['0 0', '0 -1.5', '0 0'], p === 'working' ? 0.6 : 2.4) : ''
-    const body = part(m, isUp ? standing(role, m) : seated(role, m), bob)
+    const body = part(m, isUp ? standing(role, m, isBuilding) : seated(role, m), bob)
     return body + (p === 'asking' ? raisedHand(role, m.on && t?.kind === 'ask' ? t.begin : undefined) : '')
   }
   const m: Mo = motion === undefined ? STILL : { on: true, busy: pose === 'working' }
@@ -1324,6 +1348,8 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean): Leaf => {
     BASE,
     1,
     isMotionOn ? motionOf(start, epoch, leadTransition(squad, at, epoch, isWorking)) : undefined,
+    // the hard hat and tongue: Claude is building the change itself, not a subagent
+    isInTool && toolKindOf(main.lastTool) === 'edit',
   )
   if (isMotionOn && errorAt !== undefined && at - errorAt < MAIN_END_MS) {
     // a shake: the API cut the turn short
@@ -1347,21 +1373,6 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean): Leaf => {
       isMotionOn
         ? `<g>${mark}${shot('opacity', [1, 0], MARK_FADE_S, MAIN_END_MS / 1000 - MARK_FADE_S, -secondsSince(main.endedAt, epoch))}</g>`
         : mark,
-    )
-  }
-  if (isOverReading(squad.main)) {
-    // on the box's left side, under the tool badge (Claude over-reads while it reads) and clear of the corner marks
-    const bx = BOX.x + 16
-    const by = BOX.y + BADGE.dy + BADGE.h + 24
-    // no count in the title: each file read would change the markup and jump the loops (the tips card has the count)
-    out.push(
-      `<g><title>${esc(t('warn.overread.badge'))}</title>` +
-        // phased to the wall clock, like the header: a tool-kind change redraws the leaf without a snap in the pulse
-        since(
-          0,
-          `<circle cx="${bx}" cy="${by}" r="9" fill="${WARN}"><animate attributeName="r" values="8;10;8" ${spline(3)} dur="1.2s" repeatCount="indefinite"/></circle>`,
-        ) +
-        `<text x="${bx}" y="${by + 4.5}" text-anchor="middle" font-size="13" font-weight="bold" fill="${INK}">!</text></g>`,
     )
   }
   // the bar carries no call count: that would change the markup every few tool calls
@@ -1548,10 +1559,19 @@ const slotLeaf = (slot: Slot, i: number, at: number, isMotionOn: boolean, epoch:
  * redraws that agent's image alone. With motion off every image is drawn
  * still: no SMIL at all, and no one-shot pieces that would stand frozen.
  */
-export const teamDrawing = (squad: Team, at: number, u: Usage, isMotionOn = true, roleModels: Partial<Record<Role, string>> = {}): TeamDrawing => {
+export const teamDrawing = (
+  squad: Team,
+  at: number,
+  u: Usage,
+  isMotionOn = true,
+  roleModels: Partial<Record<Role, string>> = {},
+  restMs?: number,
+): TeamDrawing => {
   const slots = slotsOf(squad)
   const isLive = isMotionOn && isAlive(squad, at)
-  const still = (leaf: Leaf): Leaf => (isMotionOn ? leaf : { ...leaf, source: frozen(leaf.source) })
+  // Resting, the figures hold their still poses as with motion off: nothing is live, so no one-shot is under way.
+  const isStill = !isMotionOn || isRestingAt(squad, at, restMs)
+  const still = (leaf: Leaf): Leaf => (isStill ? { ...leaf, source: frozen(leaf.source) } : leaf)
   const ofSlot = (slot: Slot): AgentRow[] =>
     slot.role === 'other' ? (slot.agent === undefined ? [] : [slot.agent]) : squad.agents.filter(a => a.role === slot.role)
   // A slot changes as its own agents start and end and as their windows close.

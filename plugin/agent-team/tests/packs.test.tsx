@@ -96,7 +96,7 @@ test('picks stored for the project ride along with its prompts', async ($, on) =
   // the pack offers what the loose pick does not already load
   expect(context[1]).toContain('- "UrbanPulse":\n  - "urbanpulse-dev:urbanpulse-dev"\n')
   expect(context[1]).not.toContain('"code-review"')
-  expect(context[1]).toContain('when in doubt, load it')
+  expect(context[1]).not.toContain('when in doubt')
 })
 
 test('a stored pick whose slot or pack is gone is dropped', async ($, on) => {
@@ -591,7 +591,8 @@ test('a pack offers each skill with its description, cut on a word, or its bare 
   expect(line).toContain(
     `- "UrbanPulse":\n  - "urbanpulse-dev:urbanpulse-dev": Working guide for the UrbanPulse project.\n  - "code-review": ${cut}\n  - "bare"\n`,
   )
-  expect(line).toContain('when in doubt, load it; skip only the ones clearly unrelated to the request')
+  expect(line).toContain('whose description fits it and that are not loaded yet in this conversation')
+  expect(line).not.toContain('when in doubt')
   expect(line).toContain('When you brief a subagent, name the ones that fit its task.')
 })
 

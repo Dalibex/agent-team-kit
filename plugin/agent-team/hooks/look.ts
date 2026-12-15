@@ -46,6 +46,9 @@ export const NOTIFY_OFF = '🔕'
 /** The animations switch's label, on and off: a film strip while the drawing moves, a pause while it holds still. */
 export const MOTION_ON = '🎞'
 export const MOTION_OFF = '⏸'
+/** The rest button: the figures hold still after a quiet stretch (its minutes on the hover card), or keep moving. */
+export const REST_ON = '💤'
+export const REST_NEVER = '♾'
 
 export const STATUS_MARK: Record<AgentStatus, string> = { running: '●', done: '✓', failed: '✗', stopped: '■' }
 export const statusText = (status: AgentStatus): string => t(`status.${status}`)
@@ -60,7 +63,10 @@ export const tokenLine = (tokens: Tokens): string =>
 export const seconds = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000))
 
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
 
 export const esc = (text: string): string =>

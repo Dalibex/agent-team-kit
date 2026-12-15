@@ -131,17 +131,40 @@ Two rulesets enforce this (Settings → Rules → Rulesets):
 The kit follows [Semantic Versioning](https://semver.org/). The version
 lives in `plugin/agent-team/.claude-plugin/plugin.json`. People install and
 update through the marketplace in `.claude-plugin/marketplace.json`, which
-reads the plugin from `main`, so what is on `main` is what they get. A
-release:
+reads the plugin from the `dist` branch: the plugin folder as committed,
+without its tests (and its evals, once there are any), built by
+`scripts/build-dist.sh` and published by the release workflow. What is on
+`main` reaches people only with a release. Apart from creating it once (below),
+never commit to `dist` by hand. A release:
 
 1. Move `[Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md`, bump
    the version in `plugin.json`, and merge that pull request
    (`chore(release): vX.Y.Z`).
 2. Tag `main`: `git tag -a vX.Y.Z -m "vX.Y.Z"` and `git push origin vX.Y.Z`.
-3. The `release` workflow checks that the tag matches `plugin.json` and
-   publishes the GitHub release with the install commands and that
-   version's changelog section. The pane's update notice reads the latest
-   release.
+3. The `release` workflow checks that the tag matches `plugin.json`, adds
+   one commit with the built plugin to `dist`, and publishes the GitHub
+   release with the install commands and that version's changelog
+   section. CI builds and validates the same tree on every change. The
+   pane's update notice reads the latest release. The workflow never moves
+   `dist` back to an older version. A re-run of a tag `dist` already holds
+   publishes nothing new if it builds the same content and fails if it does
+   not (a moved tag), and an existing GitHub release is left as it is. Tags
+   are plain `vX.Y.Z`; push one at a time.
+
+`dist` has to exist before `marketplace.json` points at it on `main`. To
+create it once, from the latest release tag (here v0.10.4), in a terminal at
+the repository root:
+
+```bash
+git worktree add --detach ../agent-team-dist
+git -C ../agent-team-dist checkout --orphan dist
+git -C ../agent-team-dist rm -rqf .
+bash scripts/build-dist.sh ../agent-team-dist v0.10.4
+git -C ../agent-team-dist add -A
+git -C ../agent-team-dist commit -m "agent-team 0.10.4"
+git push origin dist
+git worktree remove ../agent-team-dist
+```
 
 Claude Code caches a plugin by version: a change that does not bump it is
 not picked up by people who already installed the same version.

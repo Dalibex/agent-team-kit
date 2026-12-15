@@ -1,8 +1,8 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openUsageFolds, onTab } from './support'
 
 import { setLanguage } from '../hooks/i18n'
-import { costOf, EMPTY, isolationTokens, priceOf, PRICES, PRICES_DATE, repriceSaving, runsEntry, savingsOf, savingsTexts } from '../hooks/state'
+import { costOf, EMPTY, isolationTokens, plusTokens, priceOf, PRICES, PRICES_DATE, repriceSaving, runsEntry, savingsOf, savingsTexts, tokensOf } from '../hooks/state'
 import { NO_STATS, TEAM_RUNS_KEPT, textsTokens, withTeamRun, withTurnEnd } from '../hooks/stats'
 import type { AgentRow, TeamRun, Tokens } from '../types'
 import { boot, finish, shows, spawn, start, usage } from './support'
@@ -14,6 +14,39 @@ const OUT: Tokens = { input: 0, output: 1_000_000, cacheRead: 0, cacheWrite: 0 }
 
 /** Two dollar figures equal but for floating-point noise. */
 const near = (actual: number, expected: number): void => expect(Math.abs(actual - expected) < 1e-9, `${actual} ≈ ${expected}`).toBe(true)
+
+// ------------------------------------------------------------ cache writes by lifetime
+
+const WRITES: Tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000 }
+
+test('the part of the cache writes written for an hour costs 2 × input, the rest 1.25 ×', () => {
+  // 400k five-minute writes at $5/M and 600k one-hour writes at $8/M on Opus
+  near(costOf({ ...WRITES, cacheWrite1h: 600_000 }, 'claude-opus-5-5'), 2 + 4.8)
+  near(costOf({ ...WRITES, cacheWrite1h: 1_000_000 }, 'claude-sonnet-5-5'), 4)
+  near(costOf({ ...WRITES, cacheWrite1h: 0 }, 'claude-opus-5-5'), 5)
+})
+
+test('tokens counted before the split, with no one-hour part, still cost 1.25 × input for every write', () => {
+  near(costOf(WRITES, 'claude-opus-5-5'), 5)
+})
+
+test('a turn’s usage carries its one-hour writes, and a usage without the breakdown carries none', () => {
+  const plain = usage('claude-opus-5-5', 10, 20, 1000, 30)
+  expect(tokensOf({ ...plain, ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 600 })).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 1000, cacheWrite1h: 600 })
+  expect(tokensOf(plain)).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 1000 })
+  expect(tokensOf({ ...plain, ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 0 })).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 1000 })
+})
+
+test('one-hour writes add up across rounds and turns, beside counts that have none', () => {
+  const hour = { ...WRITES, cacheWrite1h: 600_000 }
+  expect(plusTokens(hour, WRITES)).toEqual({ ...WRITES, cacheWrite: 2_000_000, cacheWrite1h: 600_000 })
+  expect(plusTokens(hour, hour)?.cacheWrite1h).toBe(1_200_000)
+  expect(plusTokens(WRITES, WRITES)).toEqual({ ...WRITES, cacheWrite: 2_000_000 })
+  const one = withTurnEnd(NO_STATS, { isMain: true, durationMs: 1, tokens: hour, model: 'claude-opus-5-5' })
+  const two = withTurnEnd(one, { isMain: true, durationMs: 1, tokens: WRITES, model: 'claude-opus-5-5' })
+  expect(two.byModel?.['claude-opus-5-5']).toEqual({ ...WRITES, cacheWrite: 2_000_000, cacheWrite1h: 600_000 })
+  expect(withTurnEnd(NO_STATS, { isMain: true, durationMs: 1, tokens: WRITES, model: 'claude-opus-5-5' }).byModel?.['claude-opus-5-5']).toEqual(WRITES)
+})
 
 // ------------------------------------------------------------ the price table
 
@@ -154,8 +187,10 @@ test('the usage tab shows the coordination and the savings, each an estimate, wi
   await spawn($, 'a1', 'agent-team:implementer', { prompt: '## Goal\nFix it.\n## Why\nBecause.' })
   await finish($, 'a1', 'answer', usage('claude-sonnet-5-5', 0, 1_000_000))
   await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 1000))
+  await onTab($, 'usage')
+  await openUsageFolds($)
   expect(await shows($, 'desktop', /^Team savings \(estimate\)$/, 'Text', 'usage')).toBe(true)
   expect(await shows($, 'desktop', /^≈ .+% · ≈ .+ tokens · ≈ \$.+ \(est\.\)$/, 'Text', 'usage')).toBe(true)
   expect(await shows($, 'desktop', /^Kit coordination \(estimate\)$/, 'Text', 'usage')).toBe(true)
-  expect(await shows($, 'desktop', /^Estimate against the main loop doing it all on Opus.*counted low.*not counted: the always-loaded team_board schema.*5.x models/, 'Text', 'usage')).toBe(true)
+  expect(await shows($, 'desktop', /^Estimate against the main loop doing it all on Opus.*counted low.*less the kit coordination; list prices of the 5.x models/, 'Text', 'usage')).toBe(true)
 })

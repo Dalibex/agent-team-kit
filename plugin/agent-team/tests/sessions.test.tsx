@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import type { AgentRow, BoardNote } from '../types'
+import type { AgentRow, Team } from '../types'
 import { compactInstructions, COMPACT_INSTRUCTIONS_MAX, contextNote, EMPTY, HANDOVER_TEXT_MAX, handoverFileNameOf, handoverSlugOf, withHandover } from '../hooks/state'
 import { boot, finish, PANE, shows, spawn, test } from './support'
 import type { World } from './support'
@@ -224,8 +224,8 @@ test('a precompute and a subagent compaction are left as they came', async ($, o
   expect(seen).toEqual([undefined, 'theirs'])
 })
 
-test('the instructions keep the plan, the team agents, rounds, questions, edits and recent notes', () => {
-  const board: BoardNote[] = [{ id: 1, at: 0, author: 'tester', text: 'api <changed>', paths: [] }]
+test('the instructions keep the plan, the team agents, rounds, questions and edits; a board an older version stored is left out', () => {
+  const board = [{ id: 1, at: 0, author: 'tester', text: 'api <changed>', paths: [] }]
   const text = compactInstructions({
     ...EMPTY,
     board,
@@ -234,12 +234,13 @@ test('the instructions keep the plan, the team agents, rounds, questions, edits 
       row('rev-1', 'reviewer', { status: 'done', questions: ['Which API?'] }),
       { ...row('gp-1', 'other'), type: 'general-purpose' },
     ],
-  })
+  } as Team)
   expect(text).toContain('the plan, the decisions taken and what the user must still decide')
-  expect(text).toContain('implementer impl-1: done; fix round 2 of 5; task: Fix ‹the› parser; edited: src/a.ts, src/b.ts')
+  expect(text).toContain('implementer impl-1: done; fix round 2 of 3; task: Fix ‹the› parser; edited: src/a.ts, src/b.ts')
   expect(text).toContain('reviewer rev-1: asking (QUESTIONS pending)')
   expect(text).not.toContain('gp-1')
-  expect(text).toContain('tester: api ‹changed›')
+  expect(text).not.toContain('api ‹changed›')
+  expect(text).not.toMatch(/board/i)
 })
 
 test('the instructions stay within their bound with a long history', () => {
