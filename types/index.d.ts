@@ -6,8 +6,10 @@ export type Tokens = {
   output: number
   /** Cache reads: billed at a fraction of fresh input. */
   cacheRead: number
-  /** Cache writes: billed a little above fresh input. */
+  /** Cache writes: billed a little above fresh input (1.25 ×), or 2 × for the part written for an hour. */
   cacheWrite: number
+  /** The part of `cacheWrite` written for an hour; absent where none was or where the count predates the split. */
+  cacheWrite1h?: number
 }
 
 /** `stopped`: interrupted, killed, or given up on after going quiet. */
@@ -43,6 +45,8 @@ export type AgentRow = {
   skills?: string[]
   /** Times it was woken again after it had ended (a SendMessage continuation). */
   rounds?: number
+  /** The rounds before the current one as `[start, end]`, the newest last; bounded: the timeline's lane. */
+  earlier?: [number, number][]
   /** Time worked in the rounds before the current one, in ms: a wake-up resets `startedAt`, this keeps the earlier work. */
   workedMs?: number
   /** Tokens used in the rounds before the current one: a wake-up clears `tokens`, this keeps the earlier work. */
@@ -73,25 +77,8 @@ export type AgentRow = {
   edited?: string[]
   /** The clashes it was already told of, as `<other agent id>|<path>`: each pair is said once. */
   clashTold?: string[]
-  /** The ids of the board notes it already received, or that were on the board when it was spawned. */
-  boardSeen?: number[]
   /** The main session's context, in tokens, as last measured when it was spawned: what the savings estimate's isolation term reads. */
   mainContext?: number
-}
-
-/** One note on the team board: what Claude or a team agent posted for the agents working on the same paths. */
-export type BoardNote = {
-  /** Counts up through the session: what an agent's `boardSeen` holds. */
-  id: number
-  at: number
-  /** Who posted it, as the model reads it: `claude`, or the agent's role and id. */
-  author: string
-  /** The posting agent's id; absent for Claude. A note never goes back to its author. */
-  authorId?: string
-  /** One line, up to the board's limit. */
-  text: string
-  /** Relative to the project root, in lower case; empty for every running agent. */
-  paths: string[]
 }
 
 /** What the session log already holds, so a later entry (after /clear or a resume, the process living on) repeats nothing. */
@@ -162,6 +149,8 @@ export type MainLoop = {
   lastDetail?: string
   /** When the session opened: an idle Claude's loops and the header's epoch are timed from it. */
   openedAt?: number
+  /** Claude's finished turns as `[start, end]`, the newest last; bounded: the timeline's lane. */
+  turns?: [number, number][]
   /** When the last turn ended, whatever the reason; cleared when the next turn starts. */
   endedAt?: number
   /** Whether that turn ended with an answer: only then the drawing checks Claude off. */
@@ -210,12 +199,6 @@ export type Team = {
   totals: Partial<Record<Role, RoleTotal>>
   /** The skills the main session loaded in this conversation, each once, the newest last; kept across turns, cleared by /clear. */
   loaded?: string[]
-  /** The team board's notes, the newest last; bounded. */
-  board?: BoardNote[]
-  /** The ids of the agents' board notes the main session already received; kept here, as a turn's start resets `main`. */
-  mainBoardSeen?: number[]
-  /** The last note id a /clear swept off the board: new notes count on from it, so no agent's `boardSeen` mistakes one for an old one. */
-  boardLastId?: number
   /** When the last /clear ran: the handoff only quotes agents that started after it. */
   handoffSince?: number
 }
@@ -365,6 +348,8 @@ declare module 'claude-code' {
       logged: LoggedMark
       /** Where the session's tokens go: the context breakdown and what the hooks counted; no money, no model call. */
       stats: Shaped<Stats>
+      /** The usage tab's table by role and model, read from the session log when the tab opens; `sessions` is the files read. */
+      roleRows: { rows: RoleModelRow[]; sessions: number }
       /** The usage tab's "Compact at" row: the compaction window, how it was settled and where a change applies. */
       compact: CompactState
       /** The model and effort each team role runs on; mirrored in `$.store`, so global. */
@@ -375,6 +360,14 @@ declare module 'claude-code' {
       notifyOn: boolean
       /** Whether the drawing moves; off, each agent holds a still pose. Kept in `$.store` across sessions. */
       motionOn: boolean
+      /** After how many quiet minutes the figures hold still, 0 for never; kept in `$.store` across sessions. */
+      restAfter: number
+      /** Whether the Usage tab's toggle turned measuring on (a ledger line per session end); kept in `$.store` across sessions. */
+      measureOn: boolean
+      /** How many times each pane function was used this session, counted only while measuring: what the trial ledger writes. */
+      uses: Record<string, number>
+      /** The last check's result and the edits since a check last passed: the strip's checks chip. */
+      checkLight: { state: 'none' | 'green' | 'red'; edits: number; command?: string; tail?: string }
       /** True while "Update now" runs: the chip shows it and a second press does nothing. */
       updating: boolean
       /** The installed skill plugins, on and off here; read after the start and after an enable. */
@@ -387,6 +380,8 @@ declare module 'claude-code' {
       packDeleteAsks: PackDeleteAsk[]
       /** A hash of the off-plugins line the model last read in this conversation; '' before one. */
       offSent: string
+      /** A hash of the picked-skills reminder the model last read in this conversation; '' before one, after a compaction or a /clear. */
+      loadSent: string
       /** This project's setup, read at the start; `unknown` until then. */
       setup: SetupState
       /** Whether the pane's setup card shows: the start found the project new or changed. */
@@ -661,10 +656,25 @@ export type Stats = {
   byModel?: Record<string, Tokens>
   /** The model of Claude's own last turn. */
   mainModel?: string
-  /** Tokens the kit itself injected (briefs' team context, notes on tool results and prompts, board posts), estimated: length / 4. */
+  /** Tokens the kit itself injected (briefs' team context, notes on tool results and prompts), estimated: length / 4. */
   coordination?: number
   /** The team agents' work so far, by agent id; bounded. */
   team?: Record<string, TeamRun>
+}
+
+/** The team's history for one role on one model, from the session log: totals over its runs. */
+export type RoleModelRow = {
+  role: string
+  /** The model's family (haiku, sonnet, opus, fable), or the name as logged. */
+  model: string
+  runs: number
+  /** Rounds after the first, summed. */
+  rounds: number
+  tokens: number
+  /** At list prices. */
+  usd: number
+  /** Runs logged while asking. */
+  asking: number
 }
 
 /** One team agent's work across its rounds, as the savings estimate reads it. */

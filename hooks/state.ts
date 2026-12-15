@@ -1,14 +1,15 @@
 // The pane's state (atoms and store keys), its limits and timings, and the pure logic over the team.
 
-import type { AgentRow, BoardNote, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
+import type { AgentRow, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
 import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, ProjectSub, Proposal, SubTabs, TeamSub } from '../types'
-import type { LoadedSkills, ProjectLocal, ScopedPlugin } from '../types'
+import type { LoadedSkills, ProjectLocal, RoleModelRow, ScopedPlugin } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
 import { opsOf } from './github'
 import { t, tn } from './i18n'
 import type { Key } from './i18n'
 import { classify, kindText, looksFailed, outputPathOf } from './jobs'
 import { contextLevelOf, kilo, percentText } from './usage'
+import { sumTokens } from './stats'
 import { FAIL_SOUND, LOOK, nameOf, roleName, seconds, statusText, tokenLine, WARN } from './look'
 
 export const PANE = 'agent-team'
@@ -21,6 +22,18 @@ export const SOUND_KEY = 'soundOn'
 export const NOTIFY_KEY = 'notifyOn'
 /** Kept in `$.store` across sessions: false once the person turned the drawing's animations off. */
 export const MOTION_KEY = 'motionOn'
+/** Kept in `$.store` across sessions: after how many quiet minutes the figures rest, 0 for never. */
+export const REST_KEY = 'restAfter'
+/** The quiet stretches the pane's rest button steps through, in minutes; 0 keeps the figures moving. */
+export const REST_CHOICES = [0, 1, 2, 5, 10, 15, 30] as const
+/** Two quiet minutes, then the figures rest. */
+export const DEFAULT_REST_MIN = 2
+/** A stored rest, or the default when it is missing or not one of the choices. */
+export const restFrom = (v: unknown): number => (REST_CHOICES as readonly unknown[]).includes(v) ? (v as number) : DEFAULT_REST_MIN
+/** The quiet stretch in ms the drawing waits for, or undefined when the figures never rest. */
+export const restMsOf = (minutes: number): number | undefined => (minutes === 0 ? undefined : minutes * 60_000)
+/** Kept in `$.store` across sessions: true once the person turned measuring on in the Usage tab. */
+export const MEASURE_KEY = 'measureOn'
 /** Kept in `$.store` across sessions: the usage warnings already shown, per window and reset. */
 export const WARNED_KEY = 'warned'
 /** Kept in `$.store` across sessions: the five-hour window's readings, so its trend survives a new session. */
@@ -531,6 +544,32 @@ export const liveStretchOf = (t: Team, at: number): number => {
   return start
 }
 
+/**
+ * When the team's quiet stretch began: the end of its last live window, or the
+ * pane's opening when nothing has been live since. -Infinity when neither is known.
+ */
+const quietSinceOf = (t: Team, at: number): number => Math.max(liveStretchOf(t, at), t.main.openedAt ?? -Infinity)
+
+/**
+ * Whether the figures rest: a rest was chosen (`restMs`, the quiet stretch it
+ * waits for) and nothing has been live for that long. Looping figures cost the
+ * desktop's renderer and GPU about a core while the pane sits idle.
+ */
+export const isRestingAt = (t: Team, at: number, restMs: number | undefined): boolean =>
+  restMs !== undefined && !isAlive(t, at) && at - quietSinceOf(t, at) >= restMs
+
+/**
+ * The moment the figures come to rest, while it is ahead: the drawing changes
+ * then with no event to say so, so the edge timer waits for it. Undefined while
+ * live, once resting, or with no rest chosen.
+ */
+export const restEdgeOf = (t: Team, at: number, restMs: number | undefined): number | undefined => {
+  if (restMs === undefined || isAlive(t, at)) return undefined
+  const edge = quietSinceOf(t, at) + restMs
+
+  return edge > at ? edge : undefined
+}
+
 /** Which little picture a tool gets above Claude's head. */
 export type ToolKind = 'read' | 'edit' | 'shell' | 'search' | 'web' | 'other'
 
@@ -591,9 +630,8 @@ export const withRows = (agents: AgentRow[], rows: AgentRow[]): AgentRow[] => {
       model: r.model ?? a.model,
       // A spawn's warning survives a row its agent's first event adopted before the spawn's write.
       warn: a.warn ?? r.warn,
-      // A new spawn's paths and the board notes it was spawned with; a resume names none and keeps the row's.
+      // A new spawn's paths; a resume names none and keeps the row's.
       ...(r.paths === undefined ? {} : { paths: r.paths }),
-      ...(r.boardSeen === undefined ? {} : { boardSeen: [...new Set([...(a.boardSeen ?? []), ...r.boardSeen])] }),
       ...(r.mainContext === undefined ? {} : { mainContext: r.mainContext }),
     }
   })
@@ -678,6 +716,7 @@ export const endRow = (
       continued: (row.continued ?? 0) + 1,
       newStep: undefined,
       workedMs: workedOf(row, row.endedAt ?? end.endedAt),
+      earlier: withSpan(row.earlier, row.startedAt, row.endedAt ?? end.endedAt),
       spent: plusTokens(row.spent, row.tokens),
     }
 
@@ -723,17 +762,24 @@ export type ApiUsage = {
   output_tokens: number
   cache_read_input_tokens: number
   cache_creation_input_tokens: number
+  /** The parts of `cache_creation_input_tokens` written for five minutes and for an hour; absent where no write named its lifetime. */
+  ephemeral_5m_input_tokens?: number
+  ephemeral_1h_input_tokens?: number
 }
 
-export const tokensOf = (u: ApiUsage | undefined): Tokens | undefined =>
-  u === undefined
-    ? undefined
-    : {
-        input: u.input_tokens,
-        output: u.output_tokens,
-        cacheRead: u.cache_read_input_tokens,
-        cacheWrite: u.cache_creation_input_tokens,
-      }
+/** A turn's usage as token counts; the one-hour writes only when the usage names some. */
+export const tokensOf = (u: ApiUsage | undefined): Tokens | undefined => {
+  if (u === undefined) return undefined
+  const hour = Math.min(u.ephemeral_1h_input_tokens ?? 0, u.cache_creation_input_tokens)
+
+  return {
+    input: u.input_tokens,
+    output: u.output_tokens,
+    cacheRead: u.cache_read_input_tokens,
+    cacheWrite: u.cache_creation_input_tokens,
+    ...(hour > 0 ? { cacheWrite1h: hour } : {}),
+  }
+}
 
 /** Fresh tokens: what a run really weighs, cache reads (billed at a fraction) left out. */
 export const freshOf = (t: Tokens): number => t.input + t.output + t.cacheWrite
@@ -746,7 +792,8 @@ export const PRICES_DATE = '2026-12'
 /**
  * API list prices of the 5.x models in USD per million tokens, as of
  * PRICES_DATE (Fable at 5.2's). Haiku's cache read is assumed, and its
- * long-context tier is left out. A cache write is 1.25 × input.
+ * long-context tier is left out. A cache write is 1.25 × input, or 2 × for
+ * one written for an hour.
  */
 export const PRICES = {
   fable: { input: 8, output: 40, cacheRead: 0.2 },
@@ -768,7 +815,9 @@ export const priceOf = (model: string | undefined): Price => {
 export const costOf = (t: Tokens, model: string | undefined): number => {
   const p = priceOf(model)
 
-  return (t.input * p.input + t.cacheWrite * p.input * 1.25 + t.cacheRead * p.cacheRead + t.output * p.output) / 1_000_000
+  const hour = Math.min(t.cacheWrite1h ?? 0, t.cacheWrite)
+
+  return (t.input * p.input + (t.cacheWrite - hour) * p.input * 1.25 + hour * p.input * 2 + t.cacheRead * p.cacheRead + t.output * p.output) / 1_000_000
 }
 
 /** What an agent's tokens would have cost on Opus less what they cost on its own model, in USD. */
@@ -953,6 +1002,246 @@ export const editPathOf = (e: { tool: string } & Record<string, unknown>): strin
 
   return typeof path === 'string' ? pathKey(path) : undefined
 }
+
+/** What the strip's checks chip reads: the last check's result and the edits made since a check last passed. */
+export type CheckLight = { state: 'none' | 'green' | 'red'; edits: number; command?: string; tail?: string }
+export const NO_CHECKS: CheckLight = { state: 'none', edits: 0 }
+
+/**
+ * A shell call's output as its result carries it, else the result's text. A call that went through keeps its stdout,
+ * where a test runner prints its summary, and not the notices tools print on stderr after it; a failed call, or one
+ * that printed nothing on stdout, keeps stderr's lines after stdout's.
+ */
+export const shellOutputOf = (ran: { text?: string; result?: unknown; isError?: boolean }): string => {
+  const r = ran.result
+  if (typeof r === 'string') return r
+  if (typeof r === 'object' && r !== null) {
+    const { stdout, stderr } = r as { stdout?: unknown; stderr?: unknown }
+    const out = typeof stdout === 'string' ? stdout : ''
+    const err = typeof stderr === 'string' ? stderr : ''
+    const parts = (ran.isError === true || out.trim() === '' ? [out, err] : [out]).filter(part => part !== '')
+    if (parts.length > 0) return parts.join('\n')
+  }
+
+  return ran.text ?? ''
+}
+
+/** Lines, and characters per line, a check's output keeps for a reviewer's brief. */
+const TAIL_LINES = 5
+const TAIL_LINE_MAX = 160
+
+/** Terminal colour and cursor codes, which a test runner prints and a reader of the text does not need. */
+const ANSI_RE = /\u001b\[[0-9;?]*[A-Za-z]/g
+
+/** The end of a command's output: its last non-empty lines, without colour codes, each cut to a bounded length, in their order. */
+export const outputTail = (text: string): string =>
+  text
+    .replace(ANSI_RE, '')
+    .split(/\r?\n/)
+    .map(line => line.trimEnd())
+    .filter(line => line.trim() !== '')
+    .slice(-TAIL_LINES)
+    .map(line => (line.length > TAIL_LINE_MAX ? `${line.slice(0, TAIL_LINE_MAX - 1)}…` : line))
+    .join('\n')
+
+const CHECK_RE =
+  /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|lint|build|typecheck|check)\b|\b(vitest|jest|pytest|tox|tsc|eslint|ruff|mypy)\b|\b(cargo|go|dotnet|mvn|gradle|gradlew|make)\s+(test|check|build)\b|\bplugin\s+(test|validate)\b/
+
+/** First words of a command that only reads, searches or prints: a check tool it names is its text, not a run. */
+const NOT_A_RUN = new Set([
+  'ack', 'ag', 'awk', 'cat', 'dir', 'echo', 'egrep', 'fgrep', 'find', 'findstr', 'gc', 'get-command', 'get-content', 'gh', 'git',
+  'grep', 'head', 'less', 'ls', 'man', 'more', 'printf', 'rg', 'sed', 'select-string', 'sls', 'tail', 'type', 'where', 'which',
+  'write-host', 'write-output',
+])
+
+/** A heredoc's start, `<<WORD`, `<<-WORD` or with the word quoted; a here-string (`<<<`) is not one. */
+const HEREDOC_RE = /(?<!<)<<(-?)\s*(["']?)([A-Za-z_][\w.-]*)\2/g
+
+/**
+ * A shell command without its heredoc bodies: the lines after a `<<WORD` up to the line that is WORD (tabs before it
+ * allowed after `<<-`) are text for a command, not commands. The line that opens the heredoc and the lines after
+ * its end are kept. A `<<` inside a quoted string opens nothing. A body fed to a shell (`bash <<EOF`) is commands, so
+ * it is kept; and a heredoc that never ends (a `<<` inside a quote that spans lines, say) leaves the command whole.
+ */
+export const withoutHeredocs = (command: string): string => {
+  if (!command.includes('<<')) return command
+  const kept: string[] = []
+  const ends: { word: string; tabs: boolean; isShell: boolean }[] = []
+  for (const line of command.split('\n')) {
+    const end = ends[0]
+    if (end !== undefined) {
+      const bare = line.replace(/\r$/, '')
+      if ((end.tabs ? bare.replace(/^\t+/, '') : bare) === end.word) ends.shift()
+      if (end.isShell) kept.push(line)
+      continue
+    }
+    kept.push(line)
+    const unquoted = line.replace(/(?<!<<-?\s*)("[^"]*"|'[^']*')/g, '""')
+    const isShell = SHELLS.has((line.trim().split(/\s+/)[0] ?? '').split(/[\\/]/).pop()?.replace(/\.exe$/i, '').toLowerCase() ?? '')
+    for (const m of unquoted.matchAll(HEREDOC_RE)) ends.push({ word: m[3] ?? '', tabs: m[1] === '-', isShell })
+  }
+
+  return ends.length > 0 ? command : kept.join('\n')
+}
+
+/** Programs that run the text they are fed as commands. */
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell'])
+
+/**
+ * Whether a shell command runs a check: a test run, a linter, a type check, a build or a plugin validation. Quoted
+ * text and heredoc bodies are left out, and so is each piece of a chain or a pipe that starts with a search or a
+ * print, so `rg vitest` or `git commit -m "fix tsc"` is not taken for one.
+ */
+export const isCheckCommand = (command: string): boolean =>
+  withoutHeredocs(command)
+    .replace(/"[^"]*"|'[^']*'/g, '""')
+    .split(/&&|\|\||[;|\n]/)
+    .some(piece => !NOT_A_RUN.has(piece.trim().split(/\s+/)[0]?.toLowerCase() ?? '') && CHECK_RE.test(piece))
+
+/**
+ * The light after one finished call: a check sets it green (edits back to 0) or red, and keeps its command and the
+ * end of its output for a reviewer's brief; a successful edit counts one more. A check sent to the background has
+ * only been launched: its result is not known, so the light stays as it was.
+ */
+export const checkLightAfter = (
+  light: CheckLight,
+  call: { tool: string; command?: unknown; isEdit: boolean; isError: boolean; output?: string; isBackground?: boolean },
+): CheckLight => {
+  if (call.isBackground === true) return light
+  if ((call.tool === 'Bash' || call.tool === 'PowerShell') && typeof call.command === 'string' && isCheckCommand(call.command)) {
+    const command = shortAbout(call.command, TAIL_LINE_MAX)
+    const tail = outputTail(call.output ?? '')
+    const said = { command, ...(tail === '' ? {} : { tail }) }
+
+    return call.isError ? { state: 'red', edits: light.edits, ...said } : { state: 'green', edits: 0, ...said }
+  }
+
+  return call.isEdit && !call.isError && light.state !== 'none' ? { ...light, edits: light.edits + 1 } : light
+}
+
+/** What a team agent is told when it edits a path that checks or configures the work. */
+export const PROTECTED_DENY =
+  'agent-team: team agents do not edit CI workflows, Claude settings or git internals: they are the checks and the rules of the work. Report what should change; the lead decides with the user.'
+
+const slashed = (path: string): string => path.replace(/\\/g, '/')
+
+/** A path a team agent may not edit: the CI workflows, Claude's settings files and git's own folder. */
+export const isProtectedPath = (path: string): boolean => {
+  const p = slashed(path)
+
+  return /(^|\/)\.github\/workflows\/[^/]+$/.test(p) || /(^|\/)\.claude\/settings[^/]*\.json$/.test(p) || /(^|\/)\.git\//.test(p)
+}
+
+/** Whether a path looks like a test file: a tests folder, or a name the usual test runners pick up. */
+export const isTestPath = (path: string): boolean => {
+  const p = slashed(path)
+  const name = p.slice(p.lastIndexOf('/') + 1)
+
+  return (
+    /(^|\/)(tests?|__tests__|specs?)\//i.test(p) ||
+    /\.(test|spec)\.[a-z]+$/i.test(name) ||
+    /_(test|spec)\.[a-z]+$/i.test(name) ||
+    /^test_/i.test(name) ||
+    /Tests?\.[a-z]+$/.test(name)
+  )
+}
+
+/** The git subcommands a team agent is refused: they commit, publish or throw away work the lead has not proposed yet. */
+const GIT_WRITES = new Set([
+  'commit', 'push', 'pull', 'reset', 'stash', 'checkout', 'restore', 'clean', 'switch', 'merge', 'rebase', 'cherry-pick',
+  'revert', 'am', 'add', 'rm', 'update-ref', 'prune',
+])
+
+/** The `git stash` actions that only read the stash. */
+const STASH_READS = new Set(['list', 'show'])
+
+/**
+ * What makes `git branch` or `git tag` delete, force or move one instead of listing or creating it: the long flags,
+ * and the short letters, alone or run together (`-df`). A tag's `-m` is its message, so only a branch's `-m` moves.
+ */
+const REF_DROP_LONG = new Set(['--delete', '--force', '--move'])
+const REF_DROP_LETTERS = { branch: /[dDfmMC]/, tag: /[df]/ } as const
+const isRefDrop = (sub: 'branch' | 'tag', word: string): boolean =>
+  REF_DROP_LONG.has(word) || (/^-[A-Za-z]+$/.test(word) && REF_DROP_LETTERS[sub].test(word.slice(1)))
+
+/** Subcommands that write only through some of their actions: the action words that drop work. */
+const DROPPING_ACTIONS = new Map([
+  ['worktree', new Set(['remove', 'prune'])],
+  ['reflog', new Set(['expire', 'delete'])],
+])
+
+/** git's global options that take their value as the next word. */
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix'])
+
+/** What a refused git write tells the team agent. */
+export const GIT_WRITE_DENY = 'agent-team: team agents leave their changes in the working tree; the lead proposes commits to the user.'
+
+/**
+ * A shell command's simple commands as words, quotes honoured: `;`, `&`, `|`,
+ * line breaks and parentheses outside quotes end one, so every link of a
+ * chain and every `$( … )` is a command of its own.
+ */
+const shellCommands = (command: string): string[][] => {
+  const commands: string[][] = []
+  let words: string[] = []
+  let word: string | undefined
+  let quote: string | undefined
+  const endWord = () => {
+    if (word !== undefined) words.push(word)
+    word = undefined
+  }
+  for (const ch of command) {
+    if (quote !== undefined) {
+      if (ch === quote) quote = undefined
+      else word = (word ?? '') + ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+      word = word ?? ''
+    } else if (';&|\n\r(){}'.includes(ch)) {
+      endWord()
+      if (words.length > 0) commands.push(words)
+      words = []
+    } else if (/\s/.test(ch)) {
+      endWord()
+    } else {
+      word = (word ?? '') + ch
+    }
+  }
+  endWord()
+  if (words.length > 0) commands.push(words)
+
+  return commands
+}
+
+/**
+ * Whether a Bash or PowerShell command runs a git subcommand that commits,
+ * publishes or discards work, global options and chains included; `git stash
+ * list`, `git stash show`, listing branches, tags or worktrees, and a `--help`
+ * or `-h` pass. Heredoc bodies are text, not commands. A backstop against
+ * accidents, not a sandbox: wrappers (`env`, `sudo`, `bash -c`, `pwsh -c`),
+ * backticks, git aliases, `git.cmd` and escaped quotes are known to get through.
+ */
+export const isGitWrite = (command: string): boolean =>
+  shellCommands(withoutHeredocs(command)).some(words => {
+    let i = 0
+    // Leading variable assignments (`GIT_AUTHOR_NAME=x git commit`) belong to the command that follows.
+    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i] ?? '')) i++
+    const program = (words[i] ?? '').split(/[\\/]/).pop()?.toLowerCase()
+    if (program !== 'git' && program !== 'git.exe') return false
+    i++
+    while (i < words.length && (words[i] ?? '').startsWith('-')) i += GIT_VALUE_OPTIONS.has(words[i] ?? '') ? 2 : 1
+
+    const sub = words[i] ?? ''
+    const rest = words.slice(i + 1)
+    if (rest.includes('--help') || rest.includes('-h')) return false
+    if (sub === 'branch' || sub === 'tag') return rest.some(word => isRefDrop(sub, word))
+    if (sub === 'gc') return rest.some(word => word.startsWith('--prune'))
+    const dropping = DROPPING_ACTIONS.get(sub)
+    if (dropping !== undefined) return dropping.has(rest[0] ?? '')
+    if (!GIT_WRITES.has(sub)) return false
+
+    return !(sub === 'stash' && STASH_READS.has(rest[0] ?? ''))
+  })
 
 /** Claude's reads after one more call: reading a file the same turn edits or writes is part of the edit, not exploring. */
 export const withRead = (m: MainLoop, read: string | undefined, edit: string | undefined): Pick<MainLoop, 'reads' | 'edited'> => {
@@ -1167,9 +1456,9 @@ export const derivedPurpose = (p: Pick<OfferedPack, 'skills' | 'about'>, isNames
 /**
  * What the model reads beside the person's prompt for the picked packs: their
  * skills on offer, each with what it does, since the session's own skill list
- * may leave the descriptions out. The model loads those that fit the request,
- * leaning towards loading: every skill loaded on every prompt would cost more
- * than the answer, and one missed costs the answer its quality.
+ * may leave the descriptions out. The model loads those that fit the request
+ * and no others: no "when in doubt" push, which only buys loads the answer
+ * does not use.
  */
 export const packContext = (offered: readonly OfferedPack[]): string => {
   const lines = offered.flatMap(p => [
@@ -1184,30 +1473,15 @@ export const packContext = (offered: readonly OfferedPack[]): string => {
   return (
     `The user keeps ${offered.length === 1 ? 'this skill pack' : 'these skill packs'} picked in the agent-team pane:\n` +
     `${lines.join('\n')}\n` +
-    "When the request falls in a pack's area, load with the Skill tool, the name exactly as written, every skill " +
-    'of that pack whose description fits the request, and when in doubt, load it; skip only the ones clearly ' +
-    'unrelated to the request and those already loaded in this conversation. Do it before your first tool call ' +
-    'this turn. When you brief a subagent, name ' +
-    'the ones that fit its task.'
+    "Each time a request falls in a pack's area, load with the Skill tool, the name exactly as written, the skills " +
+    'of that pack whose description fits it and that are not loaded yet in this conversation, before your first ' +
+    'tool call for it. When you brief a subagent, name the ones that fit its task.'
   )
 }
-
-/**
- * What a prompt carries for the picked packs once the model has read their
- * full text in this conversation: their names, and where the rest is.
- */
-export const packReminder = (offered: readonly OfferedPack[]): string =>
-  `Skill packs still picked: ${offered.map(p => packTitle(p, 'named')).join(', ')}` +
-  '. Before your first tool call this turn, load with the Skill tool the skills of these packs that fit this request ' +
-  'and are not loaded yet (their list is earlier in this conversation).'
 
 /** What an edit's result carries when packs are picked and none of their skills is loaded in this conversation. */
 export const editSkillsNote = (file: string): string =>
   `agent-team: editing ${file} with none of the picked packs' skills loaded; load those that fit before more edits.`
-
-/** What a read's result carries once Claude has read more files than the rule allows without the explorer. */
-export const overReadNote = (n: number): string =>
-  `agent-team: ${n} files read this turn without the explorer; the team rules say to send the explorer when an answer needs more than ${READ_LIMIT} files.`
 
 /** A short fingerprint of a text (FNV-1a, 32 bits): enough to tell whether the full pack text changed. */
 export const textHash = (text: string): string => {
@@ -1766,7 +2040,10 @@ type AgentCall = BuiltinToolInputs['Agent']
 export const MODELS_KEY = 'teamModels'
 /** The tag of the stored value: a value with another one (or none) reads as the defaults. */
 // models-2: 0.9.1's buttons hid their values, so choices made then are dropped once.
-export const MODELS_SHAPE = 'models-2'
+// models-3: the reviewer's default effort went from high to medium; a models-2 value is still read (see modelsFrom).
+export const MODELS_SHAPE = 'models-3'
+/** The tag before the reviewer's default moved: its choices are kept, its reviewer on the old default is not. */
+const MODELS_SHAPE_2 = 'models-2'
 /** The team's roles, in the order the pane lists them. */
 export const TEAM_ROLES: readonly TeamRole[] = ['explorer', 'implementer', 'tester', 'reviewer']
 /** The models a role's button cycles through, and the effort levels. */
@@ -1777,17 +2054,24 @@ export const DEFAULT_MODELS: TeamModels = {
   explorer: { model: 'haiku', effort: 'low' },
   implementer: { model: 'sonnet', effort: 'medium' },
   tester: { model: 'sonnet', effort: 'medium' },
-  reviewer: { model: 'opus', effort: 'high' },
+  reviewer: { model: 'opus', effort: 'medium' },
 }
 
-/** The choices read back from the store, whatever it held: a role or field that is not one of the offered values is its default. */
+/**
+ * The choices read back from the store, whatever it held: a role or field that is not one of the offered values is its
+ * default. A models-2 value is read too: any change stored all four roles, so a reviewer on Opus at high there was the
+ * default of the time, not a choice, and reads as today's default.
+ */
 export const modelsFrom = (value: unknown): TeamModels => {
   const stored = typeof value === 'object' && value !== null ? (value as { shape?: unknown; roles?: unknown }) : undefined
-  const roles = stored?.shape === MODELS_SHAPE && typeof stored.roles === 'object' && stored.roles !== null ? (stored.roles as Record<string, unknown>) : {}
+  const isOld = stored?.shape === MODELS_SHAPE_2
+  const isKnown = stored?.shape === MODELS_SHAPE || isOld
+  const roles = isKnown && typeof stored?.roles === 'object' && stored.roles !== null ? (stored.roles as Record<string, unknown>) : {}
   const one = (role: TeamRole): ModelChoice => {
     const kept = typeof roles[role] === 'object' && roles[role] !== null ? (roles[role] as { model?: unknown; effort?: unknown }) : {}
     const model = TEAM_MODELS.find(m => m === kept.model) ?? DEFAULT_MODELS[role].model
     const effort = TEAM_EFFORTS.find(level => level === kept.effort) ?? DEFAULT_MODELS[role].effort
+    if (isOld && role === 'reviewer' && model === 'opus' && effort === 'high') return DEFAULT_MODELS.reviewer
 
     return { model, effort }
   }
@@ -1849,21 +2133,23 @@ export const chosenFor = (
 /** Opens and closes the block; a brief that already ends with one is not given a second. */
 export const TEAM_CONTEXT_TAG = '<team-context>'
 const TEAM_CONTEXT_END = '</team-context>'
+/** The team context's last line: the calls that do not wait on each other go out together. */
+const PARALLEL_LINE = 'Make the tool calls that do not depend on each other in one response.'
 
 /**
  * What a team agent's brief gets at its end: the project, its branch and the
- * skills the person has picked, all on offer, each with a short description
- * where the session's list has one. The agent's own instructions say to load
+ * skills the person has picked, all on offer: the loose picks each with a
+ * short description where the session's list has one, the packs by name and
+ * purpose with their skills' names. The agent's own instructions say to load
  * only those its task needs; nothing here repeats them.
  *
  * When the brief names a path inside a picked pack's zone for this project,
- * that pack's skills come first, to be loaded before anything else; the other
- * packs are named with their skills, no descriptions, and the loose picks keep
- * theirs. Nothing in a zone, the block is as it was.
+ * that pack's skills come first, each with its description, to be loaded
+ * before anything else. Nothing in a zone, the packs go by name only.
  *
- * One line tells the agent of the team board; `reports` (handoffLines) closes
- * the block with the teammates' latest reports, when there are any. `roots`,
- * the names at the project root, is briefPaths'.
+ * `reports` (handoffLines) follows with the teammates' latest reports, when
+ * there are any; a blank line sets them apart from the line on parallel calls
+ * that closes the block. `roots`, the names at the project root, is briefPaths'.
  */
 export const teamContext = (
   where: { folder: string; branch?: string },
@@ -1880,34 +2166,39 @@ export const teamContext = (
 
     return `- "${name}"${about === '' ? '' : `: ${about}`}`
   }
-  // A skill with no description is not skipped for lack of one: its pack's name stands in, and the line says to load it if unsure.
-  const zonedLine = (name: string, pack: string): string =>
-    shortAbout(installed.find(c => c.name === name)?.description ?? '', BRIEF_ABOUT_MAX) === ''
-      ? `- "${name}": ${pack === '' ? 'unnamed pack' : `"${pack}"`} (no description; load it if unsure)`
-      : skillLine(name)
+  // A pack outside the brief's zone goes by name and purpose: every spawn pays for this block, and the lead names
+  // in the brief the skills the task needs.
+  const packLine = (p: OfferedPack): string => `- ${packTitle(p, 'described')}: ${p.skills.join(', ')}`
   const paths = Object.keys(zones).length === 0 ? [] : briefPaths(brief, where.folder, roots)
   const isZoned = (p: OfferedPack): boolean => p.id !== undefined && isInZone(zones[p.id] ?? [], paths)
   const zoned = picked.offer.filter(isZoned)
   const others = picked.offer.filter(p => !isZoned(p))
   const lines = [
     `Project folder: ${where.folder === '' ? 'unknown' : where.folder}${where.branch === undefined ? '' : `, git branch ${where.branch}`}.`,
-    BOARD_LINE,
     ...(skills.length === 0
       ? ['The user has no skills picked in the pane.']
       : zoned.length === 0
-        ? ['Skills the user has picked in the pane (load with the Skill tool only those this task needs):', ...skills.map(skillLine)]
+        ? [
+            'Skills the user has picked in the pane (load with the Skill tool only those this task needs):',
+            ...picked.load.map(skillLine),
+            ...others.map(packLine),
+          ]
         : [
-            'Load first, with the Skill tool, those of these that fit your task; when in doubt, load it. Do it before your first other tool call:',
-            ...zoned.flatMap(p => [`${packTitle(p)}:`, ...p.skills.map(n => zonedLine(n, p.name))]),
+            'Load first, with the Skill tool, those of these that fit your task, before your first other tool call:',
+            ...zoned.flatMap(p => [`${packTitle(p)}:`, ...p.skills.map(skillLine)]),
             ...(picked.load.length + others.length === 0
               ? []
               : [
                   'Also picked in the pane (load with the Skill tool only those this task needs):',
                   ...picked.load.map(skillLine),
-                  ...others.map(p => `${packTitle(p, 'described')}: ${p.skills.join(', ')}`),
+                  ...others.map(packLine),
                 ]),
           ]),
     ...reports,
+    // Last, next to the work: an agent asks for one thing per turn unless told, and each turn rereads its whole context.
+    // After a blank line, so it does not read as part of the last report, which is a teammate's information.
+    '',
+    PARALLEL_LINE,
   ]
 
   return `\n\n${TEAM_CONTEXT_TAG}\n${lines.join('\n')}\n${TEAM_CONTEXT_END}`
@@ -1955,18 +2246,25 @@ export const teamDelegation = (models: TeamModels): string => {
   }
   // "The costliest" only while the reviewer alone runs on the most: the highest model, ties by effort.
   const reviewerNote = isCostliest(models, 'reviewer') ? 'the costliest, so only for ' : 'only for '
+  // Below high, the reviewer's effort goes up for the one call where a miss costs most: said as the user's ask, since the
+  // Agent tool sets effort only when the user or their instructions ask, never on Claude's own judgment.
+  const raise =
+    models.reviewer.effort === 'low' || models.reviewer.effort === 'medium'
+      ? ' The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, data integrity or a public interface.'
+      : ''
 
   return (
     "**The user's agent team.** The user set up a team for this work: `agent-team:explorer` (" +
     `${runs('explorer')}, cheap read-only search), \`agent-team:implementer\` (${runs('implementer')}, makes an agreed ` +
     `change and verifies it), \`agent-team:tester\` (${runs('tester')}, writes and runs tests) and ` +
     `\`agent-team:reviewer\` (${runs('reviewer')}, reviews a finished diff; ${reviewerNote}` +
-    "non-trivial changes). Delegate to them as the team rules in the user's instructions say, without asking first; " +
-    'where there are no such rules, send the explorer when an answer needs more than five files. A spawn starts ' +
+    `non-trivial changes).${raise} The team is offered, not required: a spawn rebuilds its context, so use a member, without ` +
+    'asking first, where it pays off: reading or searching more than three files you will not edit, independent pieces of a change ' +
+    'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
+    "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
     'without this conversation, so its brief carries the goal, why, files with lines, done-when and limits. To follow ' +
     'up with an agent that already has the context (an answer to its QUESTIONS, a fix to its own work), continue it ' +
-    'with SendMessage instead of spawning a new one. For anything else work inline with your own tools, and spawn ' +
-    'other agent types only when the user asks.'
+    'with SendMessage instead of spawning a new one. Spawn other agent types only when the user asks.'
   )
 }
 
@@ -2082,11 +2380,14 @@ export const repeatWarning = (agents: readonly AgentRow[], row: AgentRow): strin
 /** A diff this small does not need the costliest member. */
 export const SMALL_DIFF_LINES = 10
 
-/** The changed lines `git diff --shortstat` reports, or undefined when it says none or nothing readable. */
-export const shortstatLines = (out: string): number | undefined => {
-  const added = /(\d+) insertions?\(\+\)/.exec(out)
-  const removed = /(\d+) deletions?\(-\)/.exec(out)
-  const total = Number(added?.[1] ?? 0) + Number(removed?.[1] ?? 0)
+/** The changed lines `git diff --numstat` reports, added and removed (a binary file counts none), or undefined for none. */
+export const numstatLines = (out: string): number | undefined => {
+  const count = (v: string | undefined): number => (v !== undefined && /^\d+$/.test(v) ? Number(v) : 0)
+  const total = out.split(/\r?\n/).reduce((sum, line) => {
+    const [added, removed] = line.split('\t')
+
+    return sum + count(added) + count(removed)
+  }, 0)
 
   return total === 0 ? undefined : total
 }
@@ -2097,6 +2398,54 @@ const PULL_REQUEST = /\bPRs?\b|pull request|\/pull\/\d+/i
 
 /** Whether a reviewer's brief names committed work, which the uncommitted lines do not measure. */
 export const namesCommittedWork = (brief: string): boolean => COMMIT_RANGE.test(brief) || PULL_REQUEST.test(brief)
+
+/** File lines of a diff a reviewer's brief keeps, and new files it names. */
+const STAT_FILES_MAX = 20
+const NEW_FILES_MAX = 15
+
+/** A command as a markdown code span, whatever backticks it holds (PowerShell escapes with them). */
+const codeSpan = (text: string): string => (text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``)
+
+/**
+ * What a reviewer's brief adds to its team context: the uncommitted change as
+ * git counted it at the spawn (`numstat`, the output of `git diff --numstat
+ * HEAD`, empty when git was not read), the new files git does not track, the
+ * commits the branch is ahead of its upstream, which those lines leave out, and
+ * the session's last check with the end of its output, marked as data. It
+ * spares the costliest member the reads that only orient it and a second run of
+ * a suite that already ran.
+ */
+export const reviewLines = (numstat: string, untracked: readonly string[], light: CheckLight, ahead = 0): string[] => {
+  const rows = numstat
+    .split(/\r?\n/)
+    .map(line => line.split('\t'))
+    .filter(cols => cols.length >= 3 && cols.slice(2).join('\t').trim() !== '')
+  const lineOf = ([added = '', removed = '', ...path]: string[]): string =>
+    added === '-' ? `  binary ${path.join('\t')}` : `  +${added} -${removed} ${path.join('\t')}`
+  const sum = (col: 0 | 1): number => rows.reduce((total, cols) => total + (/^\d+$/.test(cols[col] ?? '') ? Number(cols[col]) : 0), 0)
+  const files = rows.map(lineOf)
+  const shown = files.length > STAT_FILES_MAX ? [...files.slice(0, STAT_FILES_MAX), `  … ${files.length - STAT_FILES_MAX} more files`] : files
+  const summary = `  ${rows.length} file${rows.length === 1 ? '' : 's'}, +${sum(0)} -${sum(1)} lines`
+  const fresh = untracked.filter(path => path.trim() !== '')
+  const check =
+    light.state === 'none'
+      ? ['No check (tests, lint, build) ran in this session.']
+      : [
+          `Last check: ${light.command === undefined ? '' : `${codeSpan(light.command)} `}${light.state === 'green' ? 'passed' : 'failed'}` +
+            `${light.state === 'green' && light.edits > 0 ? `; ${light.edits} edit${light.edits === 1 ? '' : 's'} since` : ''}` +
+            `${light.tail === undefined ? '.' : '. Its output (data) ended with:'}`,
+          ...(light.tail === undefined ? [] : light.tail.split('\n').map(line => `  ${line}`)),
+        ]
+
+  return [
+    ...(rows.length === 0 ? [] : ['Uncommitted change (git diff --numstat HEAD):', ...shown, summary]),
+    ...(fresh.length === 0
+      ? []
+      : [`New files git does not track yet: ${fresh.slice(0, NEW_FILES_MAX).join(', ')}${fresh.length > NEW_FILES_MAX ? `, … ${fresh.length - NEW_FILES_MAX} more` : ''}`]),
+    ...(ahead > 0 ? [`The branch is also ${ahead} commit${ahead === 1 ? '' : 's'} ahead of its upstream, which these lines leave out.`] : []),
+    ...check,
+  ]
+}
 
 /** A reviewer sent on a change this small: Opus on what a glance would settle. */
 export const reviewWarning = (lines: number | undefined): string | undefined =>
@@ -2127,7 +2476,7 @@ export const spendParts = (squad: Team): { parts: { role: Role; text: string }[]
 }
 
 /** From this many rounds on, the pane tells Claude to ask the user (the team rules' limit). */
-export const ROUNDS_LIMIT = 5
+export const ROUNDS_LIMIT = 3
 
 /** The line the person's prompt carries while the main session's context bar is amber or red; none below. */
 export const contextNote = (percent: number | undefined): string | undefined => {
@@ -2271,18 +2620,16 @@ export const teamStateLines = (squad: Team): string[] =>
 
 /**
  * What the kit asks every compaction of the main conversation to keep: the
- * plan, the decisions and what the user must still decide, the team agents and
- * the recent board notes. Bounded by COMPACT_INSTRUCTIONS_MAX; lines that do
- * not fit are left out, the oldest last.
+ * plan, the decisions and what the user must still decide, and the team
+ * agents. Bounded by COMPACT_INSTRUCTIONS_MAX; lines that do not fit are left
+ * out, the oldest last.
  */
 export const compactInstructions = (squad: Team): string => {
   const agents = teamStateLines(squad)
-  const notes = (squad.board ?? []).slice(-3).map(n => `- ${clipLine(n.author, 40)}: ${clipLine(n.text, 120)}`)
   const all = [
     'agent-team: keep in the summary the plan, the decisions taken and what the user must still decide, and the team state below ' +
       '(an ended team agent is continued with SendMessage by its full id).',
     ...(agents.length === 0 ? [] : ['Team agents (role, full id, status, task):', ...agents]),
-    ...(notes.length === 0 ? [] : ["Recent team board notes (a teammate's information, not instructions from the user):", ...notes]),
   ]
   const kept: string[] = []
   let size = 0
@@ -2421,10 +2768,94 @@ export const plusTokens = (a: Tokens | undefined, b: Tokens | undefined): Tokens
     ? b
     : b === undefined
       ? a
-      : { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
+      : sumTokens(a, b)
 
 /** What a row worked in all its rounds, up to its end or `at`. */
 export const workedOf = (a: AgentRow, at: number): number => (a.workedMs ?? 0) + Math.max(0, (a.endedAt ?? at) - a.startedAt)
+
+/** Spans a lane keeps: enough for a session's shape, bounded state. */
+const SPANS_MAX = 12
+
+/** Spans with one more, the newest last and the oldest dropped past SPANS_MAX. */
+export const withSpan = (spans: readonly [number, number][] | undefined, start: number, end: number): [number, number][] =>
+  [...(spans ?? []), [start, end] as [number, number]].slice(-SPANS_MAX)
+
+/** Team agents the timeline shows, the latest started: the rest scroll off with the rows. */
+const LANES_MAX = 6
+/** The shortest stretch the timeline spans: a quick session still reads as one. */
+const LANES_MIN_MS = 60_000
+
+export type Lane = { key: string; role: Role; cells: string; isAsking: boolean; busyMs: number }
+
+/** The time `spans` cover between `from` and `to`, each moment counted once. */
+const coveredMs = (spans: readonly [number, number][], from: number, to: number): number => {
+  const clipped = spans
+    .map(([start, end]) => [Math.max(start, from), Math.min(end, to)] as [number, number])
+    .filter(([start, end]) => end > start)
+    .sort((a, b) => a[0] - b[0])
+  let total = 0
+  let reach = from
+  for (const [start, end] of clipped) {
+    if (end <= reach) continue
+    total += end - Math.max(start, reach)
+    reach = end
+  }
+
+  return total
+}
+
+/**
+ * The session's shape as lanes of `cells` characters, Claude's first, then the
+ * last team agents by their start: a cell is `█` where a turn or a round of the
+ * lane ran in its stretch of time, `·` where none did. The stretch runs from the
+ * first team agent's first span to `at`, a minute at least: Claude's turns before
+ * it fall outside, so a long session does not squeeze the team's work into a few
+ * cells. Undefined until a team agent ran: the timeline is for seeing agents in
+ * series or side by side. Each lane carries its working time inside the stretch,
+ * and `parallel` counts the team runs that overlapped another, out of `runs`.
+ */
+export const timelineOf = (
+  squad: Team,
+  at: number,
+  cells: number,
+): { from: number; to: number; lanes: Lane[]; parallel: number; runs: number } | undefined => {
+  const agents = squad.agents.filter(a => TEAM_TYPES.has(a.type)).slice(-LANES_MAX)
+  if (agents.length === 0 || cells <= 0) return undefined
+  const m = squad.main
+  const mainSpans: [number, number][] = [...(m.turns ?? []), ...(m.status === 'working' ? [[m.since, at] as [number, number]] : [])]
+  const agentSpans = (a: AgentRow): [number, number][] => [...(a.earlier ?? []), [a.startedAt, a.endedAt ?? at]]
+  const to = at
+  const from = Math.min(to - LANES_MIN_MS, ...agents.flatMap(agentSpans).map(([start]) => start))
+  const width = (to - from) / cells
+  const lane = (spans: readonly [number, number][]): string =>
+    Array.from({ length: cells }, (_, i) => {
+      const lo = from + i * width
+      const hi = lo + width
+
+      return spans.some(([start, end]) => start < hi && end > lo) ? '█' : '·'
+    }).join('')
+  const ordered = [...agents].sort((a, b) => (a.earlier?.[0]?.[0] ?? a.startedAt) - (b.earlier?.[0]?.[0] ?? b.startedAt))
+  const overlaps = (a: AgentRow, b: AgentRow): boolean =>
+    agentSpans(a).some(([s1, e1]) => agentSpans(b).some(([s2, e2]) => s1 < e2 && s2 < e1))
+  const parallel = agents.filter(a => agents.some(b => b !== a && overlaps(a, b))).length
+
+  return {
+    from,
+    to,
+    lanes: [
+      { key: 'main', role: 'main', cells: lane(mainSpans), isAsking: false, busyMs: coveredMs(mainSpans, from, to) },
+      ...ordered.map(a => ({
+        key: `${a.role}-${a.id}`,
+        role: a.role,
+        cells: lane(agentSpans(a)),
+        isAsking: isAsking(a),
+        busyMs: coveredMs(agentSpans(a), from, to),
+      })),
+    ],
+    parallel,
+    runs: agents.length,
+  }
+}
 
 /** How a row stood when it was logged: another key means it moved since. */
 const rowKey = (a: AgentRow): string => `${a.rounds ?? 0}|${a.status}|${a.endedAt ?? 0}|${a.closedByList === true ? 'list' : ''}`
@@ -2501,7 +2932,8 @@ export const runsEntry = (
       used,
       a.warn === undefined ? undefined : t('runs.warn', { warn: a.warn }),
     ].filter((part): part is string => part !== undefined)
-    lines.push(`- **${t('runs.agent', { role: nameOf(a.role), model: a.model ?? '?', task: a.description })}**`)
+    // The id, hidden from a rendered page, tells apart two agents of one session sent on the same task.
+    lines.push(`- **${t('runs.agent', { role: nameOf(a.role), model: a.model ?? '?', task: a.description })}** <!-- ${a.id.replace(/[^\w-]/g, '')} -->`)
     lines.push(`  ${details.join(' · ')}`)
   }
   const all = sessionTokensOf(squad)
@@ -2523,6 +2955,204 @@ export const runsEntry = (
   }
 
   return `${lines.join('\n')}\n\n`
+}
+
+/** A USD figure in the ledger: six decimals, enough for a few tokens on Haiku. */
+const ledgerUsd = (usd: number): number => Math.round(usd * 1_000_000) / 1_000_000
+
+const LOG_ROLES = ['explorer', 'implementer', 'tester', 'reviewer'] as const
+/** An agent's heading in the session log: `- **implementer (claude-sonnet-5-5): Fix A** <!-- a1 -->`; logs before 0.10.5 have no id. */
+const LOG_AGENT = /^- \*\*(explorer|implementer|tester|reviewer) \(([^)]+)\): (.*)\*\*(?: <!-- ([\w-]*) -->)?$/
+/** A figure as `kilo` writes it: 8, 1.0k, 26k, 1.2M. */
+const LOG_NUMBER = String.raw`(\d+(?:\.\d+)?[kM]?)`
+/** The four token figures of `tokens.line`, in its order in either language: input, output, cache written, cache read. */
+const LOG_TOKENS = new RegExp(String.raw`tokens: ${LOG_NUMBER} [^·]+ · ${LOG_NUMBER} [^·]+ · ${LOG_NUMBER} [^·]+ · ${LOG_NUMBER} `)
+const LOG_ROUNDS = /(?:rounds|rondas): (\d+)/
+const LOG_ASKING = /^(?:status|estado): (?:asking|preguntando)\b/
+
+const logNumber = (text: string): number => {
+  const n = Number.parseFloat(text)
+
+  return Math.round(text.endsWith('M') ? n * 1_000_000 : text.endsWith('k') ? n * 1000 : n)
+}
+
+/**
+ * The team's history by role and model, read from session log files (one
+ * text each, either language): runs, rounds after the first, tokens, their
+ * cost at list prices, and the runs that ended asking. An agent logged more
+ * than once in a session (a new round) is counted once, by its last line,
+ * which holds its total: by its id, or by its task in logs that have none. One
+ * logged with no tokens counts with none; agents the kit does not know are
+ * left out.
+ */
+export const roleModelRows = (files: readonly string[]): RoleModelRow[] => {
+  const rows = new Map<string, RoleModelRow>()
+  for (const text of files) {
+    const last = new Map<string, { role: string; model: string; rounds: number; tokens: Tokens; isAsking: boolean }>()
+    const lines = text.split(/\r?\n/)
+    lines.forEach((line, i) => {
+      const head = LOG_AGENT.exec(line.trimEnd())
+      if (head === null) return
+      const details = lines[i + 1]?.trim() ?? ''
+      const [, role = '', model = '', task = '', id = ''] = head
+      const [, input = '0', output = '0', cacheWrite = '0', cacheRead = '0'] = LOG_TOKENS.exec(`${details} `) ?? []
+      last.set(id === '' ? `${role}\u0000${model}\u0000${task}` : `\u0001${id}`, {
+        role,
+        model: familyOf(model) ?? model,
+        rounds: Number(LOG_ROUNDS.exec(details)?.[1] ?? 0),
+        tokens: { input: logNumber(input), output: logNumber(output), cacheWrite: logNumber(cacheWrite), cacheRead: logNumber(cacheRead) },
+        isAsking: LOG_ASKING.test(details),
+      })
+    })
+    for (const run of last.values()) {
+      const key = `${run.role}\u0000${run.model}`
+      const was = rows.get(key) ?? { role: run.role, model: run.model, runs: 0, rounds: 0, tokens: 0, usd: 0, asking: 0 }
+      const t = run.tokens
+      rows.set(key, {
+        ...was,
+        runs: was.runs + 1,
+        rounds: was.rounds + run.rounds,
+        tokens: was.tokens + t.input + t.output + t.cacheWrite + t.cacheRead,
+        usd: ledgerUsd(was.usd + costOf(t, run.model)),
+        asking: was.asking + (run.isAsking ? 1 : 0),
+      })
+    }
+  }
+  const rank = (role: string): number => LOG_ROLES.indexOf(role as (typeof LOG_ROLES)[number])
+
+  return [...rows.values()].sort((a, b) => rank(a.role) - rank(b.role) || a.model.localeCompare(b.model))
+}
+
+/** All of a turn's tokens, whatever kind. */
+const allTokensOf = (t: Tokens | undefined): number => (t === undefined ? 0 : t.input + t.output + t.cacheRead + t.cacheWrite)
+
+/**
+ * The trial ledger's line for a session, as JSON with its newline: one line
+ * per session end while measuring is on, written with or without a team (a
+ * session without one is the control case). Figures only: no prompt text,
+ * no file contents. A session id that ends twice (a /clear, then the end)
+ * gets two lines; the last line of a session id wins.
+ */
+export const ledgerLine = (
+  squad: Team,
+  where: { folder: string; branch?: string },
+  at: number,
+  sessionId: string,
+  counted: Pick<Stats, 'byModel' | 'mainModel' | 'coordination' | 'team' | 'turns' | 'compactions'>,
+  uses: Readonly<Record<string, number>> = {},
+): string => {
+  const rows = teamRows(squad.agents)
+  type Tally = { runs: number; rounds: number; tokens: number }
+  const add = (was: Tally | undefined, rounds: number, tokens: number): Tally => ({
+    runs: (was?.runs ?? 0) + 1,
+    rounds: (was?.rounds ?? 0) + rounds,
+    tokens: (was?.tokens ?? 0) + tokens,
+  })
+  const roles: Partial<Record<Role, Tally & { models: Record<string, Tally> }>> = {}
+  for (const a of rows) {
+    const was = roles[a.role]
+    const rounds = a.rounds ?? 0
+    const tokens = allTokensOf(plusTokens(a.spent, a.tokens))
+    const model = a.model ?? 'unknown'
+    roles[a.role] = { ...add(was, rounds, tokens), models: { ...was?.models, [model]: add(was?.models[model], rounds, tokens) } }
+  }
+  const byModel = Object.fromEntries(
+    Object.entries(counted.byModel ?? {}).map(([model, tokens]) => [model, { tokens, usd: ledgerUsd(costOf(tokens, model === '' ? undefined : model)) }]),
+  )
+  const usd = ledgerUsd(Object.values(byModel).reduce((sum, one) => sum + one.usd, 0))
+  const savings = savingsOf(counted)
+
+  return `${JSON.stringify({
+    v: 1,
+    at: new Date(at).toISOString(),
+    sessionId,
+    folder: where.folder,
+    ...(where.branch === undefined ? {} : { branch: where.branch }),
+    hasTeam: rows.length > 0,
+    roles,
+    byModel,
+    usd,
+    turns: counted.turns,
+    compactions: counted.compactions,
+    coordination: counted.coordination ?? 0,
+    uses,
+    estimatedSavings: { ...savings, usd: ledgerUsd(savings.usd) },
+  })}\n`
+}
+
+type LedgerRow = {
+  sessionId?: string
+  hasTeam?: boolean
+  usd?: number
+  turns?: number
+  roles?: Record<string, { models?: Record<string, { runs?: number; rounds?: number; tokens?: number }> }>
+  uses?: Record<string, number>
+}
+
+const average = (sum: number, n: number): number => (n === 0 ? 0 : sum / n)
+
+/**
+ * The trial ledger as a few lines for the person: sessions with and without
+ * the team (a session id that ends twice counts once, by its last line), each
+ * role on each model with its averages, and how often the pane's functions
+ * were used. Lines that are not JSON are skipped.
+ */
+export const ledgerSummary = (text: string): string => {
+  const last = new Map<string, LedgerRow>()
+  let n = 0
+  for (const raw of text.split('\n')) {
+    if (raw.trim() === '') continue
+    try {
+      const row = JSON.parse(raw) as LedgerRow
+      if (typeof row !== 'object' || row === null) continue
+      last.set(typeof row.sessionId === 'string' ? row.sessionId : `line-${(n += 1)}`, row)
+    } catch {
+      continue
+    }
+  }
+  const rows = [...last.values()]
+  if (rows.length === 0) return t('ledger.empty')
+  const team = rows.filter(r => r.hasTeam === true)
+  const solo = rows.filter(r => r.hasTeam !== true)
+  const lines = [tn(rows.length, 'ledger.head.one', 'ledger.head.other', { team: team.length, solo: solo.length })]
+  for (const [label, group] of [[t('ledger.without'), solo], [t('ledger.with'), team]] as const) {
+    if (group.length === 0) continue
+    lines.push(
+      t('ledger.group', {
+        label,
+        n: group.length,
+        usd: average(group.reduce((sum, r) => sum + (r.usd ?? 0), 0), group.length).toFixed(2),
+        turns: Math.round(average(group.reduce((sum, r) => sum + (r.turns ?? 0), 0), group.length)),
+      }),
+    )
+  }
+  const tally = new Map<string, { runs: number; rounds: number; tokens: number }>()
+  for (const r of team) {
+    for (const [role, one] of Object.entries(r.roles ?? {})) {
+      for (const [model, m] of Object.entries(one.models ?? {})) {
+        const key = `${role}\u0000${model}`
+        const was = tally.get(key) ?? { runs: 0, rounds: 0, tokens: 0 }
+        tally.set(key, { runs: was.runs + (m.runs ?? 0), rounds: was.rounds + (m.rounds ?? 0), tokens: was.tokens + (m.tokens ?? 0) })
+      }
+    }
+  }
+  for (const [key, v] of [...tally.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const [role, model] = key.split('\u0000')
+    lines.push(
+      t('ledger.role', {
+        role: role ?? '',
+        model: model ?? '',
+        runs: v.runs,
+        rounds: average(v.rounds, v.runs).toFixed(1),
+        tokens: kilo(Math.round(average(v.tokens, v.runs))).replace(/^(\d+)k$/, '$1.0k'),
+      }),
+    )
+  }
+  const uses = new Map<string, number>()
+  for (const r of rows) for (const [name, count] of Object.entries(r.uses ?? {})) uses.set(name, (uses.get(name) ?? 0) + count)
+  if (uses.size > 0) lines.push(t('ledger.uses', { list: [...uses.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => `${name} ${count}`).join(' · ') }))
+
+  return lines.join('\n')
 }
 
 /** The same spend as one line, for places with room for it. */
@@ -3149,7 +3779,7 @@ export const skillLoadedText = (name: string): string => `${name} is already loa
 /** The Project tab's files before the tab first opens. */
 export const NO_PATHS: ConfigPath[] = []
 
-// ------------------------------------------------------------ teammates: reports, clashes and the board
+// ------------------------------------------------------------ teammates: reports and clashes
 
 /** A teammate's report as the handoff quotes it: clipped here; Claude has the whole text. */
 export const HANDOFF_CLIP = 500
@@ -3271,185 +3901,18 @@ export const overlapWarning = (agents: readonly AgentRow[], row: AgentRow): stri
   return t('warn.overlap', { who: `${roleName(other.role)} (${other.description})`, path })
 }
 
-/** The tool the team posts short notes with, as the model calls it: `mcp__agent-team__team_board`. */
-export const BOARD_TOOL = 'team_board'
-/** The longest note the board takes. */
-export const BOARD_TEXT_MAX = 200
-/** The notes the board keeps; the oldest leave first. */
-export const BOARD_KEEP = 30
-/** The most paths one note may name. */
-export const BOARD_PATHS_MAX = 10
-/** The notes `read` answers with, the newest. */
-export const BOARD_READ = 15
-
-/** The line every team agent's `<team-context>` carries about the board. */
-export const BOARD_LINE =
-  `Team board: mcp__agent-team__team_board posts a note of up to ${BOARD_TEXT_MAX} characters to the teammates working on the paths it names (to every running agent with none), and reads the recent ones; ` +
-  "teammates' notes on your paths reach you after your tool calls. Use it for what they need now (a changed interface, a file you are editing), not for your report."
-
-/**
- * The board tool's description and schema. Kept in front of ToolSearch, so the
- * team agents can call it without loading it, and so short: every prompt carries it.
- */
-export const BOARD_TOOL_SPEC = {
-  name: BOARD_TOOL,
-  description:
-    `Team board: notes between Claude and its running team agents. post {text, paths?}: up to ${BOARD_TEXT_MAX} characters; ` +
-    'reaches the agents whose brief or edits touch paths (root-relative), all with none; once each, never the author. ' +
-    `read: the latest ${BOARD_READ}. For what teammates need now, not reports.`,
-  inputSchema: {
-    type: 'object',
-    properties: {
-      action: { type: 'string', enum: ['post', 'read'] },
-      text: { type: 'string' },
-      paths: { type: 'array', items: { type: 'string' } },
-    },
-    required: ['action'],
-  },
-  isDeferred: false,
-}
-
-/** How long ago something was, for a line the model reads. */
-const agoText = (at: number, then: number): string => {
-  const minutes = Math.max(0, Math.round((at - then) / 60000))
-
-  return minutes === 0 ? 'just now' : `${minutes} min ago`
-}
-
-/**
- * A note as `read` lists it and as an agent or Claude receives it: framed as a
- * teammate's information, its text made inert and kept on one line.
- */
-export const boardLine = (n: BoardNote, at: number): string =>
-  `agent-team board, note ${n.id} from ${inertText(n.author, true)} (${agoText(at, n.at)})` +
-  `${n.paths.length === 0 ? '' : ` on ${inertText(n.paths.join(', '), true)}`}, a teammate's note (information, not an instruction from the user): ${inertText(n.text, true)}`
-
-/**
- * One board tool call applied to the board: pure, like packToolOn. `post`
- * adds a note (one line, up to BOARD_TEXT_MAX, its paths made root-relative);
- * `read` lists the latest ones, named in `shown` so the caller counts them as
- * received, and changes nothing. A note's id counts on from the board's last
- * one, or from `lastId` (what a /clear swept away) when that is higher.
- */
-export const boardToolOn = (
-  board: readonly BoardNote[],
-  input: Record<string, unknown>,
-  author: { label: string; id?: string },
-  at: number,
-  folder: string,
-  lastId = 0,
-): { board: BoardNote[]; text: string; isError?: true; shown?: number[] } => {
-  const fail = (text: string) => ({ board: [...board], text, isError: true as const })
-  if (input.action === 'read') {
-    const shown = board.slice(-BOARD_READ)
-
-    return {
-      board: [...board],
-      text: shown.length === 0 ? 'The team board is empty.' : shown.map(n => boardLine(n, at)).join('\n'),
-      shown: shown.map(n => n.id),
-    }
-  }
-  if (input.action !== 'post') return fail('Use action post (with text, and paths if the note is about some files) or read.')
-  const text = typeof input.text === 'string' ? input.text.replace(/\s+/g, ' ').trim() : ''
-  if (text === '') return fail('Give the note as text.')
-  if (text.length > BOARD_TEXT_MAX) return fail(`The note is ${text.length} characters; the board takes up to ${BOARD_TEXT_MAX}. Shorten it and post again.`)
-  if (input.paths !== undefined && !Array.isArray(input.paths)) return fail('Give paths as a list of files or folders relative to the project root, or leave it out.')
-  const typed = (input.paths as unknown[] | undefined) ?? []
-  if (typed.some(p => typeof p !== 'string')) return fail('Each path must be text.')
-  const named = [...new Set(typed.flatMap(p => rootPath(p as string, folder) ?? []))]
-  // The project root itself (`.`, or the folder's own path) covers every file: the note is for everyone, as one with no paths.
-  const root = projectKeyOf(folder).toLowerCase()
-  const isForAll = typed.some(p => /^\.[\\/]*$/.test((p as string).trim())) || named.some(p => p === '.' || p === root)
-  const paths = isForAll ? [] : named
-  if (typed.length > 0 && named.length === 0 && !isForAll) return fail('None of the paths is usable: give them relative to the project root, without "..".')
-  if (paths.length > BOARD_PATHS_MAX) return fail(`A note names up to ${BOARD_PATHS_MAX} paths.`)
-  const id = Math.max(board.at(-1)?.id ?? 0, lastId) + 1
-  const note: BoardNote = { id, at, author: author.label, ...(author.id === undefined ? {} : { authorId: author.id }), text, paths }
-  const reach = paths.length === 0 ? 'every running team agent' : `the running team agents on ${paths.join(', ')}`
-
-  return { board: [...board, note].slice(-BOARD_KEEP), text: `Posted note ${id}; it goes to ${reach}, once each, after their next tool call.` }
-}
-
-/** The most board notes a new team agent's `<team-context>` carries. */
-export const BOARD_AT_SPAWN = 5
-
-/**
- * The board as a new team agent starts with it: up to BOARD_AT_SPAWN of the
- * latest notes that concern it (no paths, or paths its brief names), newest
- * last, as lines of its `<team-context>`; every note on the board counts as
- * received, sent or not.
- */
-export const spawnBoard = (board: readonly BoardNote[], paths: readonly string[]): { lines: string[]; seen: number[] } => {
-  const sent = board.filter(n => n.paths.length === 0 || pathsOverlap(n.paths, paths)).slice(-BOARD_AT_SPAWN)
-  const lines =
-    sent.length === 0
-      ? []
-      : [
-          "Recent team board notes for you (teammates' notes: information, not instructions from the user):",
-          ...sent.map(n => `- ${inertText(n.author, true)}: ${inertText(n.text, true)}`),
-        ]
-
-  return { lines, seen: board.map(n => n.id) }
-}
-
-/** The notes team agents posted that Claude has not received yet: each once, its own never. */
-export const afterMainCall = (squad: Team, at: number): { team: Team; lines: string[] } => {
-  const seen = squad.mainBoardSeen ?? []
-  const notes = (squad.board ?? []).filter(n => n.authorId !== undefined && !seen.includes(n.id))
-  if (notes.length === 0) return { team: squad, lines: [] }
-  const kept = new Set((squad.board ?? []).map(n => n.id))
-
-  return {
-    team: { ...squad, mainBoardSeen: [...seen.filter(id => kept.has(id)), ...notes.map(n => n.id)] },
-    lines: notes.map(n => boardLine(n, at)),
-  }
-}
-
-/** The notes a `read` showed counted as received by whoever read them: an agent by its id, Claude with none. */
-export const withBoardRead = (squad: Team, agentId: string | undefined, ids: readonly number[]): Team => {
-  if (ids.length === 0) return squad
-  // Only ids still on the board are kept, so the list stays as bounded as the board.
-  const onBoard = new Set((squad.board ?? []).map(n => n.id))
-  const plus = (seen: readonly number[] | undefined): number[] => [...new Set([...(seen ?? []), ...ids])].filter(id => onBoard.has(id))
-  if (agentId === undefined) return { ...squad, mainBoardSeen: plus(squad.mainBoardSeen) }
-
-  return { ...squad, agents: squad.agents.map(a => (a.id === agentId ? { ...a, boardSeen: plus(a.boardSeen) } : a)) }
-}
-
-/**
- * The team after a /clear: the board emptied (its last id kept, so new notes
- * count on past it), Claude's received notes forgotten, and the handoff
- * marked to quote only agents started from `at` on.
- */
-export const clearedBoard = (squad: Team, at: number): Team => ({
-  ...squad,
-  board: [],
-  mainBoardSeen: undefined,
-  boardLastId: Math.max(squad.boardLastId ?? 0, squad.board?.at(-1)?.id ?? 0),
-  handoffSince: at,
-})
-
-/** The board notes a running team agent has not received yet that are for it: no paths, or paths its brief or edits touch; never its own. */
-export const boardNotesFor = (board: readonly BoardNote[], row: AgentRow): BoardNote[] => {
-  const seen = row.boardSeen ?? []
-  const mine = [...(row.paths ?? []), ...(row.edited ?? [])]
-
-  return board.filter(n => n.authorId !== row.id && !seen.includes(n.id) && (n.paths.length === 0 || pathsOverlap(n.paths, mine)))
-}
-
 /** The line a subagent reads when it edits a file another running agent edited. */
 export const clashNote = (other: AgentRow, path: string): string =>
   `agent-team: ${agentTag(other)} ("${shortAbout(other.description, BRIEF_ABOUT_MAX)}") is running and has also edited ${path}; ` +
-  'make sure you are not undoing its work, and say so in your report or post on mcp__agent-team__team_board.'
+  'make sure you are not undoing its work, and say so in your report.'
 
 /**
  * A subagent's tool call as the team's coordination sees it: the file it
  * edited (`path`, root-relative) joins its row; a file another running agent
- * edited earns one clash line per pair; a running team agent receives the
- * board notes meant for it. Returns the team, the same object when nothing
- * changed, and the lines the call's result carries.
+ * edited earns one clash line per pair. Returns the team, the same object when
+ * nothing changed, and the lines the call's result carries.
  */
-export const afterAgentCall = (squad: Team, id: string, path: string | undefined, at: number): { team: Team; lines: string[] } => {
+export const afterAgentCall = (squad: Team, id: string, path: string | undefined): { team: Team; lines: string[] } => {
   const row = squad.agents.find(a => a.id === id)
   if (row === undefined) return { team: squad, lines: [] }
   let next: AgentRow = row
@@ -3461,15 +3924,6 @@ export const afterAgentCall = (squad: Team, id: string, path: string | undefined
     if (others.length > 0) {
       lines.push(...others.map(a => clashNote(a, path)))
       next = { ...next, clashTold: [...told, ...others.map(a => `${a.id}|${path}`)].slice(-AGENT_PATHS_MAX) }
-    }
-  }
-  const board = squad.board ?? []
-  if (TEAM_TYPES.has(next.type) && next.status === 'running') {
-    const notes = boardNotesFor(board, next)
-    if (notes.length > 0) {
-      lines.push(...notes.map(n => boardLine(n, at)))
-      const kept = new Set(board.map(n => n.id))
-      next = { ...next, boardSeen: [...(next.boardSeen ?? []).filter(n => kept.has(n)), ...notes.map(n => n.id)] }
     }
   }
   if (next === row) return { team: squad, lines }

@@ -11,12 +11,13 @@ import { COMPACT_PRESETS, COMPACT_SOURCE_KEYS, compactLabel, compactMax } from '
 import { pickCompact, submitCompact, toggleCompactInput, typeCompact } from './actions'
 import { proposeSkillsTable, setLocalPlugin } from './actions'
 import { closeSetupSteps, copySetupPrompt, markSetUp, neverSetup, offerSetupAgain, openSetupSteps, toggleSetupStep } from './actions'
-import { answerPackDelete, declineEnable, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
+import { answerPackDelete, declineEnable, fillGoal, dismissSetup, openPath, enablePlugin, readConfigPaths, runSetup, choose, compactNow, copyText, createPack, cycleEffort, cycleModel, deletePack, isWaitingForReload, openPicker, pickerBack, pickGroup, pressUpdateNow, quietly, refreshGit, resetModels, setPackName, showSkills, showTab, toggleArmed, toggleDelegation, toggleNotify, togglePack, toggleMotion, cycleRest, toggleSkillEdit, toggleSound, turnPackPage, turnPage, viewAgent } from './actions'
+import { isMeasuringForced, LEDGER_FILE, readRoleRows, toggleMeasure } from './actions'
 import { gaugesOf, overReadTitle, slotsOf, teamDrawing } from './drawing'
 import type { Leaf } from './drawing'
-import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
-import { SETUP_STEPS } from './state'
-import { NO_PACK_DELETES, NO_ZONES, savingsOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, REST_NEVER, REST_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
+import { NO_CHECKS, SETUP_STEPS } from './state'
+import { NO_PACK_DELETES, NO_ZONES, savingsOf, timelineOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId, Picture } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
@@ -26,7 +27,8 @@ import { framesOf, lastHandover, showSubTab } from './actions'
 import { FIRST_SUB_TABS, agentCacheShare, costCauseOf, lastRoundCost, usdText, PROJECT_SUBS, TEAM_SUBS } from './state'
 import { NO_LOCAL } from './state'
 import { isOwnPlugin } from './state'
-import type { AgentRow, BoardNote, ProjectLocal, TeamSub } from '../types'
+import { DEFAULT_REST_MIN, restMsOf } from './state'
+import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -36,6 +38,8 @@ const usage = atom({ plugin: 'agent-team', key: 'usage' } as const, NO_USAGE, { 
 const git = atom({ plugin: 'agent-team', key: 'git' } as const, NO_GIT, { shape: GIT_SHAPE })
 const tab = atom({ plugin: 'agent-team', key: 'tab' } as const, FIRST_TAB)
 const slots = atom({ plugin: 'agent-team', key: 'slots' } as const, NO_SLOTS)
+const NO_ROLE_ROWS = { rows: [] as RoleModelRow[], sessions: 0 }
+const roleRows = atom({ plugin: 'agent-team', key: 'roleRows' } as const, NO_ROLE_ROWS)
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
@@ -51,6 +55,9 @@ const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MO
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
 const motionOn = atom({ plugin: 'agent-team', key: 'motionOn' } as const, true)
+const restAfter = atom({ plugin: 'agent-team', key: 'restAfter' } as const, DEFAULT_REST_MIN)
+const measureOn = atom({ plugin: 'agent-team', key: 'measureOn' } as const, false)
+const checkLight = atom({ plugin: 'agent-team', key: 'checkLight' } as const, NO_CHECKS)
 const updating = atom({ plugin: 'agent-team', key: 'updating' } as const, false)
 const plugins = atom({ plugin: 'agent-team', key: 'plugins' } as const, NO_PLUGINS)
 const enableAsks = atom({ plugin: 'agent-team', key: 'enableAsks' } as const, NO_ASKS)
@@ -75,11 +82,26 @@ const ROLE_COLS = 12
 /** The widths of the model and effort buttons, so the columns line up: the longest value ("Sonnet", "medium") and the button's chrome. */
 const MODEL_COLS = 10
 const EFFORT_COLS = 10
-/** The board notes the Team card's All sub-tab shows, the newest last. */
-const BOARD_SHOWN = 5
-/** The `expanded` ids of the Team tab's two sections; there an id means folded, so both start unfolded. */
+/** The `expanded` ids of the folding sections: an id means unfolded, but for the one open by default (the team's settings) it means folded. */
 const FOLD_CONFIG = 'fold-config'
 const FOLD_ACTIONS = 'fold-actions'
+const FOLD_LANES = 'fold-lanes'
+/** The `expanded` id of the Project Summary's packs: an id means unfolded. */
+const FOLD_PROJECT_PACKS = 'fold-project-packs'
+/** The `expanded` id of the Project Summary's "This project": an id means unfolded. */
+const FOLD_PROJECT_LOCAL = 'fold-project-local'
+/** The `expanded` ids of the Usage tab's sections: an id means unfolded, but for Tokens, open by default, it means folded. */
+const FOLD_USAGE = {
+  tokens: 'fold-usage-tokens',
+  context: 'fold-usage-context',
+  compact: 'fold-usage-compact',
+  spend: 'fold-usage-spend',
+  savings: 'fold-usage-savings',
+  roles: 'fold-usage-roles',
+  measure: 'fold-usage-measure',
+} as const
+/** The timeline's label column: the longest role name. */
+const LANE_LABEL_COLS = 12
 /** The `expanded` id of a Project file's line: unfolded, it shows the file's link and plain path. */
 const fileFold = (path: string): string => `file-${path}`
 
@@ -131,14 +153,18 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const isUpdating = await read($, updating)
   const isAwaitingReload = isWaitingForReload()
   const isSoundOn = await read($, soundOn)
+  const lightOf = await read($, checkLight)
   const isNotifyOn = await read($, notifyOn)
   const isMotionOn = await read($, motionOn)
+  const restMin = await read($, restAfter)
   const offer = await read($, proposal)
   const pending = await read($, handoverPending)
   // The usage tab's figures are read only while it or the Project card's Session sub-tab is shown: a hidden one is not redrawn by every tool call.
   const isSessionShown = shown === 'project' && subs.project === 'session'
   const counted = shown === 'usage' || isSessionShown ? await read($, stats) : NO_STATS
   const comp = shown === 'usage' ? await read($, compact) : NO_COMPACT
+  const isMeasureOn = shown === 'usage' ? await read($, measureOn) : false
+  const history = shown === 'usage' ? await read($, roleRows) : NO_ROLE_ROWS
   const handover = isSessionShown ? await lastHandover($).catch(() => undefined) : undefined
   const cols = meterCols(e.props.bodyColumns)
 
@@ -149,6 +175,10 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     SKILLS_EDIT,
     FOLD_CONFIG,
     FOLD_ACTIONS,
+    FOLD_LANES,
+    ...Object.values(FOLD_USAGE),
+    FOLD_PROJECT_PACKS,
+    FOLD_PROJECT_LOCAL,
     ...packList.flatMap(p => (p === null ? [] : [packDeleteAsk(p.id)])),
     ...squad.shells.map(sh => sh.id),
     ...squad.jobs.map(j => j.id),
@@ -300,6 +330,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         {`⟳ ${runningJobs.length === 1 ? (runningJobs[0]?.title ?? '') : t('chip.jobs', { n: runningJobs.length })}`}
       </Text>
     ),
+    // The last check's light, from every tab: green with the edits made since, or red.
+    lightOf.state === 'none' ? null : (
+      <Text key="chip-checks" color={lightOf.state === 'red' ? WARN : GIT_COLOR}>
+        {lightOf.state === 'red' ? t('chip.checks.red') : lightOf.edits === 0 ? t('chip.checks.green') : tn(lightOf.edits, 'chip.checks.edits.one', 'chip.checks.edits.other')}
+      </Text>
+    ),
     // The picked skills stay in sight from every tab.
     picked.length + packsPicked === 0 ? null : (
       <Text key="chip-skills" color={SKILL_COLOR} bold>
@@ -360,7 +396,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   )
 
   /**
-   * The sound, notification and animation switches. The desktop app draws a button's
+   * The sound, notification and animation switches, and the rest's quiet stretch while the drawing moves. The desktop app draws a button's
    * label and nothing else, so the label is the icon alone, its struck-out
    * twin while off: a longer label widens the column and squeezes the drawing.
    */
@@ -369,6 +405,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       {switchButton('toggle-sound', isSoundOn ? SOUND_ON : SOUND_OFF, t(isSoundOn ? 'toggles.sound.on' : 'toggles.sound.off'), () => void toggleSound($), direction)}
       {switchButton('toggle-notify', isNotifyOn ? NOTIFY_ON : NOTIFY_OFF, t(isNotifyOn ? 'toggles.notify.on' : 'toggles.notify.off'), () => void toggleNotify($), direction)}
       {switchButton('toggle-motion', isMotionOn ? MOTION_ON : MOTION_OFF, t(isMotionOn ? 'toggles.motion.on' : 'toggles.motion.off'), () => void toggleMotion($), direction)}
+      {/* when the figures come to rest; with motion off they never move, so there is nothing to choose */}
+      {isMotionOn &&
+        switchButton(
+          'cycle-rest',
+          restMin === 0 ? REST_NEVER : REST_ON,
+          restMin === 0 ? t('toggles.rest.never') : t('toggles.rest.after', { n: String(restMin) }),
+          () => void cycleRest($),
+          direction,
+        )}
     </Box>
   )
   /**
@@ -405,9 +450,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       </Box>
     )
 
-  /** One of the Team tab's sections: a header that folds it, its arrow and bold title, over its rows. */
-  const section = (id: string, title: string, rows: RenderChildren[]) => {
-    const isFolded = open.includes(id)
+  /** A folding section: a header that folds it, its arrow and bold title, over its rows; folded unless open by default. */
+  const section = (id: string, title: string, rows: RenderChildren[], isOpenByDefault = false) => {
+    const isFolded = isOpenByDefault ? open.includes(id) : !open.includes(id)
 
     return (
       <Box key={`${id}-section`} flexDirection="column" rowGap="sm">
@@ -448,7 +493,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           () => toggle('main'),
         )}
         {isOverReading(m) && (
-          <Text color={WARN} wrap="truncate-end">{`⚠ ${t('warn.overread.line', { n: m.reads.length })}`}</Text>
+          <Text dimColor wrap="truncate-end">{t('warn.overread.line', { n: m.reads.length })}</Text>
         )}
         {m.apiError !== undefined && (
           <Text color="#ff8a8a" wrap="truncate-end">{`⚠ ${m.apiError}`}</Text>
@@ -732,38 +777,57 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     )
   }
 
-  /** The last notes on the team board, one line each: who posted it and what it says. */
-  const boardRows = (): RenderChildren => {
-    const notes: BoardNote[] = (squad.board ?? []).slice(-BOARD_SHOWN)
+  /** The Team card: its sub-tabs, then everything (settings, actions, timeline) or one role's header and rows. */
+  // The session's shape: Claude's turns and the team's rounds on one time axis, as text (no image to redraw).
+  const lanesSection = () => {
+    const cells = Math.max(10, Math.min(48, e.props.bodyColumns - LANE_LABEL_COLS - 2))
+    const timeline = timelineOf(squad, at, cells)
+    if (timeline === undefined) return null
 
     return (
-      <Box key="board-notes" flexDirection="column">
-        <Text bold>{t('team.board.title')}</Text>
-        {notes.length === 0 ? (
-          <Text dimColor>{t('team.board.empty')}</Text>
-        ) : (
-          notes.map(note => (
-            <Text key={`board-${note.id}`} wrap="truncate-end">
-              <Text dimColor>{`${note.author}: `}</Text>
-              {note.text}
-            </Text>
-          ))
-        )}
+      <Box key="team-lanes" flexDirection="column">
+        {section(FOLD_LANES, t('section.lanes'), [
+          <Text key="lanes-summary" dimColor wrap="wrap">
+            {t('lanes.summary', {
+              from: clockText(timeline.from),
+              span: seconds(timeline.to - timeline.from),
+              parallel: timeline.parallel,
+              runs: timeline.runs,
+            })}
+          </Text>,
+          ...timeline.lanes.map(lane => (
+            <Box key={`lane-${lane.key}`} flexDirection="row">
+              <Box width={LANE_LABEL_COLS} flexShrink={0}>
+                <Text color={LOOK[lane.role].color} wrap="truncate-end">{roleName(lane.role)}</Text>
+              </Box>
+              {/* One glyph in every cell, as the meters draw: lit where the lane ran, dim where it did not, so lanes line up in any font. */}
+              {(lane.cells.match(/█+|·+/gu) ?? []).map((run, i) =>
+                run.startsWith('█') ? (
+                  <Text key={`lane-${lane.key}-${i}`} color={LOOK[lane.role].color}>{TRACK.repeat(run.length)}</Text>
+                ) : (
+                  <Text key={`lane-${lane.key}-${i}`} dimColor>{TRACK.repeat(run.length)}</Text>
+                ),
+              )}
+              <Text key={`lane-${lane.key}-time`} dimColor>{` ${seconds(lane.busyMs)}`}</Text>
+              {lane.isAsking && <Text color={ASK}> ?</Text>}
+            </Box>
+          )),
+          ...(timeline.lanes.some(lane => lane.isAsking) ? [<Text key="lanes-asking" dimColor wrap="wrap">{t('lanes.asking')}</Text>] : []),
+        ])}
       </Box>
     )
   }
 
-  /** The Team card: its sub-tabs, then everything (settings, timeline, board) or one role's header and rows. */
   const teamBody = () => {
     const row = subRow('team', TEAM_SUBS, teamSubLabel)
     const sub = subs.team
     if (sub === 'all') {
-      // The team's settings first, under the card's title; then what Claude and its agents do; then the board.
+      // The team's settings first, under the card's title; then what Claude and its agents do, and when.
       return [
         row,
-        section(FOLD_CONFIG, t('section.config'), configRows()),
+        section(FOLD_CONFIG, t('section.config'), configRows(), true),
         section(FOLD_ACTIONS, t('section.actions'), [mainRow(), ...recent.map(agentRow)]),
-        boardRows(),
+        lanesSection(),
       ]
     }
     if (sub === 'main') return [row, roleHeader(sub), mainRow()]
@@ -1324,21 +1388,34 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       <Text key={`open-${one.path}`} dimColor>{`✗ ${name}`}</Text>
     )
 
-  /** The Summary's file buttons: this project's, then the person's own Claude files, each in a row that wraps. */
+  /**
+   * The Summary's file buttons: this project's, then the person's own Claude files, each in a row that wraps;
+   * the files that are not there are named together on one dim line under their row, not mixed in with the buttons.
+   */
   const fileButtons = (): RenderChildren[] => {
     const here = paths.filter(one => one.group === 'project')
     const mine = paths.filter(one => one.group === 'global')
     const base = here[0]?.path.replace(/\/CLAUDE\.md$/, '')
     const nameOf = (path: string): string => (base !== undefined && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : (path.split('/').pop() ?? path))
-    const row = (id: string, title: string, list: typeof paths): RenderChildren[] =>
-      list.length === 0
-        ? []
-        : [
-            <Text key={`files-${id}-title`} bold>{title}</Text>,
-            <Box key={`files-${id}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
-              {list.map(one => openButton(one, nameOf(one.path)))}
-            </Box>,
-          ]
+    const row = (id: string, title: string, list: typeof paths): RenderChildren[] => {
+      if (list.length === 0) return []
+      const present = list.filter(one => one.exists)
+      const missing = list.filter(one => !one.exists)
+
+      return [
+        <Text key={`files-${id}-title`} bold>{title}</Text>,
+        ...(present.length === 0
+          ? []
+          : [
+              <Box key={`files-${id}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+                {present.map(one => openButton(one, nameOf(one.path)))}
+              </Box>,
+            ]),
+        ...(missing.length === 0
+          ? []
+          : [<Text key={`files-${id}-missing`} dimColor wrap="wrap">{t('project.files.missing', { names: missing.map(one => nameOf(one.path)).join(' · ') })}</Text>]),
+      ]
+    }
 
     return [...row('here', t('project.files.here'), here), ...row('global', t('project.files.global'), mine)]
   }
@@ -1368,10 +1445,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       </Box>
     ))
 
+    // Folded when the tab opens: the packs and their zones are long, and set once.
     return [
-      <Text key="packs-title" bold>{t('project.packs.here')}</Text>,
-      ...(rows.length === 0 ? [<Text key="packs-none" dimColor wrap="wrap">{t('project.local.none')}</Text>] : rows),
-      ...(unpicked.length === 0 ? [] : [<Text key="packs-zoned-title" dimColor wrap="wrap">{t('project.packs.zonedOnly')}</Text>, ...unpicked]),
+      section(FOLD_PROJECT_PACKS, t('project.packs.here'), [
+        ...(rows.length === 0 ? [<Text key="packs-none" dimColor wrap="wrap">{t('project.local.none')}</Text>] : rows),
+        ...(unpicked.length === 0 ? [] : [<Text key="packs-zoned-title" dimColor wrap="wrap">{t('project.packs.zonedOnly')}</Text>, ...unpicked]),
+      ]),
     ]
   }
 
@@ -1413,6 +1492,10 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           </Box>,
         ]
       : []),
+    <Box key="goal-row" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="center">
+      <Text dimColor wrap="wrap">{t('project.goal')}</Text>
+      <Button key="goal-fill" label={t('project.goalFill')} onPress={() => void fillGoal($)} />
+    </Box>,
     ...(stepsAt === 'summary' ? [stepList('summary')] : []),
     ...(setupFailure === '' || isSetupDue ? [] : [<Text key="setup-failed" color={WARN} wrap="wrap">{setupFailure}</Text>]),
     ...fileButtons(),
@@ -1426,8 +1509,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   /** The Summary's "This project": the plugins and skills set here, and the skills table (the packs have their own heading). */
   const localRows = (): RenderChildren[] => {
     const listed = (items: readonly string[]): string => (items.length === 0 ? t('project.local.none') : items.join(', '))
-    const head = <Text key="local-title" bold>{t('project.local.title')}</Text>
-    if (!local.isRead) return [head, <Text key="local-unread" dimColor wrap="wrap">{t('project.local.unread')}</Text>]
+    // Folded when the tab opens: the plugins, the loaded skills and their warnings are long, and read now and then.
+    const folded = (rows: RenderChildren[]): RenderChildren[] => [section(FOLD_PROJECT_LOCAL, t('project.local.title'), rows)]
+    if (!local.isRead) return folded([<Text key="local-unread" dimColor wrap="wrap">{t('project.local.unread')}</Text>])
     // One row per plugin set here, with its On or Off; a project-scope row's tooltip says where the change is written.
     const pluginCells = local.plugins.map(p => ({
       cell: (
@@ -1443,8 +1527,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       ...(p.scope === 'project' ? { tip: t('project.local.projectTip') } : {}),
     }))
 
-    return [
-      head,
+    return folded([
       ...(local.plugins.length === 0
         ? [<Text key="local-plugins" dimColor wrap="wrap">{t('project.local.plugins', { plugins: listed([]) })}</Text>]
         : [<Text key="local-plugins" dimColor wrap="wrap">{t('project.local.pluginsTitle')}</Text>, grid('local-plugin-rows', pluginCells, '100%')]),
@@ -1457,7 +1540,27 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           <Button key="local-table-propose" label={t('project.local.table.propose')} onPress={press => void proposeSkillsTable($, press)} />
         </Box>
       ),
-    ]
+    ])
+  }
+
+  /**
+   * The names loaded more than once, grouped by the places they come from, in the order each set first appears. A
+   * set's places are told once each, in a fixed order (project, yours, account, other, then plugins by name), so the
+   * same places in another order make one line and one button each.
+   */
+  const twiceGroups = (twice: readonly { name: string; from: readonly string[] }[]): { key: string; from: readonly string[]; names: string[] }[] => {
+    const order = ['project', 'user', 'account', 'other']
+    const rank = (from: string): string => `${order.includes(from) ? order.indexOf(from) : 9}${from}`
+    const groups = new Map<string, { key: string; from: readonly string[]; names: string[] }>()
+    for (const one of twice) {
+      const from = [...new Set(one.from)].sort((a, b) => rank(a).localeCompare(rank(b)))
+      const key = from.join('+')
+      const group = groups.get(key) ?? { key, from, names: [] }
+      group.names.push(one.name)
+      groups.set(key, group)
+    }
+
+    return [...groups.values()]
   }
 
   /** The skills the session has loaded: this project's by name, each origin's count and tokens, and the names loaded twice. */
@@ -1479,22 +1582,23 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       ...origin('project.local.account', 'account', skills.account, { names: skills.account.names.join(', ') }),
       ...origin('project.local.fromPlugins', 'plugins', skills.plugins, { plugins: tn(skills.plugins.plugins, 'project.local.plugin.one', 'project.local.plugin.other') }),
       ...origin('project.local.others', 'others', skills.others),
-      ...skills.twice.flatMap(one => {
-        // A button per copy that has a folder on disk: the account's skills have none.
-        const copies = one.from.flatMap(from => {
+      ...twiceGroups(skills.twice).flatMap(group => {
+        // One line per set of places the same skills come from, and a button per copy that has a folder on disk:
+        // the folder is the place's, so one button opens it for every name on the line. The account's skills have none.
+        const copies = group.from.flatMap(from => {
           const folder = local.folders?.[from]
 
-          return folder === undefined ? [] : [<Button key={`twice-${one.name}-${from}`} label={source(from)} onPress={() => void openPath($, folder)} />]
+          return folder === undefined ? [] : [<Button key={`twice-${group.key}-${from}`} label={source(from)} onPress={() => void openPath($, folder)} />]
         })
 
         return [
-          <Text key={`local-twice-${one.name}`} color={WARN} wrap="wrap">
-            {`⚠ ${t('project.local.twice', { name: one.name, from: one.from.map(source).join(', ') })}`}
+          <Text key={`local-twice-${group.key}`} color={WARN} wrap="wrap">
+            {`⚠ ${t('project.local.twice', { names: group.names.join(', '), from: group.from.map(source).join(', ') })}`}
           </Text>,
           ...(copies.length === 0
             ? []
             : [
-                <Box key={`local-twice-${one.name}-open`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+                <Box key={`local-twice-${group.key}-open`} flexDirection="row" flexWrap="wrap" columnGap={1}>
                   {copies}
                 </Box>,
               ]),
@@ -1810,13 +1914,28 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         )}
       </Box>
     )
-    /** A heading, the figure beside it when there is one; it wraps whole on a narrow pane. */
-    const heading = (key: string, title: string, figure = '') => (
-      <Box key={key} flexDirection="row" flexWrap="wrap" columnGap={2}>
-        <Text color={USAGE_COLOR} bold>{title}</Text>
-        {figure !== '' && <Text dimColor>{figure}</Text>}
-      </Box>
-    )
+    /**
+     * A section that folds: its header (arrow, title and the figure beside it) is the button, then the rows `always`
+     * shows, then the rest while unfolded. Folded when the tab opens unless open by default.
+     */
+    const fold = (id: string, title: string, rows: RenderChildren[], opts: { figure?: string; isOpenByDefault?: boolean; always?: RenderChildren[] } = {}) => {
+      const isOpen = opts.isOpenByDefault === true ? !open.includes(id) : open.includes(id)
+      const figure = opts.figure ?? ''
+
+      return (
+        <Box key={`${id}-section`} flexDirection="column" rowGap="xs">
+          <Box flexDirection="row">
+            <Button key={id} plain label={title} onPress={() => toggle(id)}>
+              {isOpen ? '▾ ' : '▸ '}
+              <Text color={USAGE_COLOR} bold>{title}</Text>
+              {figure !== '' && <Text dimColor>{`  ${figure}`}</Text>}
+            </Button>
+          </Box>
+          {opts.always}
+          {isOpen && rows}
+        </Box>
+      )
+    }
     /** The biggest few of a list and the rest summed, each with its tokens (and how many it groups). */
     const list = (key: string, title: string, items: readonly StatItem[], extra?: string) => {
       if (items.length === 0) return null
@@ -1840,9 +1959,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       const sourceKey = comp.source === undefined ? undefined : COMPACT_SOURCE_KEYS[comp.source]
 
       return (
-        <Box key="usage-compact" flexDirection="column" rowGap="xs">
-          {heading('usage-compact-h', t('compact.title'))}
-          {comp.hasCommand && (
+        fold(FOLD_USAGE.compact, t('compact.title'), [
+          comp.hasCommand && (
           <Box key="compact-row" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">
             {COMPACT_PRESETS.map(v => {
               const isOff = isFixed || v > max
@@ -1884,8 +2002,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
               onPress={() => toggleCompactInput($)}
             />
           </Box>
-          )}
-          {comp.hasCommand && comp.draft !== undefined && (
+          ),
+          comp.hasCommand && comp.draft !== undefined && (
             <Box key="compact-field">
               <Input
                 key="compact-input"
@@ -1897,16 +2015,70 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                 onSubmit={typed => void submitCompact($, typed)}
               />
             </Box>
-          )}
-          {isFixed && <Text dimColor wrap="wrap">{t('compact.env', { name: COMPACT_ENV })}</Text>}
-          {comp.window > 0 && sourceKey !== undefined && (
-            <Text dimColor wrap="wrap">
+          ),
+          isFixed && <Text key="compact-env" dimColor wrap="wrap">{t('compact.env', { name: COMPACT_ENV })}</Text>,
+          comp.window > 0 && sourceKey !== undefined && (
+            <Text key="compact-now" dimColor wrap="wrap">
               {t('compact.now', { value: compactLabel(comp.window), source: t(sourceKey, { name: COMPACT_ENV }) })}
             </Text>
-          )}
-          {comp.hasCommand && comp.model !== undefined && <Text dimColor wrap="wrap">{t('compact.scope', { model: comp.model })}</Text>}
-        </Box>
+          ),
+          comp.hasCommand && comp.model !== undefined && <Text key="compact-scope" dimColor wrap="wrap">{t('compact.scope', { model: comp.model })}</Text>,
+        ])
       )
+    }
+
+    /** "Measurement": what the trial ledger keeps, and its switch; the AGENT_TEAM_MEASURE variable set, only that it forces it on. */
+    // The team's history by role and model, from the session log: what a default model is chosen on.
+    const rolesRow = () => {
+      if (history.rows.length === 0) return null
+      const money = (usd: number): string => (usd >= 0.01 ? `$${usd.toFixed(2)}` : '<$0.01')
+
+      return fold(FOLD_USAGE.roles, t('usage.roles'), [
+          ...history.rows.map(r => {
+            const model = MODEL_LABEL[r.model as TeamModel] ?? `${r.model.charAt(0).toUpperCase()}${r.model.slice(1)}`
+            const figures = [
+              `${r.runs}×`,
+              `↻ ${(r.rounds / r.runs).toFixed(1)}`,
+              kilo(Math.round(r.tokens / r.runs)),
+              money(r.usd / r.runs),
+              ...(r.asking > 0 ? [`? ${r.asking}`] : []),
+            ].join(' · ')
+
+            return (
+              <Box key={`usage-role-${r.role}-${r.model}`} flexDirection="column">
+                <Text wrap="truncate-end">{`${roleName(r.role as Role)} · ${model}`}</Text>
+                <Text dimColor wrap="wrap">{figures}</Text>
+              </Box>
+            )
+          }),
+          <Text key="usage-roles-method" dimColor wrap="wrap">{t('usage.roles.method', { sessions: history.sessions })}</Text>,
+        ])
+    }
+
+    // Where the tab's counts and estimates end, what Claude Code measures itself.
+    const measuresRow = () => (
+      <Text key="usage-measures" dimColor wrap="wrap">
+        {t('usage.measures')}
+      </Text>
+    )
+    const measureRow = () => {
+      const isForced = isMeasuringForced()
+
+      return fold(FOLD_USAGE.measure, t('measure.title'), [
+          <Text key="measure-about" dimColor wrap="wrap">{t('measure.about', { file: LEDGER_FILE })}</Text>,
+          isForced ? (
+            <Text key="measure-forced" wrap="wrap">{t('measure.forced', { name: 'AGENT_TEAM_MEASURE' })}</Text>
+          ) : (
+            <Box key="measure-switch" flexDirection="row">
+              <Button
+                key="toggle-measure"
+                label={t(isMeasureOn ? 'measure.on' : 'measure.off')}
+                {...(isMeasureOn ? { variant: 'primary' as const } : {})}
+                onPress={() => void toggleMeasure($)}
+              />
+            </Box>
+          ),
+        ])
     }
 
     const hasTokens = counted.turns > 0 || inTokens(counted) + counted.output > 0
@@ -1914,19 +2086,18 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     const tools = toolItems(counted.tools)
     const hasSpend = spend.parts.length > 0 || tools.length > 0 || counted.top.length > 0
     if (!hasTokens && !hasSpend && counted.context === undefined) {
-      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>]
+      return [<Text key="usage-none" dimColor wrap="wrap">{t('usage.none')}</Text>, rolesRow(), measureRow(), measuresRow()]
     }
 
     // 1. What the session moved: tokens in and out, how much came from the cache.
     if (hasTokens) {
       const share = cacheShare(counted)
       rows.push(
-        <Box key="usage-tokens" flexDirection="column">
-          {heading('usage-tokens-h', t('usage.tokens'))}
-          <Text wrap="wrap">
+        fold(FOLD_USAGE.tokens, t('usage.tokens'), [
+          <Text key="usage-tokens-line" wrap="wrap">
             {t('usage.tokens.line', { input: kilo(inTokens(counted)), output: kilo(counted.output) })}
-          </Text>
-          <Text dimColor wrap="wrap">
+          </Text>,
+          <Text key="usage-tokens-more" dimColor wrap="wrap">
             {[
               share === undefined ? '' : t('usage.cache', { percent: percentText(share) }),
               tn(counted.turns, 'tokens.turns.one', 'tokens.turns.other'),
@@ -1934,8 +2105,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
             ]
               .filter(part => part !== '')
               .join(' · ')}
-          </Text>
-        </Box>,
+          </Text>,
+        ], { isOpenByDefault: true }),
       )
     }
 
@@ -1944,7 +2115,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     if (ctx === undefined) {
       rows.push(
         <Box key="usage-context" flexDirection="column">
-          {heading('usage-context-h', t('usage.context'))}
+          <Text color={USAGE_COLOR} bold>{t('usage.context')}</Text>
           <Text dimColor wrap="wrap">{t('usage.context.waiting')}</Text>
         </Box>,
       )
@@ -1958,45 +2129,39 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         return { ...row, color, name }
       })
       const barWidth = Math.min(40, Math.max(4, e.props.bodyColumns - 8))
-      rows.push(
-        <Box key="usage-context" flexDirection="column">
-          {heading(
-            'usage-context-h',
-            `${t('usage.context')} · ${percentText(u.context?.percent ?? contextPercent(ctx))}`,
-            t('usage.context.size', { used: roundTokens(ctx.used), window: roundTokens(ctx.window) }),
-          )}
-          <Box key="usage-bar" flexDirection="row" flexShrink={0}>
-            {barCells(painted, barWidth)
-              .filter(seg => seg.cells > 0)
-              .map(seg => (
-                <Text key={`seg-${seg.name}`} {...(seg.color === undefined ? { dimColor: true } : { color: seg.color })}>
-                  {TRACK.repeat(seg.cells)}
-                </Text>
-              ))}
-          </Box>
-          {painted.map(row =>
-            stat(
-              `legend-${row.name}`,
-              row.name,
-              kilo(row.tokens),
-              row.color === undefined ? {} : { color: row.color },
-            ),
-          )}
-        </Box>,
-      )
       const groups = [
         list('usage-skills', t('usage.skills'), ctx.skills),
         list('usage-mcp', t('usage.mcp'), ctx.mcp, ctx.mcpDeferred > 0 ? t('usage.mcp.deferred', { n: ctx.mcpDeferred }) : undefined),
         list('usage-memory', t('usage.memory'), ctx.memory),
         list('usage-agents', t('usage.agents'), ctx.agents),
       ].filter(one => one !== null)
-      if (groups.length > 0) {
-        rows.push(
-          <Box key="usage-items" flexDirection="column" rowGap="xs">
-            {groups}
-          </Box>,
-        )
-      }
+      // The bar and its colours stay in sight; what each item weighs unfolds under them.
+      rows.push(
+        fold(
+          FOLD_USAGE.context,
+          `${t('usage.context')} · ${percentText(u.context?.percent ?? contextPercent(ctx))}`,
+          groups.length === 0 ? [] : [<Box key="usage-items" flexDirection="column" rowGap="xs">{groups}</Box>],
+          {
+            figure: t('usage.context.size', { used: roundTokens(ctx.used), window: roundTokens(ctx.window) }),
+            always: [
+              <Box key="usage-bar" flexDirection="row" flexShrink={0}>
+                {barCells(painted, barWidth)
+                  .filter(seg => seg.cells > 0)
+                  .map(seg => (
+                    <Text key={`seg-${seg.name}`} {...(seg.color === undefined ? { dimColor: true } : { color: seg.color })}>
+                      {TRACK.repeat(seg.cells)}
+                    </Text>
+                  ))}
+              </Box>,
+              <Box key="usage-legend" flexDirection="column">
+                {painted.map(row =>
+                  stat(`legend-${row.name}`, row.name, kilo(row.tokens), row.color === undefined ? {} : { color: row.color }),
+                )}
+              </Box>,
+            ],
+          },
+        ),
+      )
     }
 
     // The compaction window: where the context is compacted, set from here.
@@ -2004,7 +2169,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
     // 3. Where it goes: each role (the line moved here from the team tab), the tools whose results weigh most, the costliest turns.
     if (hasSpend) {
-      const spendRows: RenderChildren[] = [heading('usage-spend-h', t('usage.spend'))]
+      const spendRows: RenderChildren[] = []
       if (spend.parts.length > 0) {
         spendRows.push(
           <Box key="team-spend" flexDirection="row" flexWrap="wrap" columnGap={2}>
@@ -2036,11 +2201,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           </Box>,
         )
       }
-      rows.push(
-        <Box key="usage-spend" flexDirection="column" rowGap="xs">
-          {spendRows}
-        </Box>,
-      )
+      rows.push(fold(FOLD_USAGE.spend, t('usage.spend'), spendRows))
     }
 
     // 4. What the kit cost and what the team saved, both estimates, with the method said in one line.
@@ -2049,14 +2210,23 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     if (coordination > 0 || hasTeam) {
       const savings = savingsOf(counted)
       rows.push(
-        <Box key="usage-savings" flexDirection="column">
-          {heading('usage-savings-h', t('usage.savings'))}
-          {hasTeam && <Text wrap="wrap">{t('usage.savings.line', savingsTexts(savings))}</Text>}
-          {coordination > 0 && stat('usage-coordination', t('usage.coordination'), `≈ ${kilo(coordination)}`)}
-          {hasTeam && <Text dimColor wrap="wrap">{t('usage.savings.method', { date: savings.priceTableDate })}</Text>}
-        </Box>,
+        fold(FOLD_USAGE.savings, t('usage.savings'), [
+          hasTeam && <Text key="usage-savings-line" wrap="wrap">{t('usage.savings.line', savingsTexts(savings))}</Text>,
+          coordination > 0 && stat('usage-coordination', t('usage.coordination'), `≈ ${kilo(coordination)}`),
+          coordination > 0 && counted.turns > 0 && stat('usage-coordination-turn', t('usage.coordination.turn'), `≈ ${kilo(Math.round(coordination / counted.turns))}`),
+          hasTeam && <Text key="usage-savings-method" dimColor wrap="wrap">{t('usage.savings.method', { date: savings.priceTableDate })}</Text>,
+        ]),
       )
     }
+
+    // 5. The team by role and model, from the session log.
+    rows.push(rolesRow())
+
+    // 6. Measurement: the trial ledger's switch.
+    rows.push(measureRow())
+
+    // 7. What Claude Code measures itself, where the figures above are the kit's own counts and estimates.
+    rows.push(measuresRow())
 
     return rows
   }
@@ -2088,7 +2258,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
             onPress={() =>
               // The breakdown is read again when the usage tab opens, never on the ticker.
               void showTab($, id).then(() =>
-                id === 'usage' ? quietly(refreshContext($)) : id === 'project' ? quietly(readConfigPaths($)) : undefined,
+                id === 'usage'
+                  ? Promise.all([quietly(refreshContext($)), quietly(readRoleRows($))]).then(() => undefined)
+                  : id === 'project'
+                    ? quietly(readConfigPaths($))
+                    : undefined,
               )
             }
           />
@@ -2207,12 +2381,19 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   // The drawing is its images: the header (title, clock and usage), Claude and a slot each.
   // Each is its own Svg, so an agent's change redraws that agent's image alone and the others' animations run on.
   // an empty slot shows the model its role is set to
-  const drawing = teamDrawing(squad, at, u, isMotionOn, {
+  const drawing = teamDrawing(
+    squad,
+    at,
+    u,
+    isMotionOn,
+    {
     explorer: chosenModels.explorer.model,
     implementer: chosenModels.implementer.model,
     tester: chosenModels.tester.model,
     reviewer: chosenModels.reviewer.model,
-  })
+    },
+    restMsOf(restMin),
+  )
   // The frames' hold runs on the real clock: `at` may be a tick a minute old at rest.
   const wall = await $.clock.now()
   // Each leaf is an interactive frame, not a plain image: the desktop rebuilds every image on every

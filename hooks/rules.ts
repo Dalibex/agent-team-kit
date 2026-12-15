@@ -107,8 +107,8 @@ ask for more.
 
 `
 
-/** The rules, as the model reads them. */
-export const RULES_TEXT = `## Agent team
+/** The rules as 0.10.4 shipped them, with delegation on fixed thresholds: a block holding them is upgraded in place. */
+const RULES_0_10_4 = `## Agent team
 
 I have a team of agents from the agent-team plugin: \`agent-team:explorer\`
 (Haiku, read-only search), \`agent-team:implementer\` (Sonnet, makes agreed
@@ -184,11 +184,115 @@ ${FIX_RERUN_RULE}
   it. A report without the command's output is not verified.
 - Tell me in one line what each agent did.`
 
-/** The rules as 0.10.2 and 0.10.3 shipped them: the current text without the test-run policy and the fresh-agent rule. */
-const RULES_0_10_2 = RULES_TEXT.replace(TESTER_RULE, TESTER_0_10_2)
+/**
+ * The rules, as the model reads them. The team is offered, not required: the
+ * lead does most of the work and delegates where a subagent pays off, as
+ * Anthropic's guidance on agent harnesses recommends.
+ */
+export const RULES_TEXT = `## Agent team
+
+The agent-team plugin offers a team: \`agent-team:explorer\` (Haiku, read-only
+search), \`agent-team:implementer\` (Sonnet, makes an agreed change and
+verifies it), \`agent-team:tester\` (Sonnet, writes and runs tests, touches
+only test files) and \`agent-team:reviewer\` (Opus, reviews without editing).
+You lead: you plan, do most of the work yourself and decide with me. Use a
+member when it pays off, without asking me first; the decisions stay mine.
+
+### When a subagent pays off
+
+A subagent starts without our conversation and rebuilds its context, so it
+costs tokens and time. It pays off for:
+
+- **Reading to understand**: more than three files, or a long file you only
+  need summarised, that you will not edit: the explorer. Work from its
+  report, and reread only the files you are about to edit.
+- **Independent pieces in parallel**: parts of a change with clean
+  boundaries, one implementer each. Never two agents editing the same files.
+- **A long, noisy test run** whose output you need only as failures: the
+  tester.
+- **An independent review** of a finished, non-trivial change before I commit
+  it: the reviewer, which has not seen the code being written. Skip it for
+  trivial or mechanical diffs; it is the costliest member.
+
+Work directly for the rest: a handful of tool calls, a change inside context
+you already hold, a design question, or checking your own work.
+
+### Models
+
+The implementer and the tester run on Sonnet. When one task touches security
+or authorization, data integrity (transactions, migrations, concurrency), a
+public interface, a change across modules or delicate domain logic, launch
+that agent with \`model: "opus"\` for that task only, and tell me in one line
+what you escalated and why.
+
+### Briefs
+
+An agent does not see our conversation, so every brief carries what it needs,
+under these headings:
+
+- **Goal**: what to achieve, in one or two sentences.
+- **Why**: what it is for, and the decision behind it (what we chose and what
+  we ruled out).
+- **Files**: paths with line ranges to start from, including the tests that
+  pin the behaviour it changes, so the agent does not explore again.
+- **Done when**: the observable result and the check to run.
+- **Limits**: what not to touch.
+
+The plugin adds a \`<team-context>\` block with the project, its branch and the
+skills I have picked in the pane. Name in the brief the ones that matter for
+the task.
+
+### Questions and follow-ups
+
+- An agent that lacks something stops and answers with \`QUESTIONS:\`. Answer
+  what you can by continuing that same agent with SendMessage: it keeps its
+  context, which costs far less than a new spawn. What is mine to decide, ask
+  me, then continue the agent with my answer.
+${FOLLOW_UP_RULE}
+
+### Test runs
+
+The whole suite is the costly run: it runs once per finished change, unless I
+ask for more.
+
+- While a change is built, whoever builds it runs only the test files of the
+  area it touches: red, then green.
+- When the change is finished, the whole suite runs once: yours, or the
+  tester's when its output would flood your context.
+- Before proposing commits or a release, the whole suite and the project's
+  checks run again only if the code changed since their last green run.
+
+### Fix loop
+
+- A test failure on agreed behaviour with a clear cause, or a review finding
+  with a concrete failure scenario and a fix inside the agreed design, goes
+  back to whoever built the change without asking me. An ambiguity in the
+  requirement or the design, and design or style findings, come to me.
+${FIX_RERUN_RULE}
+- Stop and ask me when the same failure comes back twice without progress,
+  and in any case after three rounds: by then my look beats another attempt.
+  The pane counts an agent's rounds as ↻.
+
+### Checking their work
+
+- Check what each agent returns (its diff, its test output) before accepting
+  it. A report without the command's output is not verified.
+- Tell me in one line what each agent did.`
+
+/** The rules as 0.10.2 and 0.10.3 shipped them: the 0.10.4 text without the test-run policy and the fresh-agent rule. */
+const RULES_0_10_2 = RULES_0_10_4.replace(TESTER_RULE, TESTER_0_10_2)
   .replace(FOLLOW_UP_RULE, FOLLOW_UP_0_10_2)
   .replace(TEST_RUNS_RULE, '')
   .replace(FIX_RERUN_RULE, FIX_RERUN_0_10_2)
+
+/** The rules with the team offered as the trial builds wrote them, before the explorer became the one for reading. */
+const EXPLORER_READS = `- **Reading to understand**: more than three files, or a long file you only
+  need summarised, that you will not edit: the explorer. Work from its
+  report, and reread only the files you are about to edit.`
+const EXPLORER_SEARCH_TRIAL = `- **A wide search** that would fill your context with files you will not
+  edit: the explorer. Work from its report, and reread only the files you are
+  about to edit.`
+const RULES_OFFERED_TRIAL = RULES_TEXT.replace(EXPLORER_READS, EXPLORER_SEARCH_TRIAL)
 
 /** The whole block as it sits in the file: the rules between their markers, lines joined by `eol`. */
 export const rulesBlock = (eol = '\n'): string => [RULES_START, ...RULES_TEXT.split('\n'), RULES_END].join(eol)
@@ -200,7 +304,14 @@ export type MarkersWhy = 'noEnd' | 'noStart' | 'duplicated' | 'reversed'
 export type RulesFound = { kind: 'none' } | { kind: 'block'; from: number; to: number } | { kind: 'malformed'; why: MarkersWhy }
 
 /** The texts this plugin shipped before the current one: a block holding one of them is the plugin's own, not the person's. */
-export const SHIPPED_BEFORE: readonly string[] = [RULES_0_8_4, RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:'), RULES_0_10_2.replace(TESTS_FIRST_RULE, ''), RULES_0_10_2]
+export const SHIPPED_BEFORE: readonly string[] = [
+  RULES_0_8_4,
+  RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:'),
+  RULES_0_10_2.replace(TESTS_FIRST_RULE, ''),
+  RULES_0_10_2,
+  RULES_0_10_4,
+  RULES_OFFERED_TRIAL,
+]
 
 /** One line of a text: where it starts, where its content ends (line break excluded) and the content. */
 type Line = { from: number; to: number; body: string }
