@@ -72,8 +72,10 @@ All notable changes to agent-team-kit. The format follows
   counts, is in the conversation. Claude's `/goal` judge reads only the
   conversation, so the condition asks for the output, not for "it works".
 - A team agent can no longer edit CI workflows (`.github/workflows`), Claude's
-  settings files or `.git`. The tester's edits outside test files are not
-  blocked, only counted in the trial ledger (`guard.testerOutside`).
+  settings files or `.git` with the Edit and Write tools. It is a backstop,
+  not a sandbox: a shell command can still write there. The tester's edits
+  outside test files are not blocked, only counted in the trial ledger
+  (`guard.testerOutside`).
 - `maxTurns` on the explorer (60) and the tester (80), far above normal use,
   as a safety net against a loop, not a budget.
 - A reviewer's `<team-context>` carries the change as git counted it at the
@@ -91,7 +93,18 @@ All notable changes to agent-team-kit. The format follows
   an HTML comment, so two agents sent on the same task count as two runs.
 - A **Timeline** in the Team tab: Claude's turns and each team agent's
   rounds as text lanes on one time axis, from the first team agent to now,
-  to see whether agents ran one after another or side by side.
+  to see whether agents ran one after another or side by side. A line over
+  the lanes gives the start time, the span and how many runs overlapped
+  another; each lane ends with its working time.
+- The pane opens with less on screen: in the Team tab only the team's
+  settings are unfolded (Team actions and the Timeline fold); every Usage
+  section folds under its header except Tokens, and the context keeps its
+  bar and colours in sight with the item lists folded; the Project
+  Summary folds its packs and "This project", and names the files that
+  are not there on one line under the buttons of those that are.
+- Skills loaded more than once share one warning line per set of places
+  they come from, with one button per place, instead of a line and a row
+  of buttons for each name.
 
 - `/agent-team ledger` sums up the trial ledger: sessions with and without
   the team, each role on each model with its average rounds and tokens, and
@@ -100,11 +113,22 @@ All notable changes to agent-team-kit. The format follows
 - A `usage` tool the model can call, behind ToolSearch (no prompt cost until
   used): the 5-hour window and the week with their resets, the context, the
   time of day and the team agents running.
-- A team agent's `git commit`, `push`, `reset`, `stash`, `checkout`,
-  `restore`, `clean`, `switch`, `merge`, `rebase`, `cherry-pick`, `revert` or
-  `am` is denied by a hook (`git stash list`, `git stash show` and `--help`
-  pass): the team leaves changes in the working
-  tree and Claude proposes commits to you. The rule left the brief template.
+- A team agent's `git commit`, `push`, `pull`, `add`, `rm`, `reset`,
+  `stash`, `checkout`, `restore`, `clean`, `switch`, `merge`, `rebase`,
+  `cherry-pick`, `revert`, `am` or `update-ref` is denied by a hook, and so
+  are `branch` and `tag` with a delete, force or move flag, `worktree
+  remove`/`prune` and `reflog expire`/`delete` (`git stash list`, `git stash
+  show`, listing branches and tags, and `--help` pass): the team leaves
+  changes unstaged in the working tree and Claude proposes commits to you.
+  The rule left the brief template. A heredoc's body is text, not commands,
+  for this guard and for the checks chip.
+- Lane and run times past an hour read in hours and minutes.
+- The explorer is now the one for reading: Claude sends it to read, search
+  or summarise more than three files, or a long one, it will not edit, not
+  only for a wide search.
+- The tester runs each test command to its end in one foreground call, in
+  its one-shot mode and with its output in a file, instead of checking on a
+  run in progress, which rereads its whole context each time.
 - Claude wears a hard hat and sticks its tongue out in the pane while it
   edits files itself.
 - A trial ledger for comparing sessions with and without the team: while

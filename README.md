@@ -64,8 +64,8 @@ without it the tab still shows the local git state.
 
 Four agents ship inside the plugin; Claude sees them as `agent-team:<name>`.
 The team is offered, not required. Claude does most of the work itself and
-uses an agent where one pays off: a wide search through files it will not
-edit, independent pieces of a change in parallel, a long test run it needs
+uses an agent where one pays off: reading or searching more than three files
+it will not edit, independent pieces of a change in parallel, a long test run it needs
 only as failures, or an independent review of a finished change. This follows
 Anthropic's published guidance on agent harnesses, which measured fixed
 roles and mandatory delegation as extra cost with no gain in accuracy:
@@ -75,7 +75,7 @@ and [Create custom subagents](https://code.claude.com/docs/en/sub-agents).
 
 | | Agent | Model | Does |
 | --- | --- | --- | --- |
-| 🔦 | `explorer` | Haiku | Searches and reads code, never edits. Sent for a wide search through files Claude will not edit. |
+| 🔦 | `explorer` | Haiku | Searches and reads code, never edits. Sent to read, search or summarise more than three files, or a long one, that Claude will not edit. |
 | 🔨 | `implementer` | Sonnet | Makes an agreed change and verifies it with tests or a build. Sent for independent pieces that run in parallel. |
 | 🧪 | `tester` | Sonnet | Writes and runs tests; reports bugs in production code instead of fixing them. Sent when a suite run would flood Claude's context. |
 | 🔍 | `reviewer` | Opus | Reviews a finished diff before a commit; the costliest, so only for non-trivial changes. |

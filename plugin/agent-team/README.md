@@ -568,9 +568,14 @@ included, so read it as "a check passed N edits ago", not "the suite is green".
 The Project tab's Summary has a Fill /goal button for a closing `/goal` that
 asks for the checks' own output in the conversation.
 
-Team guard: a team agent's edit of `.github/workflows/*`, `.claude/settings*.json`
-or `.git/` is refused. The tester is meant to touch only test files; that is
-counted (`guard.testerOutside` in the ledger's `uses`) and not enforced.
+Team guard: a team agent's Edit or Write of `.github/workflows/*`,
+`.claude/settings*.json` or `.git/` is refused; a shell command can still write
+there, so it is a backstop, not a sandbox. Its git commands that stage, commit,
+publish or discard work are refused too (`add`, `commit`, `push`, `pull`,
+`reset`, `stash`, `checkout`, deleting branches and tags, and the like): the
+team leaves its changes unstaged and the lead proposes commits. The tester is
+meant to touch only test files; that is counted (`guard.testerOutside` in the
+ledger's `uses`) and not enforced.
 
 Usage tool: `mcp__agent-team__usage` (behind ToolSearch, so it adds nothing to a
 prompt until used) answers with the 5-hour window and its reset, the week, the
