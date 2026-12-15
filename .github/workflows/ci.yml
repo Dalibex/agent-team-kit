@@ -37,6 +37,10 @@ jobs:
           claude plugin validate .
       - name: Test the plugin
         run: claude plugin test plugin/agent-team
+      - name: Build and validate what people install
+        run: |
+          bash scripts/build-dist.sh "$RUNNER_TEMP/dist"
+          claude plugin validate "$RUNNER_TEMP/dist"
       - name: The changelog has a section for the plugin's version
         run: |
           version=$(python3 -c "import json; print(json.load(open('plugin/agent-team/.claude-plugin/plugin.json'))['version'])")

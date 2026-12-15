@@ -7,7 +7,11 @@
   "plugins": [
     {
       "name": "agent-team",
-      "source": "./plugin/agent-team",
+      "source": {
+        "source": "github",
+        "repo": "Dalibex/agent-team-kit",
+        "ref": "dist"
+      },
       "author": {
         "name": "Dalibex"
       },
