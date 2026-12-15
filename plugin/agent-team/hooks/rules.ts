@@ -203,9 +203,9 @@ member when it pays off, without asking me first; the decisions stay mine.
 A subagent starts without our conversation and rebuilds its context, so it
 costs tokens and time. It pays off for:
 
-- **A wide search** that would fill your context with files you will not
-  edit: the explorer. Work from its report, and reread only the files you are
-  about to edit.
+- **Reading to understand**: more than three files, or a long file you only
+  need summarised, that you will not edit: the explorer. Work from its
+  report, and reread only the files you are about to edit.
 - **Independent pieces in parallel**: parts of a change with clean
   boundaries, one implementer each. Never two agents editing the same files.
 - **A long, noisy test run** whose output you need only as failures: the
@@ -285,6 +285,15 @@ const RULES_0_10_2 = RULES_0_10_4.replace(TESTER_RULE, TESTER_0_10_2)
   .replace(TEST_RUNS_RULE, '')
   .replace(FIX_RERUN_RULE, FIX_RERUN_0_10_2)
 
+/** The rules with the team offered as the trial builds wrote them, before the explorer became the one for reading. */
+const EXPLORER_READS = `- **Reading to understand**: more than three files, or a long file you only
+  need summarised, that you will not edit: the explorer. Work from its
+  report, and reread only the files you are about to edit.`
+const EXPLORER_SEARCH_TRIAL = `- **A wide search** that would fill your context with files you will not
+  edit: the explorer. Work from its report, and reread only the files you are
+  about to edit.`
+const RULES_OFFERED_TRIAL = RULES_TEXT.replace(EXPLORER_READS, EXPLORER_SEARCH_TRIAL)
+
 /** The whole block as it sits in the file: the rules between their markers, lines joined by `eol`. */
 export const rulesBlock = (eol = '\n'): string => [RULES_START, ...RULES_TEXT.split('\n'), RULES_END].join(eol)
 
@@ -295,7 +304,14 @@ export type MarkersWhy = 'noEnd' | 'noStart' | 'duplicated' | 'reversed'
 export type RulesFound = { kind: 'none' } | { kind: 'block'; from: number; to: number } | { kind: 'malformed'; why: MarkersWhy }
 
 /** The texts this plugin shipped before the current one: a block holding one of them is the plugin's own, not the person's. */
-export const SHIPPED_BEFORE: readonly string[] = [RULES_0_8_4, RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:'), RULES_0_10_2.replace(TESTS_FIRST_RULE, ''), RULES_0_10_2, RULES_0_10_4]
+export const SHIPPED_BEFORE: readonly string[] = [
+  RULES_0_8_4,
+  RULES_0_8_4.replace('QUESTIONS:', 'PREGUNTAS:'),
+  RULES_0_10_2.replace(TESTS_FIRST_RULE, ''),
+  RULES_0_10_2,
+  RULES_0_10_4,
+  RULES_OFFERED_TRIAL,
+]
 
 /** One line of a text: where it starts, where its content ends (line break excluded) and the content. */
 type Line = { from: number; to: number; body: string }

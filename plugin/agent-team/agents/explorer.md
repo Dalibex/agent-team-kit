@@ -1,6 +1,6 @@
 ---
 name: explorer
-description: Cheap read-only search (Haiku). Use it for a wide search that would fill your context with files you will not edit. It finds where things live, lists usages, maps a folder or summarises files and reports with path:line. Never edits. It has no shell: not for anything that needs git, gh or a command (comparing with main, history, blame). Brief it with the goal (the question), why it matters and where to look.
+description: Cheap read-only reading and search (Haiku). Use it to read, search or summarise more than three files, or a long one, that you will not edit. It finds where things live, lists usages, maps a folder or summarises files and reports with path:line. Never edits. It has no shell: not for anything that needs git, gh or a command (comparing with main, history, blame). Brief it with the goal (the question), why it matters and where to look.
 tools: Read, Grep, Glob, Skill
 model: haiku
 effort: low

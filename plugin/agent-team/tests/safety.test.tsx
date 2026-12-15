@@ -147,7 +147,7 @@ const RULES_0_10_2_SHA256 = '4548b798cc3c3a70afe607d54c190c210cef4d60db3d6ab2651
 /** SHA-256 of `RULES_TEXT` as 0.10.4 ships it: the 0.10.2 text with the test-run policy and the fresh-agent rule. */
 const RULES_0_10_4_SHA256 = '9d5d033313e2618dd94d32dd1d9005462278f965cea679fb2b95f7b258db616f'
 /** SHA-256 of `RULES_TEXT` with the team offered, not required: delegation where a subagent pays off, three fix rounds. */
-const RULES_OFFERED_SHA256 = '351dad9c87c16e65a8cd9c62ca4b0444b718ccae5256a0d71d862ad6a6cf59bd'
+const RULES_OFFERED_SHA256 = '1f1e9b98a90361c95661a32eec765ddeeff7e9ffff36404b6cfeb04e25ecc8cf'
 
 const sha256 = async (text: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
