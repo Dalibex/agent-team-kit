@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions, openUsageFolds, onTab } from './support'
 
 import { setLanguage } from '../hooks/i18n'
 import { briefWarning, likeness, repeatWarning, reviewWarning, numstatLines } from '../hooks/state'
@@ -21,10 +21,13 @@ const BRIEF = [
 test('the usage tab says what each role used this session and the team’s share', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { prompt: BRIEF })
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 3000, 1000))
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer', usage: usage('claude-opus-5-5', 9000, 3000) })
 
+  await onTab($, 'usage')
+  await openUsageFolds($)
   for (const piece of [/^Sesión$/, /^Claude 12k · 1 turno$/, /^Explorer 4\.0k ×1$/, /^equipo 25%$/]) {
     expect(await shows($, 'desktop', piece, 'Text', 'usage')).toBe(true)
     expect(await shows($, 'desktop', piece, 'Text', 'team')).toBe(false)
@@ -34,6 +37,7 @@ test('the usage tab says what each role used this session and the team’s share
 test('before anything ran there is no spend line', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   expect(await shows($, 'desktop', /^Sesión$/)).toBe(false)
 })
 
@@ -42,6 +46,7 @@ test('before anything ran there is no spend line', async ($, on) => {
 test('a team brief without Goal or Why is flagged on its row', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Fix the login bug in auth.ts' })
   expect(await shows($, 'desktop', /^⚠ encargo sin Goal ni Why: el agente tendrá que adivinar o explorar$/)).toBe(true)
 })
@@ -49,6 +54,7 @@ test('a team brief without Goal or Why is flagged on its row', async ($, on) => 
 test('a brief that follows the template, in bold or bulleted, is not flagged', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer', { prompt: BRIEF })
   await spawn($, 'a2', 'agent-team:tester', { prompt: '- **Goal**: cover it.\n- **Why**: it broke twice.' })
   expect(await shows($, 'desktop', /^⚠/)).toBe(false)
@@ -57,6 +63,7 @@ test('a brief that follows the template, in bold or bulleted, is not flagged', a
 test('a brief for another agent type is not held to the team template', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'general-purpose', { prompt: 'Look around' })
   expect(await shows($, 'desktop', /encargo sin/)).toBe(false)
 })
@@ -64,6 +71,7 @@ test('a brief for another agent type is not held to the team template', async ($
 test('the same brief sent again soon after, to the same role, says to continue the agent instead', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer', { prompt: BRIEF })
   await finish($, 'a1')
   await world.clock.advance(3 * 60 * 1000)
@@ -74,6 +82,7 @@ test('the same brief sent again soon after, to the same role, says to continue t
 test('a similar brief long after, or to another role, is not a repeat', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer', { prompt: BRIEF })
   await finish($, 'a1')
   await spawn($, 'a2', 'agent-team:tester', { prompt: BRIEF })
@@ -88,6 +97,7 @@ test('a reviewer sent on a diff of a few lines is flagged once git has counted i
   world.gitAnswers['git diff'] = { exitCode: 0, stdout: '3\t1\tsrc/a.ts\n', stderr: '' }
   world.gitAnswers['git ls-files'] = { exitCode: 0, stdout: '', stderr: '' }
   await start($)
+  await openActions($)
   await world.clock.advance(2000)
   await spawn($, 'r1', 'agent-team:reviewer', { prompt: BRIEF })
   await world.clock.advance(100)
@@ -102,6 +112,7 @@ test('a reviewer on a real change, or outside a repository, is not flagged', asy
   world.gitAnswers['git status'] = { exitCode: 0, stdout: '# branch.head feat/x\n# branch.ab +0 -0\n', stderr: '' }
   world.gitAnswers['git diff'] = { exitCode: 0, stdout: '100\t20\tsrc/a.ts\n20\t10\tsrc/b.ts\n', stderr: '' }
   await start($)
+  await openActions($)
   await world.clock.advance(2000)
   await spawn($, 'r1', 'agent-team:reviewer', { prompt: BRIEF })
   await world.clock.advance(100)
@@ -137,6 +148,7 @@ test('a small diff beside new files git does not count is not called small', asy
   world.gitAnswers['git diff'] = { exitCode: 0, stdout: '3\t0\tsrc/a.ts\n', stderr: '' }
   world.gitAnswers['git ls-files'] = { exitCode: 0, stdout: 'src/NewModule.java\n', stderr: '' }
   await start($)
+  await openActions($)
   await world.clock.advance(2000)
   await spawn($, 'r1', 'agent-team:reviewer', { prompt: BRIEF })
   await world.clock.advance(100)
@@ -147,6 +159,7 @@ test('a reviewer working in another folder is not measured against this one', as
   const world = boot(on)
   world.gitAnswers['git status'] = { exitCode: 0, stdout: '# branch.head feat/x\n# branch.ab +0 -0\n', stderr: '' }
   await start($)
+  await openActions($)
   await world.clock.advance(2000)
   await spawn($, 'r1', 'agent-team:reviewer', { prompt: BRIEF, cwd: '/other/worktree' })
   await world.clock.advance(100)
@@ -156,6 +169,7 @@ test('a reviewer working in another folder is not measured against this one', as
 test('a failed agent sent again is not a repeat, nor is the next plan step with the same Why', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer', { prompt: BRIEF })
   await finish($, 'a1', 'error')
   await spawn($, 'a2', 'agent-team:implementer', { prompt: BRIEF })
@@ -207,6 +221,7 @@ for (const [what, ahead, prompt] of [
     const world = boot(on)
     smallDiff(world, ahead)
     await start($)
+    await openActions($)
     await world.clock.advance(2000)
     await spawn($, 'r1', 'agent-team:reviewer', { prompt })
     await world.clock.advance(100)

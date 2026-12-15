@@ -3,14 +3,17 @@ import type { Engine } from 'claude-code/testing'
 
 import type { AgentRow } from '../types'
 import { AGENT_COST_WARN, agentCacheCost, agentCost, costCauseOf, costNote, FIRST_SUB_TABS, isNewStep, isOverCost, projectKeyOf, subTabsFrom, SUB_TABS_KEY } from '../hooks/state'
-import { boot, finish, PANE, spawn, test, usage } from './support'
+import { boot, finish, PANE, spawn, test, usage, openActions } from './support'
 
 const ENGLISH = { LANG: 'en_US.UTF-8' } as const
 const CONFIG = '/fake/config'
 const FOLDER = '/work/app'
 const MESSAGES = [{ role: 'user', text: 'hi', toolUses: [] }]
 
-const startIn = ($: Engine, cwd = FOLDER) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+const startIn = async ($: Engine, cwd = FOLDER) => {
+  await $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+  await openActions($)
+}
 const press = async ($: Engine, ...keys: string[]) => {
   for (const key of keys) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

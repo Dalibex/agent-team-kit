@@ -1,5 +1,5 @@
 import { expect, mock } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 
 import { PANE, SPANISH, spawnInput } from './support'
 
@@ -20,6 +20,8 @@ test('an idle team says so on every surface', async ($, on) => {
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
 
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
@@ -45,6 +47,8 @@ test('a spawned reviewer wakes up and its tool calls count', async ($, on) => {
   on('tool.call', () => ({ result: {} }))
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.agent.spawn(
     spawnInput({
       prompt: 'Review the diff',
@@ -85,6 +89,8 @@ test('a background shell closes when its task notification arrives', async ($, o
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({
     tool: 'Bash',
     command: './mvnw verify',
@@ -130,6 +136,8 @@ test('a background shell stopped with TaskStop leaves the running state at once'
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({ tool: 'Bash', command: 'python -m http.server 8000', description: 'Serve the page', run_in_background: true })
   await $.tool.call({ tool: 'PowerShell', command: 'npx serve .', description: 'Serve the docs', run_in_background: true })
   await clock.advance(4000)
@@ -164,6 +172,8 @@ test('a TaskStop by the deprecated shell_id closes the shell; a failed one leave
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({ tool: 'Bash', command: 'sleep 100', description: 'First', run_in_background: true })
   await $.tool.call({ tool: 'Bash', command: 'sleep 200', description: 'Second', run_in_background: true })
   await $.tool.call({ tool: 'TaskStop', shell_id: 'bg-41' })
@@ -194,6 +204,8 @@ test('a task id read from the answer text is the one after "ID:", not the next w
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({ tool: 'Bash', command: 'sleep 3', description: 'Wait a bit', run_in_background: true })
   await clock.advance(3000)
   await $.session.receive({
@@ -223,6 +235,8 @@ test('a shell without a task id closes as the only one running', async ($, on) =
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({
     tool: 'PowerShell',
     command: '.\\mvnw.cmd compile',
@@ -260,6 +274,8 @@ test('the notification row closes a shell by its tool_use_id', async ($, on) => 
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({
     tool: 'Bash',
     tool_use_id: 'call-42',
@@ -306,6 +322,8 @@ test('a task notification row appended to the transcript closes the shell', asyn
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({ tool: 'Bash', command: './mvnw compile', description: 'Compile', run_in_background: true })
   await $.session.append({
     door: 'note',
@@ -341,6 +359,8 @@ test('a notice quoting one of two Maven shells closes only that one', async ($, 
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   const cd = 'cd "C:\Users\me\projects\demo\backend"; '
   await $.tool.call({ tool: 'PowerShell', command: cd + '.\mvnw.cmd verify', description: 'Run Maven verify', run_in_background: true })
   await $.tool.call({ tool: 'PowerShell', command: cd + '.\mvnw.cmd compile', description: 'Run Maven compile', run_in_background: true })
@@ -374,6 +394,8 @@ test('one notice arriving by two paths closes one shell, not the other', async (
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({ tool: 'PowerShell', command: 'cd back; .\mvnw.cmd verify', description: 'Run Maven verify', run_in_background: true })
   await $.tool.call({ tool: 'PowerShell', command: 'cd back; .\mvnw.cmd compile', description: 'Run Maven compile', run_in_background: true })
   const notice = '<task-notification><task-id>bg-2</task-id><status>completed</status></task-notification>'
@@ -408,6 +430,8 @@ test('a notice naming an unknown task closes nothing', async ($, on) => {
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.tool.call({ tool: 'PowerShell', command: '.\mvnw.cmd verify', description: 'Run Maven verify', run_in_background: true })
   await $.session.receive({
     origin: { kind: 'task-notification' },
@@ -437,6 +461,8 @@ test("an agent's background shell shows its owner and closes from the agent's lo
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await openActions($)
   await $.agent.spawn(spawnInput({ prompt: 'Build it', description: 'Implement the thing', subagentType: 'implementer' }))
   await $.tool.call({
     tool: 'PowerShell',

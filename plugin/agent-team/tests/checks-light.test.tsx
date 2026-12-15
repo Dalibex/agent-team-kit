@@ -31,6 +31,12 @@ test('a command that only names a check tool, in a search, a print or a quoted s
   }
 })
 
+test('a heredoc body is text, not a check; a check after the heredoc still is one', () => {
+  expect(isCheckCommand("cat > NOTES.md <<'EOF'\nRun pytest before merging\nEOF")).toBe(false)
+  expect(isCheckCommand('cat > NOTES.md <<EOF\nnpm test\nEOF')).toBe(false)
+  expect(isCheckCommand("cat > NOTES.md <<'EOF'\nRun pytest before merging\nEOF\npytest -q")).toBe(true)
+})
+
 test('a check sent to the background leaves the chip as it was: its launch is not its result', async ($, on) => {
   boot(on)
   await start($)

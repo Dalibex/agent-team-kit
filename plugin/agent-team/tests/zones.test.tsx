@@ -189,6 +189,8 @@ test("the Skills tab draws no zone line under a pack, in any mode; the Project S
   await startIn($, '/work')
   expect(await shows($, 'desktop', /backend\/\*\*/, 'Text', 'skills')).toBe(false)
   expect(await shows($, 'desktop', /^Zon[ae] (?:aquí|here):/, 'Text', 'skills')).toBe(false)
+  // the Summary's packs open folded
+  await press($, 'tab-project', 'fold-project-packs')
   expect(await shows($, 'desktop', /^backend\/\*\*, api\/\*\*$/, 'Text', 'project')).toBe(true)
   await packTool($, { action: 'zone', pack: 'p2', globs: [] })
   expect(await shows($, 'desktop', /^backend\/\*\*, api\/\*\*$/, 'Text', 'project')).toBe(false)
@@ -213,6 +215,7 @@ test("deleting a pack in the pane prunes its zones in every project", async ($, 
   await press($, 'skills-edit', 'pack-btn-0', 'pack-delete', 'pack-delete')
   expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
   expect(world.stored.packZones).toEqual({ '/work': { p2: ['backend/**'] } })
+  await press($, 'tab-project', 'fold-project-packs')
   expect(await shows($, 'desktop', /^backend\/\*\*$/, 'Text', 'project')).toBe(true)
   expect(await shows($, 'desktop', /web\/\*\*/, 'Text', 'project')).toBe(false)
 })

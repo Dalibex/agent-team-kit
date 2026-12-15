@@ -562,6 +562,22 @@ export const finish = (
 
 export const start = ($: Engine) => $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
+/** Unfolds every Usage section that opens folded (all but Tokens), for tests that read what is inside them. */
+export const openUsageFolds = async ($: Engine): Promise<void> => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  for (const key of ['fold-usage-context', 'fold-usage-compact', 'fold-usage-spend', 'fold-usage-savings', 'fold-usage-roles', 'fold-usage-measure']) {
+    if ((await ui.find({ type: 'Button', key })) !== undefined) await ui.press({ key })
+  }
+  await ui.unmount()
+}
+
+/** Unfolds the Team tab's "Team actions", folded when the pane opens, for tests that read Claude's and the agents' rows. */
+export const openActions = async ($: Engine): Promise<void> => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  if ((await ui.find({ type: 'Button', key: 'fold-actions' })) !== undefined) await ui.press({ key: 'fold-actions' })
+  await ui.unmount()
+}
+
 export const TAB_IDS = ['team', 'skills', 'jobs', 'github', 'usage'] as const
 
 /** Every tab that can be pressed: the ones TAB_IDS scans, and the project tab, which a test asks for by name. */

@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { CATALOG, CATALOG_SIZE, systemLanguage } from '../hooks/i18n'
@@ -54,6 +54,7 @@ test('the texts the model reads stay English in both languages, and the agents a
 test('English: the tabs, their cards and the skills tab hint', { options: { language: 'en' } }, async ($, on) => {
   boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
 
   expect(await tabLabels($)).toEqual(IN_ENGLISH)
   expect(await shows($, 'desktop', /^Press ＋ to create a pack\.$/, 'Text', 'skills')).toBe(true)
@@ -65,6 +66,7 @@ test('English: the tabs, their cards and the skills tab hint', { options: { lang
 test('English: a working row and the delegation footer', async ($, on) => {
   boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore', { description: 'Map the repo' })
   expect(await shows($, 'desktop', /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] working\.+$/, 'Text', 'team')).toBe(true)
 
@@ -80,6 +82,7 @@ test('English: a working row and the delegation footer', async ($, on) => {
 test('English: a brief without Goal or Why is flagged in English, and the status line and the command speak it', async ($, on) => {
   const world = boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Fix the login bug in auth.ts' })
 
   expect(await shows($, 'desktop', /^⚠ brief without Goal or Why: the agent will have to guess or explore$/)).toBe(true)
@@ -94,6 +97,7 @@ test('English: a brief without Goal or Why is flagged in English, and the status
 test('English: the card titles are pixel plates TEAM, SKILLS, JOBS, GITHUB and USAGE, with English alt texts', async ($, on) => {
   boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
   const alts: unknown[] = []
   const widths: unknown[] = []
   for (const id of ['team', 'skills', 'jobs', 'github', 'usage'] as const) {
@@ -121,6 +125,7 @@ test('English: the card titles are pixel plates TEAM, SKILLS, JOBS, GITHUB and U
 test('English: an API failure and the usage tooltips', async ($, on) => {
   boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'go', turnId: 't1' })
   await $.classic.StopFailure({ error: 'overloaded' } as never)
   await finish($, undefined, 'error')
@@ -134,6 +139,7 @@ test('English: an API failure and the usage tooltips', async ($, on) => {
 test('language en overrides a Spanish system', { options: { language: 'en' } }, async ($, on) => {
   boot(on, { env: SPANISH })
   await start($)
+  await openActions($)
 
   expect(await tabLabels($)).toEqual(IN_ENGLISH)
 })
@@ -141,6 +147,7 @@ test('language en overrides a Spanish system', { options: { language: 'en' } }, 
 test('language es overrides an English system', { options: { language: 'es' } }, async ($, on) => {
   boot(on, { env: ENGLISH })
   await start($)
+  await openActions($)
 
   expect(await tabLabels($)).toEqual(IN_SPANISH)
 })
@@ -148,6 +155,7 @@ test('language es overrides an English system', { options: { language: 'es' } },
 test('an option that is neither en nor es leaves it to the system', { options: { language: 'fr' } }, async ($, on) => {
   boot(on, { env: SPANISH })
   await start($)
+  await openActions($)
 
   expect(await tabLabels($)).toEqual(IN_SPANISH)
 })
@@ -168,6 +176,7 @@ for (const [what, env, expected] of [
   test(`auto: ${what} gives ${expected === IN_ENGLISH ? 'English' : 'Spanish'}`, async ($, on) => {
     boot(on, { env })
     await start($)
+    await openActions($)
 
     expect(await tabLabels($)).toEqual(expected)
   })
@@ -176,6 +185,7 @@ for (const [what, env, expected] of [
 test('auto with no environment variable asks Intl, and speaks English where Intl has nothing', async ($, on) => {
   boot(on, { env: { LANG: '' } })
   await start($)
+  await openActions($)
   const intl = typeof Intl === 'undefined' ? undefined : Intl.DateTimeFormat().resolvedOptions().locale
   const expected = intl !== undefined && /^es($|[^a-z])/i.test(intl) ? 'es' : 'en'
 
@@ -204,6 +214,7 @@ for (const [lang, env, word] of [
     world.gitAnswers['git status'] = { exitCode: 0, stdout: '# branch.head (detached)\n', stderr: '' }
     world.gitAnswers['git remote'] = { exitCode: 0, stdout: 'https://github.com/a/b.git\n', stderr: '' }
     await start($)
+    await openActions($)
     await world.clock.advance(2000)
 
     expect(await shows($, 'desktop', new RegExp(`^${word}$`), 'Text', 'github')).toBe(true)

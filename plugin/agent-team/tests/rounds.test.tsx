@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { isLateForRuns, RUNS_MIN_MS } from '../hooks/actions'
@@ -71,6 +71,7 @@ const wake = async ($: Engine, id: string, type: string) => {
 test('a continuation counts one round, and rounds survive the wake-up reset', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await finish($, 'a1', 'answer', usage('claude-sonnet-5-5', 10, 10))
   expect(await shows($, 'desktop', /↻/)).toBe(false)
@@ -86,6 +87,7 @@ test('a continuation counts one round, and rounds survive the wake-up reset', as
 test('from three rounds the row warns in words', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   for (let i = 0; i < ROUNDS_LIMIT; i++) {
     await finish($, 'a1')
@@ -97,6 +99,7 @@ test('from three rounds the row warns in words', async ($, on) => {
 test('an agent outside the team, woken again, shows no rounds', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'x1', 'Explore')
   await finish($, 'x1')
   await wake($, 'x1', 'Explore')
@@ -112,6 +115,7 @@ const endAlone = ($: Engine, id: string, turnId: string, tokens: ReturnType<type
 test('a turn.complete without its turn.start, for an agent that had ended, counts the missed round', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await $.turn.start({ text: 'go', turnId: 'first', agentId: 'a1' } as never)
   await world.clock.advance(10_000)
@@ -139,6 +143,7 @@ const ask = ($: Engine, id: string) =>
 test('waking an agent that asked, to answer it, counts no round; the next wake does', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await ask($, 'a1')
   await wake($, 'a1', 'agent-team:implementer')
@@ -151,6 +156,7 @@ test('waking an agent that asked, to answer it, counts no round; the next wake d
 test('answering a report headed "QUESTIONS (…):" counts no round either', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   const answer = 'QUESTIONS (about the 1 s drift; the rest is done):\n1. Which clock?'
   await $.turn.complete({ answer, durationMs: 1000, isAborted: false, turnId: 'q-a1', agentId: 'a1', reason: 'answer' } as never)
@@ -193,6 +199,7 @@ test('the formatter lays out the heading, one item per team agent and the spend'
 test('a session that used the team writes its entry to a file of its own', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:tester')
   await finish($, 'a1', 'answer', usage('claude-sonnet-5-5', 100, 50))
   await endSession($)
@@ -205,6 +212,7 @@ test('a session that used the team writes its entry to a file of its own', async
 test('an agent that ends writes its entry at once, and the session end does not repeat it', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
   expect(logFiles(world)).toEqual([])
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 3000, 1000))
@@ -238,6 +246,7 @@ test('a log that cannot be written does not break the end of an agent', async ($
   const world = boot(on, { env })
   world.failWrite = () => true
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await finish($, 'a1')
   expect(await shows($, 'desktop', /^✓ Explorer$/, 'Text', 'team')).toBe(true)
@@ -267,6 +276,7 @@ test('a session file is named by its time and the start of the session id', () =
 test('two sessions write two files, neither reading the other', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first window' })
   await $.session.end({ reason: 'other', sessionId: 'aaaa1111', resume: { id: 'aaaa1111' } })
   await spawn($, 'a2', 'agent-team:tester', { description: 'second window' })
@@ -288,6 +298,7 @@ test('an older runs.md is neither read nor written', async ($, on) => {
     return false
   }
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await endSession($)
 
@@ -300,6 +311,7 @@ test('an older runs.md is neither read nor written', async ($, on) => {
 test('with the sessionLog option off nothing is written', { options: { sessionLog: false } }, async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await endSession($)
 
@@ -309,6 +321,7 @@ test('with the sessionLog option off nothing is written', { options: { sessionLo
 test('without a team agent nothing is written', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'general-purpose')
   await endSession($)
 
@@ -319,6 +332,7 @@ test('a log that cannot be written does not hold the end back', async ($, on) =>
   const world = boot(on, { env })
   world.failWrite = () => true
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
 
   expect(await endSession($)).toEqual({ sessionId: 's1' })
@@ -329,6 +343,7 @@ test('a log that cannot be written does not hold the end back', async ($, on) =>
 test('a session that ends twice (a /clear) appends only what is new to the same file', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 3000, 1000))
   await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
@@ -353,6 +368,7 @@ test('a session that ends twice (a /clear) appends only what is new to the same 
 test('an agent woken again logs its time and tokens over all its rounds', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await world.clock.advance(10_000)
   await finish($, 'a1', 'answer', usage('claude-sonnet-5-5', 1000, 500))
@@ -371,6 +387,7 @@ test('an agent woken again logs its time and tokens over all its rounds', async 
 test('the log is where the config folder is: on Windows USERPROFILE before HOME, never the real one', async ($, on) => {
   const world = boot(on, { env: { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\ana\\', HOME: '/home/ana' } })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await endSession($)
   expect(world.written).toEqual([`/Users/ana/.claude/agent-team/runs/${runsFileName(world.clock.now(), 's1')}.md`])
@@ -379,6 +396,7 @@ test('the log is where the config folder is: on Windows USERPROFILE before HOME,
 test('the log is under HOME when USERPROFILE is not set', async ($, on) => {
   const world = boot(on, { env: { HOME: '/home/ana' } })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await endSession($)
   expect(world.written).toEqual([`/home/ana/.claude/agent-team/runs/${runsFileName(world.clock.now(), 's1')}.md`])
@@ -387,6 +405,7 @@ test('the log is under HOME when USERPROFILE is not set', async ($, on) => {
 test('off Windows (WSL) the log is under HOME even when USERPROFILE is set', async ($, on) => {
   const world = boot(on, { env: { USERPROFILE: 'C:\\Users\\ana', HOME: '/home/ana' } })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await endSession($)
   expect(world.written).toEqual([`/home/ana/.claude/agent-team/runs/${runsFileName(world.clock.now(), 's1')}.md`])
@@ -404,6 +423,7 @@ test('an end with little of its budget left writes nothing', () => {
 test('on Windows with neither OS nor HOME set the log is still under USERPROFILE', async ($, on) => {
   const world = boot(on, { env: { USERPROFILE: 'C:\\Users\\ana' } })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await endSession($)
   expect(world.written).toEqual([`/Users/ana/.claude/agent-team/runs/${runsFileName(world.clock.now(), 's1')}.md`])
@@ -412,6 +432,7 @@ test('on Windows with neither OS nor HOME set the log is still under USERPROFILE
 test('a missed round ends like any other: its sound, and a notice when it ran long', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await $.turn.start({ text: 'go', turnId: 'first', agentId: 'a1' } as never)
   await finish($, 'a1')
@@ -434,6 +455,7 @@ const contextOfSend = async ($: Engine, to: string): Promise<string[]> =>
 test('an agent that asked, was answered and then gets a real fix counts one round and is told so', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await ask($, 'a1')
   // while it waits for answers it is told no round
@@ -453,6 +475,7 @@ test('an agent that asked, was answered and then gets a real fix counts one roun
 test('an agent that asks twice is never charged a round for its answers', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:tester')
   await ask($, 'a1')
   await wake($, 'a1', 'agent-team:tester')
@@ -469,6 +492,7 @@ const entriesOf = (world: World): string[] => filesText(world).split(/^(?=## )/m
 test('a remembered session file that was deleted in between gives a new file and overwrites nothing', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
   await finish($, 'a1')
   const [first = ''] = logFiles(world)
@@ -493,6 +517,7 @@ test('a remembered session file that was deleted in between gives a new file and
 test('an agent that is asking is logged as asking, and again once answered and ended', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'quick job' })
   await spawn($, 'a2', 'agent-team:implementer', { description: 'asking job' })
   await ask($, 'a2')
@@ -519,6 +544,7 @@ test('an agent that is asking is logged as asking, and again once answered and e
 test('the session end after agent ends repeats no row and counts no total twice', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
   await spawn($, 'a2', 'agent-team:explorer', { description: 'second job' })
   await spawn($, 'a3', 'agent-team:explorer', { description: 'third job' })
@@ -550,6 +576,7 @@ test('the session end after agent ends repeats no row and counts no total twice'
 test('two agents ending at the same moment each leave their entry once, in one file', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
   await spawn($, 'a2', 'agent-team:tester', { description: 'second job' })
   await Promise.all([finishAgent($, 'a1', 'answer', usage('claude-haiku-5-5', 100, 10)), finishAgent($, 'a2', 'answer', usage('claude-sonnet-5-5', 200, 20))])
@@ -564,6 +591,7 @@ test('two agents ending at the same moment each leave their entry once, in one f
 test('a turn that ends unseen for an agent that asked, answering it, counts no round', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   await $.turn.start({ text: 'go', turnId: 'first', agentId: 'a1' } as never)
   await $.turn.complete({ answer: 'QUESTIONS:\n1. Which file?', durationMs: 1000, isAborted: false, turnId: 'first', agentId: 'a1', reason: 'answer' } as never)
@@ -586,6 +614,7 @@ test('a row the list closed is logged again once its tokens arrive', () => {
 test('waking an agent keeps the task it had, in the pane and in the log', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer', { description: 'Add paging' })
   await finish($, 'a1')
   await spawn($, 'a1', 'agent-team:implementer', { description: 'Job a1', prompt: 'again', resume: { agentId: 'a1' } })
@@ -600,6 +629,7 @@ test('waking an agent keeps the task it had, in the pane and in the log', async 
 test('the file comes from the log mark alone, and only for its own session', async ($, on) => {
   const world = boot(on, { env })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer', { description: 'first job' })
   await finish($, 'a1')
   const [first = ''] = logFiles(world)
@@ -619,6 +649,7 @@ test('the file comes from the log mark alone, and only for its own session', asy
 test('the third round is the last, and a fourth stops and asks', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   for (let i = 1; i <= 2; i++) {
     await finish($, 'a1')

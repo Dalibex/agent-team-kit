@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { RULES_TEXT, rulesBlock, SLIM_TEXT, RULES_END, RULES_START } from '../hooks/rules'
@@ -60,6 +60,7 @@ const machine = (world: World): void => {
 const startOn = async ($: Engine, world: World): Promise<void> => {
   machine(world)
   await start($)
+  await openActions($)
   await world.clock.advance(2100)
 }
 
@@ -205,6 +206,7 @@ test('a skill off in skillOverrides is not offered nor sent to agents, is named 
     local: { enabledPlugins: {}, skillOverrides: { kept: 'on' } },
   }
   await start($)
+  await openActions($)
   await world.clock.advance(2100)
   await ask($, 'uno')
   const first = (world.submitted.at(-1)?.context ?? []).join('\n')
@@ -265,6 +267,7 @@ test('a synced plugin whose name holds shell characters is never listed nor enab
   world.files[`${CONFIG}/plugins/synced/bucket/u2/skills/x/SKILL.md`] = '---\nname: x\n---\n'
   world.settings = { user: { enabledPlugins: { 'evil&calc@synced': false } } }
   await start($)
+  await openActions($)
   await world.clock.advance(2100)
   // never read as installed, so not one to ask for; an installed id of that shape is refused all the same
   expect(answered(await packTool($, { action: 'enable', plugin: 'evil&calc@synced' }))).toContain('No installed plugin')
@@ -672,8 +675,12 @@ test('the Summary shows this project: packs picked here with zones, plugins set 
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   expect(await find($, { type: 'Text', text: /^Este proyecto$/ })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /^Packs de este proyecto$/ })).toBeDefined()
+  // the packs of this project open folded under their header
+  expect((await find($, { type: 'Button', key: 'fold-project-packs' }))?.props.label).toBe('Packs de este proyecto')
+  expect(await find($, { type: 'Text', text: /^web\/src\/\*\*, web\/test\/\*\*$/ })).toBeUndefined()
+  await press($, 'fold-project-packs')
   expect(await find($, { type: 'Text', text: /^web\/src\/\*\*, web\/test\/\*\*$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^sin zona aquí$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Plugins fijados aquí:$/ })).toBeDefined()
@@ -695,6 +702,8 @@ test('the Summary says none for each empty part of this project', async ($, on) 
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
+  await press($, 'fold-project-packs')
   expect(await find($, { type: 'Text', text: /^ninguno$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Plugins fijados aquí: ninguno$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Skills de este proyecto: ninguno$/ })).toBeDefined()
@@ -734,6 +743,7 @@ test('the Summary counts the loaded skills by origin, with their tokens and the 
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   expect(await find($, { type: 'Text', text: /^Skills de este proyecto: my-course, other-one, urbanpulse-dev$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Cargadas: 12 skills \(10 listadas, ~3\.4k tokens\)$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Los nombres de skills del proyecto y la comprobación de repetidas cubren solo las skills listadas\.$/ })).toBeDefined()
@@ -741,7 +751,38 @@ test('the Summary counts the loaded skills by origin, with their tokens and the 
   expect(await find($, { type: 'Text', text: /^Cuenta: 2 skills, ~900 tokens: sync-b, urbanpulse-dev$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Plugins: 3 skills de 2 plugins, ~1\.6k tokens$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Otras: 1 skill, ~200 tokens$/ })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /^⚠ Cargada varias veces: urbanpulse-dev \(proyecto, cuenta, plugin urbanpulse-dev\)$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^⚠ Cargadas varias veces \(proyecto, cuenta, plugin urbanpulse-dev\): urbanpulse-dev$/ })).toBeDefined()
+})
+
+test('skills loaded twice from the same places share one warning line and one button per copy', async ($, on) => {
+  const world = boot(on, { env: { HOME } })
+  machine(world)
+  world.files['/package.json'] = '{}'
+  world.files[`${CONFIG}/skills/tdd/SKILL.md`] = '---\nname: tdd\n---\n'
+  world.platform = 'linux'
+  answerSkills(on, {
+    totalSkills: 5,
+    includedSkills: 5,
+    tokens: 500,
+    skillFrontmatter: [
+      { name: 'tdd', source: 'userSettings', tokens: 100 },
+      { name: 'web:tdd', source: 'plugin', pluginName: 'web', tokens: 100 },
+      // the same two places, the plugin's copy listed first: still the same line
+      { name: 'web:grilling', source: 'plugin', pluginName: 'web', tokens: 100 },
+      { name: 'grilling', source: 'userSettings', tokens: 100 },
+      { name: 'solo', source: 'projectSettings', tokens: 100 },
+    ],
+  })
+  await desktopStart($, world)
+  await world.clock.advance(2100)
+  await press($, 'tab-project')
+  await world.clock.advance(10)
+  await press($, 'fold-project-local')
+  expect(await find($, { type: 'Text', text: /^⚠ Cargadas varias veces \(tuya, plugin web\): (tdd, grilling|grilling, tdd)$/ })).toBeDefined()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const buttons = (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(key => key.startsWith('twice-'))
+  await ui.unmount()
+  expect(buttons).toEqual(['twice-user+plugin:web-user', 'twice-user+plugin:web-plugin:web'])
 })
 
 test('the loaded skills read in English, with no "listed" note when all are included and no warning when none is twice', async ($, on) => {
@@ -751,6 +792,7 @@ test('the loaded skills read in English, with no "listed" note when all are incl
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   expect(await find($, { type: 'Text', text: /^Skills of this project: solo$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Loaded: 1 skill \(1 listed, ~50 tokens\)$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /Loaded more than once|Yours:|Account:|cover only/ }).catch(() => undefined)).toBeUndefined()
@@ -763,6 +805,7 @@ test('a breakdown with no skills key counts as an empty listing, not as unread',
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   expect(await find($, { type: 'Text', text: /^Skills de este proyecto: ninguno$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Cargadas: 0 skills \(0 listadas, ~0 tokens\)$/ })).toBeDefined()
 })
@@ -776,6 +819,7 @@ test('before the listing is read, the Summary says the skills are not read yet',
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   expect(await find($, { type: 'Text', text: /^Aún sin leer\.$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^CLAUDE\.local\.md no tiene tabla de skills\.$/ }).catch(() => undefined)).toBeDefined()
 })
@@ -821,6 +865,7 @@ test('a skill already loaded in the main conversation is not loaded again, until
   const world = boot(on)
   world.toolResult = () => ({ result: 'loaded' })
   await start($)
+  await openActions($)
   await expandSkills($, { 'frontend-design:frontend-design': { description: 'instructions only' } })
   const SKILL = 'frontend-design:frontend-design'
   const load = async (more: Record<string, unknown> = {}) =>
@@ -839,6 +884,7 @@ test('a skill that runs in a fork reruns bare, an instruction-only one is refuse
   const world = boot(on)
   world.toolResult = () => ({ result: 'done' })
   await start($)
+  await openActions($)
   await expandSkills($, { 'review-loop': { context: 'fork', description: 'acts each run' }, 'style-guide': { description: 'instructions only' } })
   const call = async (skill: string) => ((await $.tool.call({ tool: 'Skill', skill } as never)) as { deny?: string }).deny
   expect(await call('review-loop')).toBeUndefined()
@@ -856,6 +902,7 @@ test('a skill that runs in a fork reruns bare, an instruction-only one is refuse
 test('a load with arguments always goes through, and a refused or failed load is not counted as loaded', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await expandSkills($, { 'code-review': {}, pdf: {}, docx: {} })
   const call = async (skill: string, args?: string) =>
     ((await $.tool.call({ tool: 'Skill', skill, ...(args === undefined ? {} : { args }) } as never)) as { deny?: string }).deny
@@ -880,6 +927,7 @@ test('a fresh conversation (startup, clear, resume) forgets what was loaded and 
   world.commands = [{ name: 'code-review', description: 'Reviews', source: 'plugin' }] as never
   world.toolResult = () => ({ result: 'loaded' })
   await start($)
+  await openActions($)
   await expandSkills($, { 'code-review': {} })
   const load = async () => ((await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)) as { deny?: string }).deny
   for (const fresh of [() => $.classic.SessionStart({ source: 'startup' } as never), () => $.classic.SessionStart({ source: 'resume' } as never), () => $.session.end({ reason: 'resume', sessionId: 's1' } as never)]) {
@@ -900,6 +948,7 @@ const leadOf = async ($: Engine, source: string): Promise<string> =>
 test('the full rules go to a new interactive conversation only when CLAUDE.md holds the slim block; efforts and the tests rule always', async ($, on) => {
   const world = boot(on, { env: { HOME }, store: { teamModels: modelsEntry({ ...DEFAULT_MODELS, tester: { model: 'sonnet', effort: 'high' } }) } })
   await start($)
+  await openActions($)
   const file = `${CONFIG}/CLAUDE.md`
   const SLIM = `# me\n\n${RULES_START}\n${SLIM_TEXT}\n${RULES_END}\n`
   world.files[file] = SLIM
@@ -940,6 +989,7 @@ test('/agent-team rules slim shows what it writes, slim yes writes it with a bac
   const file = `${CONFIG}/CLAUDE.md`
   world.files[file] = `# me\n\n${rulesBlock()}\n\nAfter\n`
   await start($)
+  await openActions($)
   const preview = await run($, 'rules slim')
   expect(preview).toContain('/agent-team rules slim yes')
   expect(preview).toContain(SLIM_TEXT)
@@ -960,6 +1010,7 @@ test('slim warns before replacing a block you edited; rules over a slim block is
   const file = `${CONFIG}/CLAUDE.md`
   world.files[file] = `# me\n\n${RULES_START}\n## Agent team\n\nmy own rules\n${RULES_END}\n`
   await start($)
+  await openActions($)
   expect(await run($, 'rules slim')).toContain('cambios tuyos que el plugin nunca escribió')
   expect(await run($, 'rules slim yes')).toContain('cambios tuyos que el plugin nunca escribió')
   // the plugin's own full block is not the person's edit
@@ -975,6 +1026,7 @@ test('slim warns before replacing a block you edited; rules over a slim block is
 test('an agent past the cost mark is flagged on its row and named once on the next prompt', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'implementer-1', 'agent-team:implementer')
   await finish($, 'implementer-1', 'answer', usage('claude-opus-5-5', 50_000, 150_000))
   await press($, 'tab-team')
@@ -1148,7 +1200,7 @@ test('a fill the person never sends leaves the project new on the next check', a
 
 // ------------------------------------------------------------ opening files from the Summary
 
-test('the Summary has a button for each file that is there, a dim name for each that is not, and pressing one runs the opener on its path', async ($, on) => {
+test('the Summary has a button for each file that is there, the ones that are not named together on one dim line, and pressing one runs the opener on its path', async ($, on) => {
   const world = boot(on, { env: { HOME } })
   world.files['/package.json'] = '{}'
   world.files['/CLAUDE.md'] = '# x'
@@ -1157,8 +1209,8 @@ test('the Summary has a button for each file that is there, a dim name for each 
   await world.clock.advance(10)
   expect(await find($, { type: 'Button', key: 'open-/CLAUDE.md' })).toBeDefined()
   expect(await find($, { type: 'Button', key: 'open-/AGENTS.md' })).toBeUndefined()
-  expect(await find($, { type: 'Text', text: /^✗ AGENTS\.md$/ })).toBeDefined()
-  expect(await find($, { type: 'Text', text: /^✗ \.claude\/skills$/ })).toBeDefined()
+  expect(await find($, { type: 'Text', text: /^✗ AGENTS\.md$/ })).toBeUndefined()
+  expect(await find($, { type: 'Text', text: /^No están: (.+ · )?AGENTS\.md( · .+)? · \.claude\/skills( · .+)?$/ })).toBeDefined()
   await press($, 'open-/CLAUDE.md')
   await world.clock.advance(10)
   // no platform from the engine and a path without a drive: `xdg-open` is tried first, and it opened the file
@@ -1590,13 +1642,15 @@ test('a skill loaded more than once has a button per copy that opens its folder;
   await world.clock.advance(2100)
   await press($, 'tab-project')
   await world.clock.advance(10)
-  await press($, 'twice-review-project')
+  await press($, 'fold-project-local')
+  const group = 'project+user+account+plugin:web'
+  await press($, `twice-${group}-project`)
   expect(world.runs.at(-1)?.argv).toEqual(['xdg-open', '/.claude/skills'])
-  await press($, 'twice-review-user')
+  await press($, `twice-${group}-user`)
   expect(world.runs.at(-1)?.argv).toEqual(['xdg-open', `${CONFIG}/skills`])
-  await press($, 'twice-review-plugin:web')
+  await press($, `twice-${group}-plugin:web`)
   expect(world.runs.at(-1)?.argv).toEqual(['xdg-open', '/cache/web'])
-  expect(await find($, { type: 'Button', key: 'twice-review-account' })).toBeUndefined()
+  expect(await find($, { type: 'Button', key: `twice-${group}-account` })).toBeUndefined()
 })
 
 test('a plugin set here has an On/Off button that runs claude plugin at local scope, reloads, and shows a failure on its row', async ($, on) => {
@@ -1613,6 +1667,7 @@ test('a plugin set here has an On/Off button that runs claude plugin at local sc
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   expect(String((await find($, { type: 'Button', key: 'local-plugin-web@kit' }))?.props.label)).toBe('Apagar')
   await press($, 'local-plugin-web@kit')
   await world.clock.advance(10)
@@ -1638,6 +1693,7 @@ test('On/Off says on its row when another plugin change is running or the id is 
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   // this plugin's own row has no On/Off: turning it off would unload the pane
   expect(await find($, { type: 'Text', text: /^agent-team@dalibex / })).toBeDefined()
   expect(await find($, { type: 'Button', key: 'local-plugin-agent-team@dalibex' })).toBeUndefined()
@@ -1670,6 +1726,7 @@ test('Fill and Propose a table add to the box rather than replace it, so a draft
   box.held = 'half a thought'
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   await press($, 'local-table-propose')
   expect(box.modes).toEqual(['append', 'append'])
   expect(box.held).toMatch(/^half a thought\n\nPropón una tabla de skills para CLAUDE\.local\.md/)
@@ -1736,6 +1793,7 @@ test('with no skills table, Propose a table fills the box with its own prompt, k
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-local')
   box.draft = 'half a thought'
   await press($, 'local-table-propose')
   expect(box.texts).toHaveLength(0)
@@ -1760,6 +1818,7 @@ test('a pack\'s about shows in its tooltip and under its Summary row; a pack wit
   await desktopStart($, world)
   await press($, 'tab-project')
   await world.clock.advance(10)
+  await press($, 'fold-project-packs')
   expect(await find($, { type: 'Text', text: /^Frontend work$/ })).toBeDefined()
   expect(await find($, { type: 'Text', text: /^Con zona aquí, sin elegir:$/ })).toBeDefined()
   await press($, 'pack-pick-p2')

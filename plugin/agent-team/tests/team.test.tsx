@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { AGENT_TEAM_COMMAND, PANE, SURFACES, agentInfo, boot, finish, shows, spawn, start, unfold, usage } from './support'
@@ -15,6 +15,7 @@ for (const [reason, mark, note] of [
   test(`turn.complete with reason ${reason} closes the row as ${mark}`, async ($, on) => {
     boot(on)
     await start($)
+    await openActions($)
     await spawn($, 'a1', 'Explore', { description: 'Map the repo' })
     await finish($, 'a1', reason)
     await unfold($, 'a1')
@@ -39,6 +40,7 @@ for (const [listed, mark] of [
   test(`a running row the list reports ${listed} closes as ${mark}`, async ($, on) => {
     const world = boot(on)
     await start($)
+    await openActions($)
     await spawn($, 'a1', 'implementer', { description: 'Build it' })
     world.listed = [agentInfo({ id: 'a1', type: 'implementer', description: 'Build it', status: listed })]
 
@@ -55,6 +57,7 @@ for (const [listed, mark] of [
 test('a running row the list still names as running stays running', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'implementer', { description: 'Build it' })
   world.listed = [agentInfo({ id: 'a1', type: 'implementer', description: 'Build it', status: 'running' })]
 
@@ -68,6 +71,7 @@ test('a running row the list still names as running stays running', async ($, on
 test('a running row the list does not name, quiet for over 10 minutes, closes as stopped', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'implementer', { description: 'Build it' })
 
   await world.clock.advance(11 * 60 * 1000)
@@ -81,6 +85,7 @@ test('a running row the list does not name, quiet for over 10 minutes, closes as
 test('a row the list does not name but that used a tool lately is kept', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'implementer', { description: 'Build it' })
   await world.clock.advance(9 * 60 * 1000)
   await $.tool.call({ tool: 'Grep', pattern: 'TODO', agentId: 'a1' })
@@ -96,6 +101,7 @@ test('a row the list does not name but that used a tool lately is kept', async (
 test('a finished row stays when another agent of the same role starts', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore', { description: 'Map the backend' })
   await finish($, 'a1')
   await spawn($, 'a2', 'Explore', { description: 'Map the frontend' })
@@ -111,6 +117,7 @@ test('a finished row stays when another agent of the same role starts', async ($
 test('the team tab lists the 16 newest rows, the whole history', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   for (let i = 1; i <= 20; i += 1) {
     const id = `a${i}`
     await spawn($, id, 'Explore', { description: `Task ${String(i).padStart(2, '0')}` })
@@ -127,6 +134,7 @@ test('the team tab lists the 16 newest rows, the whole history', async ($, on) =
 test('a running row is never dropped when the history is full', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'long', 'reviewer', { description: 'Review everything' })
   for (let i = 1; i <= 20; i += 1) {
     await spawn($, `a${i}`, 'Explore', { description: `Task ${String(i).padStart(2, '0')}` })
@@ -143,6 +151,7 @@ test('a running row is never dropped when the history is full', async ($, on) =>
 test('the pane opens at session start, titled Nova team', { options: { teamName: 'Nova' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await world.clock.settle()
 
   expect(world.opened).toEqual(['Nova team'])
@@ -151,6 +160,7 @@ test('the pane opens at session start, titled Nova team', { options: { teamName:
 test('the pane does not open at session start when the store holds isOpen false', { options: { teamName: 'Nova' } }, async ($, on) => {
   const world = boot(on, { store: { isOpen: false } })
   await start($)
+  await openActions($)
   await world.clock.settle()
 
   expect(world.opened).toEqual([])
@@ -159,6 +169,7 @@ test('the pane does not open at session start when the store holds isOpen false'
 test('the pane opens at session start when the store holds isOpen true', { options: { teamName: 'Nova' } }, async ($, on) => {
   const world = boot(on, { store: { isOpen: true } })
   await start($)
+  await openActions($)
   await world.clock.settle()
 
   expect(world.opened).toEqual(['Nova team'])
@@ -167,6 +178,7 @@ test('the pane opens at session start when the store holds isOpen true', { optio
 test('/agent-team on an open pane closes it, and the next session leaves it closed', { options: { teamName: 'Nova' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await world.clock.settle()
   world.panes = ['agent-team']
 
@@ -175,6 +187,7 @@ test('/agent-team on an open pane closes it, and the next session leaves it clos
 
   world.panes = []
   await start($)
+  await openActions($)
   await world.clock.settle()
   expect(world.opened).toEqual(['Nova team'])
 })
@@ -182,6 +195,7 @@ test('/agent-team on an open pane closes it, and the next session leaves it clos
 test('/agent-team on a hidden pane opens it, and the next session opens it too', { options: { teamName: 'Nova' } }, async ($, on) => {
   const world = boot(on, { store: { isOpen: false } })
   await start($)
+  await openActions($)
   await world.clock.settle()
   expect(world.opened).toEqual([])
 
@@ -189,6 +203,8 @@ test('/agent-team on a hidden pane opens it, and the next session opens it too',
   expect(world.opened).toEqual(['Nova team'])
 
   await start($)
+
+  await openActions($)
   await world.clock.settle()
   expect(world.opened).toEqual(['Nova team', 'Nova team'])
 })
@@ -198,6 +214,7 @@ test('/agent-team on a hidden pane opens it, and the next session opens it too',
 test('the status line counts working agents and background shells', { options: { teamName: 'Nova' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await $.tool.call({ tool: 'Bash', command: 'sleep 60', description: 'Wait', run_in_background: true })
 
@@ -211,6 +228,7 @@ test('the status line counts working agents and background shells', { options: {
 test('a running agent row reads as working, with its time and model family', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore', { model: 'claude-haiku-5-5' })
   await $.tool.call({ tool: 'Grep', pattern: 'TODO', agentId: 'a1' })
   await world.clock.advance(5000)
@@ -227,6 +245,7 @@ test('a running agent row reads as working, with its time and model family', asy
 test('the working dots move with the clock', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   const dots = async () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -243,6 +262,7 @@ test('the working dots move with the clock', async ($, on) => {
 test('the row keeps the spawn model until turn.complete reports another', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore', { model: 'claude-haiku-5-5' })
 
   for (const surface of SURFACES) {
@@ -262,6 +282,7 @@ test('the row keeps the spawn model until turn.complete reports another', async 
 test('a finished row shows its task, and its tool count when unfolded', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore', { model: 'claude-haiku-5-5' })
   await $.tool.call({ tool: 'Grep', pattern: 'TODO', agentId: 'a1' })
   await $.tool.call({ tool: 'Glob', pattern: '**/*.ts', agentId: 'a1' })
@@ -279,6 +300,7 @@ test('a finished row shows its task, and its tool count when unfolded', async ($
 test('two running agents of one role show ×2 next to the role on the terminal', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
 
   expect(await shows($, 'terminal', /Explorer ×/)).toBe(false)
@@ -291,6 +313,7 @@ test('two running agents of one role show ×2 next to the role on the terminal',
 test('a tester agent runs in its own slot', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'tester', { description: 'Run the suite' })
 
   expect(await shows($, 'terminal', /\[•_•\] Tester/)).toBe(true)
@@ -303,6 +326,7 @@ test('a tester agent runs in its own slot', async ($, on) => {
 test('a subagent type containing tester is a tester', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'unit-tester')
 
   expect(await shows($, 'terminal', /\[•_•\] Tester/)).toBe(true)
@@ -313,6 +337,7 @@ test('a subagent type containing tester is a tester', async ($, on) => {
 test("Claude's unfolded row totals fresh tokens per role, cache reads left out", async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 100, 100, 50_000))
   await spawn($, 'a1', 'Explore')
   await finish($, 'a1', 'answer', usage('claude-haiku-5-5', 1000, 500, 1500, 90_000))
@@ -336,6 +361,7 @@ for (const [reads, isWarned] of [
   test(`Claude reading ${reads} distinct files in a turn ${isWarned ? 'shows' : 'does not show'} the warning`, async ($, on) => {
     boot(on)
     await start($)
+    await openActions($)
     await $.turn.start({ text: 'look around', turnId: 't1' })
     for (let n = 1; n <= reads; n += 1) await read($, n)
 
@@ -350,6 +376,7 @@ for (const [reads, isWarned] of [
 test('an explorer spawned from the main loop that turn clears the warning', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'look around', turnId: 't1' })
   for (let n = 1; n <= 6; n += 1) await read($, n)
   await spawn($, 'a1', 'Explore')
@@ -362,6 +389,7 @@ test('an explorer spawned from the main loop that turn clears the warning', asyn
 test('an explorer spawned by another agent does not clear the warning', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'look around', turnId: 't1' })
   for (let n = 1; n <= 6; n += 1) await read($, n)
   await spawn($, 'impl', 'implementer')
@@ -375,6 +403,7 @@ test('an explorer spawned by another agent does not clear the warning', async ($
 test('the same file read twice counts once', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'look around', turnId: 't1' })
   for (let n = 1; n <= 5; n += 1) await read($, n)
   await read($, 1)
@@ -388,6 +417,7 @@ test('the same file read twice counts once', async ($, on) => {
 test('a new main turn resets the warning', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'look around', turnId: 't1' })
   for (let n = 1; n <= 6; n += 1) await read($, n)
   expect(await shows($, 'terminal', /ficheros leídos este turno/)).toBe(true)
@@ -402,6 +432,7 @@ test('a new main turn resets the warning', async ($, on) => {
 test("the files an agent reads do not count against Claude", async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await $.turn.start({ text: 'look around', turnId: 't1' })
   for (let n = 1; n <= 6; n += 1) await $.tool.call({ tool: 'Read', file_path: `/repo/src/file${n}.ts`, agentId: 'a1' })
@@ -425,6 +456,7 @@ for (const [subagentType, clip] of [
   test(`a done ${subagentType} agent plays ${clip} through audio.play off Windows`, async ($, on) => {
     const world = boot(on, { env: {} })
     await start($)
+    await openActions($)
     await spawn($, 'a1', subagentType)
     await finish($, 'a1', 'answer')
     await world.clock.settle()
@@ -437,6 +469,7 @@ for (const [subagentType, clip] of [
 test('on Windows a done agent plays its clip through PowerShell and process.run', async ($, on) => {
   const world = boot(on, { env: WINDOWS })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await finish($, 'a1', 'answer')
   await world.clock.settle()
@@ -460,6 +493,7 @@ for (const reason of ['error', 'refusal'] as const) {
   test(`${reason === 'error' ? 'an' : 'a'} ${reason} plays the failure clip`, async ($, on) => {
     const world = boot(on, { env: {} })
     await start($)
+    await openActions($)
     await spawn($, 'a1', 'Explore')
     await finish($, 'a1', reason)
     await world.clock.settle()
@@ -471,6 +505,7 @@ for (const reason of ['error', 'refusal'] as const) {
 test('on Windows a failure plays sounds/fail.wav through process.run', async ($, on) => {
   const world = boot(on, { env: WINDOWS })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await finish($, 'a1', 'error')
   await world.clock.settle()
@@ -485,6 +520,7 @@ for (const [name, env] of [
   test(`a stop plays no clip ${name}`, async ($, on) => {
     const world = boot(on, { env })
     await start($)
+    await openActions($)
     await spawn($, 'a1', 'Explore')
     await finish($, 'a1', 'aborted')
     await world.clock.settle()
@@ -497,6 +533,7 @@ for (const [name, env] of [
 test("a shell's end plays the main clip when it has no owner", async ($, on) => {
   const world = boot(on, { env: {} })
   await start($)
+  await openActions($)
   await $.tool.call({ tool: 'Bash', command: 'make', description: 'Build', run_in_background: true })
   await $.session.receive({
     origin: { kind: 'task-notification' },
@@ -510,6 +547,7 @@ test("a shell's end plays the main clip when it has no owner", async ($, on) => 
 test("a shell's end plays its owner's clip", async ($, on) => {
   const world = boot(on, { env: {} })
   await start($)
+  await openActions($)
   await spawn($, 'impl', 'implementer')
   await $.tool.call({ tool: 'Bash', command: 'make', description: 'Build', run_in_background: true, agentId: 'impl' })
   await $.session.receive({
@@ -525,6 +563,7 @@ test("a shell's end plays its owner's clip", async ($, on) => {
 test('two endings within 400 ms play one clip', async ($, on) => {
   const world = boot(on, { env: {} })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await spawn($, 'a2', 'reviewer')
   await finish($, 'a1', 'answer')
@@ -538,6 +577,7 @@ test('two endings within 400 ms play one clip', async ($, on) => {
 test('two endings 400 ms apart play two clips', async ($, on) => {
   const world = boot(on, { env: {} })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await spawn($, 'a2', 'reviewer')
   await finish($, 'a1', 'answer')
@@ -553,6 +593,7 @@ test('two endings 400 ms apart play two clips', async ($, on) => {
 test("an agent's turn.start before its spawn resolves keeps the spawn's warning on the row", async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.listed = [agentInfo({ id: 'a1', type: 'agent-team:implementer', description: 'Job a1', status: 'running' })]
   world.onSpawn = async () => {
     world.onSpawn = undefined
@@ -567,6 +608,7 @@ for (const order of ['StopFailure first', 'turn.complete first'] as const) {
   test(`an agent cut by an API error keeps the precise reason, ${order}`, async ($, on) => {
     boot(on)
     await start($)
+    await openActions($)
     await spawn($, 'a1', 'agent-team:tester')
     const failure = () => $.classic.StopFailure({ error: 'overloaded', agent_id: 'a1' } as never)
     if (order === 'StopFailure first') await failure()
@@ -582,6 +624,7 @@ for (const order of ['StopFailure first', 'turn.complete first'] as const) {
 test('an agent row closed by the list ends its foreground job too', async ($, on) => {
   const world = boot(on, { store: { tab: 'jobs' } })
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:implementer')
   let release: () => void = () => undefined
   world.toolResult = () =>
@@ -606,6 +649,7 @@ test('an agent row closed by the list ends its foreground job too', async ($, on
 test('a file Claude reads to edit it does not count as a read', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'change it', turnId: 't1' })
   for (let n = 1; n <= 6; n += 1) await read($, n)
   await $.tool.call({ tool: 'Edit', file_path: '/repo/src/file6.ts', old_string: 'a', new_string: 'b' })
@@ -623,6 +667,7 @@ test('filling a slot keeps the slots another window filled meanwhile', async ($,
   const world = boot(on, { store: { tab: 'skills', skillSlots: ['code-review', null, null, null, null, null, null, null] } })
   world.commands = [{ name: 'code-review', description: 'Reviews', source: 'user' }, { name: 'lint', description: 'Lints', source: 'user' }, { name: 'tidy', description: 'Tidies', source: 'user' }] as never
   await start($)
+  await openActions($)
   const press = async (key: string): Promise<void> => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key })
@@ -647,6 +692,7 @@ const looseSlots = async ($: Engine, on: Parameters<typeof boot>[0], slots: (str
     { name: 'tidy', description: 'Tidies', source: 'user' },
   ] as never
   await start($)
+  await openActions($)
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) {
       const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -691,6 +737,7 @@ test('a skill another window put in a slot meanwhile does not go in a second one
 test("an unfolded agent offers to open its conversation only on the terminal, which draws the main view", async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'agent-team:explorer')
   await finish($, 'a1')
   await unfold($, 'a1')
@@ -711,6 +758,7 @@ test('a surface attaching after a start with none opens the pane again', { optio
   const world = boot(on)
   on('session.attach', (_, e) => ({ clientId: e.clientId }))
   await start($)
+  await openActions($)
   await world.clock.settle()
   expect(world.opened).toEqual(['Nova team'])
   await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
@@ -723,6 +771,7 @@ test('a pane the person hid stays hidden when a surface attaches',{ options: { t
   const world = boot(on, { store: { isOpen: false } })
   on('session.attach', (_, e) => ({ clientId: e.clientId }))
   await start($)
+  await openActions($)
   await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
   await world.clock.settle()
 

@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { AGENT_TEAM_COMMAND, PANE, SURFACES, boot, shows, spawn, start } from './support'
@@ -26,6 +26,7 @@ for (const [what, options] of [
   test(`${what} team name reads Agent team on the terminal and the desktop`, { options }, async ($, on) => {
     const world = boot(on)
     await start($)
+    await openActions($)
     await world.clock.settle()
     await spawn($, 'a1', 'Explore')
 
@@ -41,6 +42,7 @@ for (const [what, options] of [
 test('with no team name the /agent-team texts use Agent team', { options: { teamName: '' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.panes = ['agent-team']
   const hidden = await $.command.run(AGENT_TEAM_COMMAND)
   world.panes = []
@@ -56,6 +58,7 @@ test('with no team name the /agent-team texts use Agent team', { options: { team
 test('a team name sets the terminal header, the pane title and the status line', { options: { teamName: 'Ártico Crew' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await world.clock.settle()
   await spawn($, 'a1', 'Explore')
 
@@ -69,6 +72,7 @@ test('a team name sets the terminal header, the pane title and the status line',
 test('a name longer than 12 characters is cut in the drawn word, not in the title', { options: { teamName: 'Abcdefghijklmnopqrst' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await world.clock.settle()
 
   expect(await shows($, 'terminal', /^▄▀▄ ABCDEFGHIJKL TEAM ▄▀▄$/)).toBe(true)
@@ -78,6 +82,7 @@ test('a name longer than 12 characters is cut in the drawn word, not in the titl
 test('a team name keeps only A-Z, 0-9, space and hyphen in the drawn word', { options: { teamName: 'Équipe n°7-b!' } }, async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
 
   expect(await shows($, 'terminal', /^▄▀▄ EQUIPE N7-B TEAM ▄▀▄$/)).toBe(true)
 })
@@ -85,6 +90,7 @@ test('a team name keeps only A-Z, 0-9, space and hyphen in the drawn word', { op
 test('the SVG shows the AGENT SQUAD subtitle only with a custom name', { options: { teamName: 'Ártico Crew' } }, async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
 
   expect((await svgOf($)).source).toContain(SUBTITLE)
 })
@@ -92,6 +98,7 @@ test('the SVG shows the AGENT SQUAD subtitle only with a custom name', { options
 test('a name with no drawable characters falls back to the default branding, in text too', { options: { teamName: '日本' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await world.clock.settle()
 
   expect(world.opened).toEqual(['Agent team'])
@@ -102,6 +109,7 @@ test('a name with no drawable characters falls back to the default branding, in 
 test('the /agent-team texts use the custom title', { options: { teamName: 'Ártico Crew' } }, async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.panes = ['agent-team']
   const hidden = await $.command.run(AGENT_TEAM_COMMAND)
   world.panes = []
@@ -115,6 +123,7 @@ test('the /agent-team texts use the custom title', { options: { teamName: 'Árti
 test('the idle pane reads the same on every surface whatever the name', { options: { teamName: 'Ártico Crew' } }, async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
 
   for (const surface of SURFACES) {
     expect(await shows($, surface, /^○ Claude$/)).toBe(true)

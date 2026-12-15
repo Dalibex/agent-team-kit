@@ -1054,13 +1054,46 @@ const NOT_A_RUN = new Set([
   'write-host', 'write-output',
 ])
 
+/** A heredoc's start, `<<WORD`, `<<-WORD` or with the word quoted; a here-string (`<<<`) is not one. */
+const HEREDOC_RE = /(?<!<)<<(-?)\s*(["']?)([A-Za-z_][\w.-]*)\2/g
+
+/**
+ * A shell command without its heredoc bodies: the lines after a `<<WORD` up to the line that is WORD (tabs before it
+ * allowed after `<<-`) are text for a command, not commands. The line that opens the heredoc and the lines after
+ * its end are kept. A `<<` inside a quoted string opens nothing. A body fed to a shell (`bash <<EOF`) is commands, so
+ * it is kept; and a heredoc that never ends (a `<<` inside a quote that spans lines, say) leaves the command whole.
+ */
+export const withoutHeredocs = (command: string): string => {
+  if (!command.includes('<<')) return command
+  const kept: string[] = []
+  const ends: { word: string; tabs: boolean; isShell: boolean }[] = []
+  for (const line of command.split('\n')) {
+    const end = ends[0]
+    if (end !== undefined) {
+      const bare = line.replace(/\r$/, '')
+      if ((end.tabs ? bare.replace(/^\t+/, '') : bare) === end.word) ends.shift()
+      if (end.isShell) kept.push(line)
+      continue
+    }
+    kept.push(line)
+    const unquoted = line.replace(/(?<!<<-?\s*)("[^"]*"|'[^']*')/g, '""')
+    const isShell = SHELLS.has((line.trim().split(/\s+/)[0] ?? '').split(/[\\/]/).pop()?.replace(/\.exe$/i, '').toLowerCase() ?? '')
+    for (const m of unquoted.matchAll(HEREDOC_RE)) ends.push({ word: m[3] ?? '', tabs: m[1] === '-', isShell })
+  }
+
+  return ends.length > 0 ? command : kept.join('\n')
+}
+
+/** Programs that run the text they are fed as commands. */
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell'])
+
 /**
  * Whether a shell command runs a check: a test run, a linter, a type check, a build or a plugin validation. Quoted
- * text is left out, and so is each piece of a chain or a pipe that starts with a search or a print, so `rg vitest`
- * or `git commit -m "fix tsc"` is not taken for one.
+ * text and heredoc bodies are left out, and so is each piece of a chain or a pipe that starts with a search or a
+ * print, so `rg vitest` or `git commit -m "fix tsc"` is not taken for one.
  */
 export const isCheckCommand = (command: string): boolean =>
-  command
+  withoutHeredocs(command)
     .replace(/"[^"]*"|'[^']*'/g, '""')
     .split(/&&|\|\||[;|\n]/)
     .some(piece => !NOT_A_RUN.has(piece.trim().split(/\s+/)[0]?.toLowerCase() ?? '') && CHECK_RE.test(piece))
@@ -1114,10 +1147,28 @@ export const isTestPath = (path: string): boolean => {
 }
 
 /** The git subcommands a team agent is refused: they commit, publish or throw away work the lead has not proposed yet. */
-const GIT_WRITES = new Set(['commit', 'push', 'reset', 'stash', 'checkout', 'restore', 'clean', 'switch', 'merge', 'rebase', 'cherry-pick', 'revert', 'am'])
+const GIT_WRITES = new Set([
+  'commit', 'push', 'pull', 'reset', 'stash', 'checkout', 'restore', 'clean', 'switch', 'merge', 'rebase', 'cherry-pick',
+  'revert', 'am', 'add', 'rm', 'update-ref', 'prune',
+])
 
 /** The `git stash` actions that only read the stash. */
 const STASH_READS = new Set(['list', 'show'])
+
+/**
+ * What makes `git branch` or `git tag` delete, force or move one instead of listing or creating it: the long flags,
+ * and the short letters, alone or run together (`-df`). A tag's `-m` is its message, so only a branch's `-m` moves.
+ */
+const REF_DROP_LONG = new Set(['--delete', '--force', '--move'])
+const REF_DROP_LETTERS = { branch: /[dDfmMC]/, tag: /[df]/ } as const
+const isRefDrop = (sub: 'branch' | 'tag', word: string): boolean =>
+  REF_DROP_LONG.has(word) || (/^-[A-Za-z]+$/.test(word) && REF_DROP_LETTERS[sub].test(word.slice(1)))
+
+/** Subcommands that write only through some of their actions: the action words that drop work. */
+const DROPPING_ACTIONS = new Map([
+  ['worktree', new Set(['remove', 'prune'])],
+  ['reflog', new Set(['expire', 'delete'])],
+])
 
 /** git's global options that take their value as the next word. */
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix'])
@@ -1165,12 +1216,13 @@ const shellCommands = (command: string): string[][] => {
 /**
  * Whether a Bash or PowerShell command runs a git subcommand that commits,
  * publishes or discards work, global options and chains included; `git stash
- * list`, `git stash show` and a `--help` or `-h` pass. A backstop against
+ * list`, `git stash show`, listing branches, tags or worktrees, and a `--help`
+ * or `-h` pass. Heredoc bodies are text, not commands. A backstop against
  * accidents, not a sandbox: wrappers (`env`, `sudo`, `bash -c`, `pwsh -c`),
  * backticks, git aliases, `git.cmd` and escaped quotes are known to get through.
  */
 export const isGitWrite = (command: string): boolean =>
-  shellCommands(command).some(words => {
+  shellCommands(withoutHeredocs(command)).some(words => {
     let i = 0
     // Leading variable assignments (`GIT_AUTHOR_NAME=x git commit`) belong to the command that follows.
     while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i] ?? '')) i++
@@ -1180,9 +1232,13 @@ export const isGitWrite = (command: string): boolean =>
     while (i < words.length && (words[i] ?? '').startsWith('-')) i += GIT_VALUE_OPTIONS.has(words[i] ?? '') ? 2 : 1
 
     const sub = words[i] ?? ''
-    if (!GIT_WRITES.has(sub)) return false
     const rest = words.slice(i + 1)
     if (rest.includes('--help') || rest.includes('-h')) return false
+    if (sub === 'branch' || sub === 'tag') return rest.some(word => isRefDrop(sub, word))
+    if (sub === 'gc') return rest.some(word => word.startsWith('--prune'))
+    const dropping = DROPPING_ACTIONS.get(sub)
+    if (dropping !== undefined) return dropping.has(rest[0] ?? '')
+    if (!GIT_WRITES.has(sub)) return false
 
     return !(sub === 'stash' && STASH_READS.has(rest[0] ?? ''))
   })
@@ -2203,7 +2259,7 @@ export const teamDelegation = (models: TeamModels): string => {
     `change and verifies it), \`agent-team:tester\` (${runs('tester')}, writes and runs tests) and ` +
     `\`agent-team:reviewer\` (${runs('reviewer')}, reviews a finished diff; ${reviewerNote}` +
     `non-trivial changes).${raise} The team is offered, not required: a spawn rebuilds its context, so use a member, without ` +
-    'asking first, where it pays off: a wide search through files you will not edit, independent pieces of a change ' +
+    'asking first, where it pays off: reading or searching more than three files you will not edit, independent pieces of a change ' +
     'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
     "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
     'without this conversation, so its brief carries the goal, why, files with lines, done-when and limits. To follow ' +
@@ -2729,7 +2785,24 @@ const LANES_MAX = 6
 /** The shortest stretch the timeline spans: a quick session still reads as one. */
 const LANES_MIN_MS = 60_000
 
-export type Lane = { key: string; role: Role; cells: string; isAsking: boolean }
+export type Lane = { key: string; role: Role; cells: string; isAsking: boolean; busyMs: number }
+
+/** The time `spans` cover between `from` and `to`, each moment counted once. */
+const coveredMs = (spans: readonly [number, number][], from: number, to: number): number => {
+  const clipped = spans
+    .map(([start, end]) => [Math.max(start, from), Math.min(end, to)] as [number, number])
+    .filter(([start, end]) => end > start)
+    .sort((a, b) => a[0] - b[0])
+  let total = 0
+  let reach = from
+  for (const [start, end] of clipped) {
+    if (end <= reach) continue
+    total += end - Math.max(start, reach)
+    reach = end
+  }
+
+  return total
+}
 
 /**
  * The session's shape as lanes of `cells` characters, Claude's first, then the
@@ -2738,9 +2811,14 @@ export type Lane = { key: string; role: Role; cells: string; isAsking: boolean }
  * first team agent's first span to `at`, a minute at least: Claude's turns before
  * it fall outside, so a long session does not squeeze the team's work into a few
  * cells. Undefined until a team agent ran: the timeline is for seeing agents in
- * series or side by side.
+ * series or side by side. Each lane carries its working time inside the stretch,
+ * and `parallel` counts the team runs that overlapped another, out of `runs`.
  */
-export const timelineOf = (squad: Team, at: number, cells: number): { from: number; to: number; lanes: Lane[] } | undefined => {
+export const timelineOf = (
+  squad: Team,
+  at: number,
+  cells: number,
+): { from: number; to: number; lanes: Lane[]; parallel: number; runs: number } | undefined => {
   const agents = squad.agents.filter(a => TEAM_TYPES.has(a.type)).slice(-LANES_MAX)
   if (agents.length === 0 || cells <= 0) return undefined
   const m = squad.main
@@ -2757,14 +2835,25 @@ export const timelineOf = (squad: Team, at: number, cells: number): { from: numb
       return spans.some(([start, end]) => start < hi && end > lo) ? '█' : '·'
     }).join('')
   const ordered = [...agents].sort((a, b) => (a.earlier?.[0]?.[0] ?? a.startedAt) - (b.earlier?.[0]?.[0] ?? b.startedAt))
+  const overlaps = (a: AgentRow, b: AgentRow): boolean =>
+    agentSpans(a).some(([s1, e1]) => agentSpans(b).some(([s2, e2]) => s1 < e2 && s2 < e1))
+  const parallel = agents.filter(a => agents.some(b => b !== a && overlaps(a, b))).length
 
   return {
     from,
     to,
     lanes: [
-      { key: 'main', role: 'main', cells: lane(mainSpans), isAsking: false },
-      ...ordered.map(a => ({ key: `${a.role}-${a.id}`, role: a.role, cells: lane(agentSpans(a)), isAsking: isAsking(a) })),
+      { key: 'main', role: 'main', cells: lane(mainSpans), isAsking: false, busyMs: coveredMs(mainSpans, from, to) },
+      ...ordered.map(a => ({
+        key: `${a.role}-${a.id}`,
+        role: a.role,
+        cells: lane(agentSpans(a)),
+        isAsking: isAsking(a),
+        busyMs: coveredMs(agentSpans(a), from, to),
+      })),
     ],
+    parallel,
+    runs: agents.length,
   }
 }
 

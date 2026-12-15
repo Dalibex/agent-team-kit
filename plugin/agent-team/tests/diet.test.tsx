@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openUsageFolds } from './support'
 
 import { packContext, shortAbout, teamContext } from '../hooks/state'
 import { boot, onTab, PANE, spawn, start, usage } from './support'
@@ -42,6 +42,7 @@ test('the usage tab says what the kit injected per Claude turn on average', asyn
     await $.turn.complete({ answer: 'ok', durationMs: 1000, isAborted: false, turnId, reason: 'answer', usage: usage('claude-opus-5-5', 10, 10) })
   }
   await onTab($, 'usage')
+  await openUsageFolds($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const total = await ui.find({ type: 'Box', key: 'usage-coordination' })
   const row = await ui.find({ type: 'Box', key: 'usage-coordination-turn' })
@@ -59,6 +60,7 @@ test("the usage tab points to Claude Code's own measures", async ($, on) => {
   boot(on, { env: { LANG: 'en_US.UTF-8' } })
   await start($)
   await onTab($, 'usage')
+  await openUsageFolds($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const line = await ui.find({ type: 'Text', text: /\/usage.*\/doctor prompt-audit.*\/skill-doctor/ })
   await ui.unmount()

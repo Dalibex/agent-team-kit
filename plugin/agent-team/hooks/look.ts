@@ -63,7 +63,10 @@ export const tokenLine = (tokens: Tokens): string =>
 export const seconds = (ms: number): string => {
   const s = Math.max(0, Math.floor(ms / 1000))
 
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
 
 export const esc = (text: string): string =>

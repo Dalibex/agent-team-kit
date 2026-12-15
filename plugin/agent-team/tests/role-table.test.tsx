@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openUsageFolds } from './support'
 
 import { roleModelRows } from '../hooks/state'
 import { boot, onTab, PANE, start } from './support'
@@ -61,8 +61,9 @@ test('the usage tab shows the table from the session log, averages per run, when
   world.files[`${RUNS}/ledger.jsonl`] = '{}\n'
   await start($)
   await onTab($, 'usage')
+  await openUsageFolds($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const table = await ui.find({ type: 'Box', key: 'usage-roles' })
+  const table = await ui.find({ type: 'Box', key: 'fold-usage-roles-section' })
   const sonnet = await ui.find({ type: 'Text', text: 'Implementer · Sonnet' })
   const figures = await ui.find({ type: 'Text', text: '1× · ↻ 3.0 · 226k · $0.11' })
   const asking = await ui.find({ type: 'Text', text: '1× · ↻ 0.0 · 56k · $0.06 · ? 1' })
@@ -79,8 +80,9 @@ test('with no session log the table is left out', async ($, on) => {
   boot(on, { env: { CLAUDE_CONFIG_DIR: CONFIG, LANG: 'en_US.UTF-8' } })
   await start($)
   await onTab($, 'usage')
+  await openUsageFolds($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const table = await ui.find({ type: 'Box', key: 'usage-roles' })
+  const table = await ui.find({ type: 'Box', key: 'fold-usage-roles-section' })
   await ui.unmount()
   expect(table).toBeUndefined()
 })

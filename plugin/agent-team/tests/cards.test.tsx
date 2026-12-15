@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, SessionMeasureInput } from 'claude-code'
 
@@ -37,6 +37,7 @@ const measure = (
 test('a measurement draws the usage gauges in the header over the team, with no cost', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await measure($, world, 42)
 
   const svg = await drawing($)
@@ -56,6 +57,7 @@ test('a measurement draws the usage gauges in the header over the team, with no 
 test('the terminal, with no drawing, carries the figures in its strip', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await measure($, world, 42)
 
   expect(await shows($, 'terminal', /^5h 42%$/)).toBe(true)
@@ -67,6 +69,7 @@ test('the terminal, with no drawing, carries the figures in its strip', async ($
 test('a rising five-hour window projects when it fills, in the drawing and on the terminal', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   const at = world.clock.now()
   const resetsAt = new Date(at + 4.5 * HOUR).toISOString()
   for (const [percent, after] of [
@@ -90,6 +93,7 @@ test('a rising five-hour window projects when it fills, in the drawing and on th
 test('a window that would not fill before its reset projects nothing', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   const resetsAt = new Date(world.clock.now() + HOUR).toISOString()
   await measure($, world, 20, { rateLimits: [{ kind: 'five_hour', percentUsed: 20, resetsAt }] })
   await world.clock.advance(0.5 * HOUR)
@@ -100,6 +104,7 @@ test('a window that would not fill before its reset projects nothing', async ($,
 test('past 80 % of the context a button compacts the conversation', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await measure($, world, 10)
   expect(await shows($, 'desktop', /Compactar/, 'Button')).toBe(false)
 
@@ -115,6 +120,7 @@ test('past 80 % of the context a button compacts the conversation', async ($, on
 test('a 1M context window reads as such', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await measure($, world, 10, { context: { window: 1_000_000, tokens: 30_000, percent: 3 } })
 
   expect(await shows($, 'terminal', /^ctx 30k\/1M$/)).toBe(true)
@@ -124,6 +130,7 @@ test('a 1M context window reads as such', async ($, on) => {
 test('before any measurement the band waits with dashes', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   expect(await drawing($)).toContain('Las cifras llegan con la primera respuesta del modelo.')
   expect(await shows($, 'terminal', /^Sin cifras todavía$/)).toBe(true)
 })
@@ -131,6 +138,7 @@ test('before any measurement the band waits with dashes', async ($, on) => {
 test('crossing 80 % and then 95 % toasts once each', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await measure($, world, 70)
   expect(world.toasts).toEqual([])
   await measure($, world, 82)
@@ -156,6 +164,7 @@ test('a window past 95 % blinks in the drawing', async ($, on) => {
 test('a foreground npm install is one line: what it is, its mark and its time', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.toolResult = () => ({
     result: { stdout: 'added 312 packages in 8s', stderr: '', interrupted: false },
   })
@@ -173,6 +182,7 @@ test('a foreground npm install is one line: what it is, its mark and its time', 
 test('a build whose output says BUILD FAILURE fails, even when it exited 0', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.toolResult = () => ({
     result: { stdout: '[INFO] BUILD FAILURE\n[ERROR] Failed to execute goal compiler', stderr: '', interrupted: false },
   })
@@ -187,6 +197,7 @@ test('a build whose output says BUILD FAILURE fails, even when it exited 0', asy
 test('a build an agent runs gets its row too', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await $.agent.spawn({
     tool_use_id: 'impl-1',
     subagentType: 'implementer',
@@ -207,6 +218,7 @@ test('a build an agent runs gets its row too', async ($, on) => {
 test('ordinary shell calls make no job row', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.tool.call({ tool: 'Bash', command: 'ls -la' })
   expect(await shows($, 'desktop', /^Nada en marcha\.$/)).toBe(true)
 })
@@ -214,6 +226,7 @@ test('ordinary shell calls make no job row', async ($, on) => {
 test('a background install shows the percentage its output file prints while it runs', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await onTab($, 'jobs')
   const path = 'C:\\tmp\\tasks\\b1.output'
   world.toolResult = () => ({
@@ -275,6 +288,7 @@ test('the GitHub card shows the branch, the PR and its checks', async ($, on) =>
   const world = boot(on)
   inRepo(world, PR)
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
 
   for (const surface of SURFACES) {
@@ -306,6 +320,7 @@ test('the GitHub card links to the repo, the branch, issues, PRs and Actions', a
   const world = boot(on)
   inRepo(world, PR)
   await start($)
+  await openActions($)
   await onTab($, 'github')
   await world.clock.advance(1600)
 
@@ -323,6 +338,7 @@ test('a branch without a PR offers to create one; the default branch does not', 
   const world = boot(on)
   inRepo(world)
   await start($)
+  await openActions($)
   await onTab($, 'github')
   await world.clock.advance(1600)
   expect(await linkTo($, /^Crear PR$/)).toBe('https://github.com/acme/demo/compare/feat/x?expand=1')
@@ -337,6 +353,7 @@ test('a branch without a PR offers to create one; the default branch does not', 
 test('outside a repository the card says so and gh is never asked', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
   expect(await shows($, 'desktop', /^Esta carpeta no es un repositorio git\.$/)).toBe(true)
   expect(world.gitRuns.some(run => run.startsWith('gh'))).toBe(false)
@@ -346,6 +363,7 @@ test('while a check runs, GitHub is asked again after two minutes, not before', 
   const world = boot(on)
   inRepo(world, PR)
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
   const asked = () => world.gitRuns.filter(run => run.startsWith('gh pr')).length
   expect(asked()).toBe(1)
@@ -359,6 +377,7 @@ test('the refresh button asks GitHub again', async ($, on) => {
   const world = boot(on)
   inRepo(world)
   await start($)
+  await openActions($)
   await onTab($, 'github')
   await world.clock.advance(1600)
   const before = world.gitRuns.filter(run => run.startsWith('gh pr')).length
@@ -372,6 +391,7 @@ test('a push Claude makes is listed and makes the card read GitHub again', async
   const world = boot(on)
   inRepo(world)
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
   const before = world.gitRuns.filter(run => run.startsWith('gh pr')).length
   world.toolResult = () => ({
@@ -389,6 +409,7 @@ test('a push Claude makes is listed and makes the card read GitHub again', async
 test('one tab shows at a time; a press on another shows that one', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
 
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Button', key: 'tab-team' }))?.props.variant).toBe('primary')
@@ -407,6 +428,7 @@ test('one tab shows at a time; a press on another shows that one', async ($, on)
 test('the tab shown is kept in the store and a new session opens on it', async ($, on) => {
   const world = boot(on, { store: { tab: 'github' } })
   await start($)
+  await openActions($)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Button', key: 'tab-github' }))?.props.variant).toBe('primary')
   await ui.press({ key: 'tab-jobs' })
@@ -417,6 +439,7 @@ test('the tab shown is kept in the store and a new session opens on it', async (
 test('a stored tab the pane does not know opens the team', async ($, on) => {
   boot(on, { store: { tab: 'nope', folded: ['team'] } })
   await start($)
+  await openActions($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Button', key: 'tab-team' }))?.props.variant).toBe('primary')
   await ui.unmount()
@@ -425,6 +448,7 @@ test('a stored tab the pane does not know opens the team', async ($, on) => {
 test('a hidden tab with news says so on its button', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Button', key: 'tab-team' }))?.props.label).toBe('Equipo ●1')
@@ -435,6 +459,7 @@ test('a hidden tab with news says so on its button', async ($, on) => {
 test('the team never says it sleeps: Claude idles on its own row', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   expect(await shows($, 'desktop', /El equipo duerme/)).toBe(false)
   expect(await shows($, 'desktop', /^en reposo$/)).toBe(true)
 })
@@ -445,6 +470,7 @@ test('CI that finishes while the pane watches it toasts and chimes once', async 
   const world = boot(on)
   inRepo(world, PR)
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
   expect(world.toasts.filter(text => text.startsWith('CI'))).toEqual([])
 
@@ -463,6 +489,7 @@ test('CI that finishes while the pane watches it toasts and chimes once', async 
 test('a build that runs past 30 s raises a system notification when it ends; a short one does not', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.toolResult = () => ({ result: { stdout: 'BUILD SUCCESS', stderr: '', interrupted: false } })
   await $.tool.call({ tool: 'Bash', command: 'mvn verify' })
   expect(world.notified).toEqual([])
@@ -479,6 +506,7 @@ test('a build that runs past 30 s raises a system notification when it ends; a s
 test('an agent that works past 30 s raises a system notification when it ends', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await spawn($, 'a1', 'Explore')
   await world.clock.advance(65_000)
   await finish($, 'a1')
@@ -490,6 +518,7 @@ test('an agent that works past 30 s raises a system notification when it ends', 
 test('a foreground job that lost its end is stopped when its turn ends, not left spinning', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   let release: () => void = () => undefined
   const gate = new Promise<void>(resolve => {
     release = resolve
@@ -532,6 +561,7 @@ test('a new session picks up the five-hour trail from the store and projects fro
   })
   await world.clock.advance(now - world.clock.now())
   await start($)
+  await openActions($)
   await measure($, world, 40, {
     rateLimits: [{ kind: 'five_hour', percentUsed: 40, resetsAt: new Date(resetsAt).toISOString() }],
   })
@@ -555,6 +585,7 @@ test('a red check links straight to its log', async ($, on) => {
     ],
   })
   await start($)
+  await openActions($)
   await onTab($, 'github')
   await world.clock.advance(1600)
 
@@ -566,6 +597,7 @@ test('green checks offer no failure link', async ($, on) => {
   const world = boot(on)
   inRepo(world, PR)
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
   expect(await linkTo($, /^ver qué falló$/)).toBeUndefined()
 })
@@ -573,6 +605,7 @@ test('green checks offer no failure link', async ($, on) => {
 test('an API failure that ends the turn shows its kind on Claude’s row until the next turn', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await $.turn.start({ text: 'go', turnId: 't1' })
   await $.classic.StopFailure({ error: 'overloaded' } as never)
   await finish($, undefined, 'error')
@@ -585,6 +618,7 @@ test('an API failure that ends the turn shows its kind on Claude’s row until t
 test('each card is titled in the drawing’s neon pixel letters, and in words on the terminal', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   const titles: unknown[] = []
   for (const id of ['team', 'skills', 'jobs', 'github'] as const) {
     await onTab($, id)
@@ -613,6 +647,7 @@ test('each card is titled in the drawing’s neon pixel letters, and in words on
 test('the desktop Team card is titled by its pixel plate, while its "Equipo" section header is text', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   await onTab($, 'team')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const images = await ui.findAll({ type: 'Svg' })
@@ -634,6 +669,7 @@ test('the desktop Team card is titled by its pixel plate, while its "Equipo" sec
 test('resting the pointer on the drawing shows what each gauge means', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const card = (await ui.findAll({ type: 'Box' })).find(box => box.props.display === 'none' && box.props.position === 'absolute')
   expect(card).toBeDefined()
@@ -655,6 +691,7 @@ const labelOf = async ($: Engine, key: string): Promise<string | undefined> => {
 test('a job row names what the job works on, one line', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.toolResult = () => ({ result: { stdout: 'BUILD SUCCESS', stderr: '', interrupted: false } })
   await $.tool.call({ tool: 'Bash', command: 'mvn -B clean install' })
 
@@ -675,6 +712,7 @@ test('git is asked in English, and a Spanish "not a repository" still reads as o
     stderr: 'fatal: no es un repositorio git (ni ninguno de los directorios superiores): .git',
   }
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
   expect(await shows($, 'desktop', /^Esta carpeta no es un repositorio git\.$/)).toBe(true)
   const gitCalls = world.gitRuns.map((run, i) => ({ run, init: world.gitInits[i] })).filter(c => c.run.startsWith('git '))
@@ -686,6 +724,7 @@ test('a merged PR says merged, shows no live checks and is not polled', async ($
   const world = boot(on)
   inRepo(world, { ...PR, state: 'MERGED' })
   await start($)
+  await openActions($)
   await onTab($, 'github')
   await world.clock.advance(1600)
   expect(await shows($, 'desktop', /^fusionada$/)).toBe(true)
@@ -700,6 +739,7 @@ test('a closed PR says closed', async ($, on) => {
   const world = boot(on)
   inRepo(world, { ...PR, state: 'CLOSED' })
   await start($)
+  await openActions($)
   await onTab($, 'github')
   await world.clock.advance(1600)
   expect(await shows($, 'desktop', /^cerrada$/)).toBe(true)
@@ -716,6 +756,7 @@ test('with no PR, a failed run of the branch shows in the chip and on the tab', 
     stderr: '',
   }
   await start($)
+  await openActions($)
   await world.clock.advance(1600)
   expect(await shows($, 'desktop', /^CI ✗$/)).toBe(true)
   expect(await labelOf($, 'tab-github')).toBe('GitHub ✗')
@@ -725,6 +766,7 @@ test('the GitHub card keeps its refresh button when git fails', async ($, on) =>
   const world = boot(on)
   world.gitAnswers['git status'] = { exitCode: 1, stdout: '', stderr: 'fatal: bad object HEAD' }
   await start($)
+  await openActions($)
   await onTab($, 'github')
   await world.clock.advance(1600)
   expect(await shows($, 'desktop', /^git: fatal: bad object HEAD$/)).toBe(true)

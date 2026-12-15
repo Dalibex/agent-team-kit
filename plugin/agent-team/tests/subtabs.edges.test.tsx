@@ -5,12 +5,15 @@ import type { AgentRow } from '../types'
 import { CATALOG } from '../hooks/i18n'
 import type { Key } from '../hooks/i18n'
 import { AGENT_COST_WARN, costNote, FIRST_SUB_TABS, isNewStep, isOverCost, subTabsFrom, SUB_TABS_KEY } from '../hooks/state'
-import { boot, finish, PANE, spawn, test, usage } from './support'
+import { boot, finish, PANE, spawn, test, usage, openActions } from './support'
 
 const ENGLISH = { LANG: 'en_US.UTF-8' } as const
 const FOLDER = '/work/app'
 
-const startIn = ($: Engine, cwd = FOLDER) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+const startIn = async ($: Engine, cwd = FOLDER) => {
+  await $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+  await openActions($)
+}
 const press = async ($: Engine, ...keys: string[]) => {
   for (const key of keys) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })

@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openUsageFolds, onTab } from './support'
 
 import { setLanguage } from '../hooks/i18n'
 import { costOf, EMPTY, isolationTokens, plusTokens, priceOf, PRICES, PRICES_DATE, repriceSaving, runsEntry, savingsOf, savingsTexts, tokensOf } from '../hooks/state'
@@ -187,6 +187,8 @@ test('the usage tab shows the coordination and the savings, each an estimate, wi
   await spawn($, 'a1', 'agent-team:implementer', { prompt: '## Goal\nFix it.\n## Why\nBecause.' })
   await finish($, 'a1', 'answer', usage('claude-sonnet-5-5', 0, 1_000_000))
   await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 1000))
+  await onTab($, 'usage')
+  await openUsageFolds($)
   expect(await shows($, 'desktop', /^Team savings \(estimate\)$/, 'Text', 'usage')).toBe(true)
   expect(await shows($, 'desktop', /^≈ .+% · ≈ .+ tokens · ≈ \$.+ \(est\.\)$/, 'Text', 'usage')).toBe(true)
   expect(await shows($, 'desktop', /^Kit coordination \(estimate\)$/, 'Text', 'usage')).toBe(true)

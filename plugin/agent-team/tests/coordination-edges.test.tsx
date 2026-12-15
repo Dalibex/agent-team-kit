@@ -23,9 +23,12 @@ import {
   briefPaths,
 } from '../hooks/state'
 import { TEAM_RUNS_KEPT, textsTokens, withTeamRun } from '../hooks/stats'
-import { boot, finish, onTab, PANE, shows, spawn, test, unfold } from './support'
+import { boot, finish, onTab, PANE, shows, spawn, test, unfold, openActions, openUsageFolds } from './support'
 
-const startIn = ($: Engine, cwd: string) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+const startIn = async ($: Engine, cwd: string) => {
+  await $.session.start({ cwd, surface: 'desktop', isInteractive: true })
+  await openActions($)
+}
 
 const row = (id: string, role: AgentRow['role'], more: Partial<AgentRow> = {}): AgentRow => ({
   id,
@@ -350,6 +353,8 @@ test('the usage tab counts a brief’s team context as coordination', async ($, 
   await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: fix it\nWhy: bug' })
   // the tab shows its figures once a call counted some tokens
   await $.tool.call({ tool: 'Read', file_path: '/work/a.ts' } as never)
+  await onTab($, 'usage')
+  await openUsageFolds($)
   expect(await shows($, 'desktop', /^Kit coordination \(estimate\)$/, 'Text', 'usage')).toBe(true)
 })
 
@@ -374,6 +379,7 @@ test('the savings rows of the usage tab wrap in a narrow pane instead of sitting
   await spawn($, 'a1', 'agent-team:implementer', { prompt: 'Goal: fix it\nWhy: bug' })
   await finish($, 'a1', 'answer', { input_tokens: 0, output_tokens: 1_000_000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, model: 'claude-sonnet-5-5' })
   await onTab($, 'usage')
+  await openUsageFolds($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 16 } })
   const line = await ui.find({ type: 'Text', text: /^≈ .+ tokens · ≈ /u })
   const method = await ui.find({ type: 'Text', text: /^Estimate against the main loop/ })

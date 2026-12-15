@@ -843,7 +843,8 @@ export const register: Register = (on, options) => {
     return done.isError ? { deny: done.text } : { result: done.text }
   }).catch(() => ({ deny: 'The skill packs could not be changed.' }))
 
-  // The usage tool: read-only figures the pane already holds, served here ahead of the permission check.
+  // The usage tool: read-only figures the pane already holds, served here ahead of the permission check. It reads
+  // nothing the session does not already show, so it skips $.tool.check on purpose: a deny rule for it has no effect.
   on('tool.call', { tool: 'mcp__agent-team__usage' }, async ($, e) => {
     const at = await $.clock.now()
     await noteUse($, 'usage')

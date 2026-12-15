@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import { MEASURE_KEY } from '../hooks/state'
-import { AGENT_TEAM_COMMAND, PANE, boot as bootEngine, finish, onTab, spawn, start, test, usage } from './support'
+import { AGENT_TEAM_COMMAND, PANE, boot as bootEngine, finish, onTab, spawn, start, test, usage, openUsageFolds } from './support'
 
 /** The engine beneath the plugin, with the end of a session answered as the engine does. */
 const boot = (on: Parameters<typeof bootEngine>[0], options?: Parameters<typeof bootEngine>[1]) => {
@@ -59,6 +59,7 @@ test('the Usage tab has a Measurement row whose button turns measuring on and of
   const world = boot(on)
   await start($)
   await onTab($, 'usage')
+  await openUsageFolds($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^Medición$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /ledger\.jsonl/ })).toBeDefined()
@@ -81,6 +82,7 @@ test('with AGENT_TEAM_MEASURE=1 the row says the variable forces it and offers n
   boot(on, { env: { AGENT_TEAM_MEASURE: '1' } })
   await start($)
   await onTab($, 'usage')
+  await openUsageFolds($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Button', key: 'toggle-measure' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /AGENT_TEAM_MEASURE/ })).toBeDefined()
@@ -194,6 +196,7 @@ test('with measuring off the functions are not counted: a later switch-on starts
   await start($)
   await $.tool.call({ tool: USAGE } as never)
   await onTab($, 'usage')
+  await openUsageFolds($)
   await press($, 'toggle-measure')
   await endSession($)
   expect(ledgerOf(world)[0]?.uses).toEqual({})

@@ -82,10 +82,24 @@ const ROLE_COLS = 12
 /** The widths of the model and effort buttons, so the columns line up: the longest value ("Sonnet", "medium") and the button's chrome. */
 const MODEL_COLS = 10
 const EFFORT_COLS = 10
-/** The `expanded` ids of the Team tab's two sections; there an id means folded, so both start unfolded. */
+/** The `expanded` ids of the folding sections: an id means unfolded, but for the one open by default (the team's settings) it means folded. */
 const FOLD_CONFIG = 'fold-config'
 const FOLD_ACTIONS = 'fold-actions'
 const FOLD_LANES = 'fold-lanes'
+/** The `expanded` id of the Project Summary's packs: an id means unfolded. */
+const FOLD_PROJECT_PACKS = 'fold-project-packs'
+/** The `expanded` id of the Project Summary's "This project": an id means unfolded. */
+const FOLD_PROJECT_LOCAL = 'fold-project-local'
+/** The `expanded` ids of the Usage tab's sections: an id means unfolded, but for Tokens, open by default, it means folded. */
+const FOLD_USAGE = {
+  tokens: 'fold-usage-tokens',
+  context: 'fold-usage-context',
+  compact: 'fold-usage-compact',
+  spend: 'fold-usage-spend',
+  savings: 'fold-usage-savings',
+  roles: 'fold-usage-roles',
+  measure: 'fold-usage-measure',
+} as const
 /** The timeline's label column: the longest role name. */
 const LANE_LABEL_COLS = 12
 /** The `expanded` id of a Project file's line: unfolded, it shows the file's link and plain path. */
@@ -162,6 +176,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     FOLD_CONFIG,
     FOLD_ACTIONS,
     FOLD_LANES,
+    ...Object.values(FOLD_USAGE),
+    FOLD_PROJECT_PACKS,
+    FOLD_PROJECT_LOCAL,
     ...packList.flatMap(p => (p === null ? [] : [packDeleteAsk(p.id)])),
     ...squad.shells.map(sh => sh.id),
     ...squad.jobs.map(j => j.id),
@@ -433,9 +450,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       </Box>
     )
 
-  /** One of the Team tab's sections: a header that folds it, its arrow and bold title, over its rows. */
-  const section = (id: string, title: string, rows: RenderChildren[]) => {
-    const isFolded = open.includes(id)
+  /** A folding section: a header that folds it, its arrow and bold title, over its rows; folded unless open by default. */
+  const section = (id: string, title: string, rows: RenderChildren[], isOpenByDefault = false) => {
+    const isFolded = isOpenByDefault ? open.includes(id) : !open.includes(id)
 
     return (
       <Box key={`${id}-section`} flexDirection="column" rowGap="sm">
@@ -770,6 +787,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     return (
       <Box key="team-lanes" flexDirection="column">
         {section(FOLD_LANES, t('section.lanes'), [
+          <Text key="lanes-summary" dimColor wrap="wrap">
+            {t('lanes.summary', {
+              from: clockText(timeline.from),
+              span: seconds(timeline.to - timeline.from),
+              parallel: timeline.parallel,
+              runs: timeline.runs,
+            })}
+          </Text>,
           ...timeline.lanes.map(lane => (
             <Box key={`lane-${lane.key}`} flexDirection="row">
               <Box width={LANE_LABEL_COLS} flexShrink={0}>
@@ -783,10 +808,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                   <Text key={`lane-${lane.key}-${i}`} dimColor>{TRACK.repeat(run.length)}</Text>
                 ),
               )}
+              <Text key={`lane-${lane.key}-time`} dimColor>{` ${seconds(lane.busyMs)}`}</Text>
               {lane.isAsking && <Text color={ASK}> ?</Text>}
             </Box>
           )),
-          <Text key="lanes-scale" dimColor wrap="wrap">{t('lanes.scale', { span: seconds(timeline.to - timeline.from) })}</Text>,
+          ...(timeline.lanes.some(lane => lane.isAsking) ? [<Text key="lanes-asking" dimColor wrap="wrap">{t('lanes.asking')}</Text>] : []),
         ])}
       </Box>
     )
@@ -799,7 +825,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       // The team's settings first, under the card's title; then what Claude and its agents do, and when.
       return [
         row,
-        section(FOLD_CONFIG, t('section.config'), configRows()),
+        section(FOLD_CONFIG, t('section.config'), configRows(), true),
         section(FOLD_ACTIONS, t('section.actions'), [mainRow(), ...recent.map(agentRow)]),
         lanesSection(),
       ]
@@ -1362,21 +1388,34 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       <Text key={`open-${one.path}`} dimColor>{`✗ ${name}`}</Text>
     )
 
-  /** The Summary's file buttons: this project's, then the person's own Claude files, each in a row that wraps. */
+  /**
+   * The Summary's file buttons: this project's, then the person's own Claude files, each in a row that wraps;
+   * the files that are not there are named together on one dim line under their row, not mixed in with the buttons.
+   */
   const fileButtons = (): RenderChildren[] => {
     const here = paths.filter(one => one.group === 'project')
     const mine = paths.filter(one => one.group === 'global')
     const base = here[0]?.path.replace(/\/CLAUDE\.md$/, '')
     const nameOf = (path: string): string => (base !== undefined && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : (path.split('/').pop() ?? path))
-    const row = (id: string, title: string, list: typeof paths): RenderChildren[] =>
-      list.length === 0
-        ? []
-        : [
-            <Text key={`files-${id}-title`} bold>{title}</Text>,
-            <Box key={`files-${id}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
-              {list.map(one => openButton(one, nameOf(one.path)))}
-            </Box>,
-          ]
+    const row = (id: string, title: string, list: typeof paths): RenderChildren[] => {
+      if (list.length === 0) return []
+      const present = list.filter(one => one.exists)
+      const missing = list.filter(one => !one.exists)
+
+      return [
+        <Text key={`files-${id}-title`} bold>{title}</Text>,
+        ...(present.length === 0
+          ? []
+          : [
+              <Box key={`files-${id}`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+                {present.map(one => openButton(one, nameOf(one.path)))}
+              </Box>,
+            ]),
+        ...(missing.length === 0
+          ? []
+          : [<Text key={`files-${id}-missing`} dimColor wrap="wrap">{t('project.files.missing', { names: missing.map(one => nameOf(one.path)).join(' · ') })}</Text>]),
+      ]
+    }
 
     return [...row('here', t('project.files.here'), here), ...row('global', t('project.files.global'), mine)]
   }
@@ -1406,10 +1445,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       </Box>
     ))
 
+    // Folded when the tab opens: the packs and their zones are long, and set once.
     return [
-      <Text key="packs-title" bold>{t('project.packs.here')}</Text>,
-      ...(rows.length === 0 ? [<Text key="packs-none" dimColor wrap="wrap">{t('project.local.none')}</Text>] : rows),
-      ...(unpicked.length === 0 ? [] : [<Text key="packs-zoned-title" dimColor wrap="wrap">{t('project.packs.zonedOnly')}</Text>, ...unpicked]),
+      section(FOLD_PROJECT_PACKS, t('project.packs.here'), [
+        ...(rows.length === 0 ? [<Text key="packs-none" dimColor wrap="wrap">{t('project.local.none')}</Text>] : rows),
+        ...(unpicked.length === 0 ? [] : [<Text key="packs-zoned-title" dimColor wrap="wrap">{t('project.packs.zonedOnly')}</Text>, ...unpicked]),
+      ]),
     ]
   }
 
@@ -1468,8 +1509,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   /** The Summary's "This project": the plugins and skills set here, and the skills table (the packs have their own heading). */
   const localRows = (): RenderChildren[] => {
     const listed = (items: readonly string[]): string => (items.length === 0 ? t('project.local.none') : items.join(', '))
-    const head = <Text key="local-title" bold>{t('project.local.title')}</Text>
-    if (!local.isRead) return [head, <Text key="local-unread" dimColor wrap="wrap">{t('project.local.unread')}</Text>]
+    // Folded when the tab opens: the plugins, the loaded skills and their warnings are long, and read now and then.
+    const folded = (rows: RenderChildren[]): RenderChildren[] => [section(FOLD_PROJECT_LOCAL, t('project.local.title'), rows)]
+    if (!local.isRead) return folded([<Text key="local-unread" dimColor wrap="wrap">{t('project.local.unread')}</Text>])
     // One row per plugin set here, with its On or Off; a project-scope row's tooltip says where the change is written.
     const pluginCells = local.plugins.map(p => ({
       cell: (
@@ -1485,8 +1527,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       ...(p.scope === 'project' ? { tip: t('project.local.projectTip') } : {}),
     }))
 
-    return [
-      head,
+    return folded([
       ...(local.plugins.length === 0
         ? [<Text key="local-plugins" dimColor wrap="wrap">{t('project.local.plugins', { plugins: listed([]) })}</Text>]
         : [<Text key="local-plugins" dimColor wrap="wrap">{t('project.local.pluginsTitle')}</Text>, grid('local-plugin-rows', pluginCells, '100%')]),
@@ -1499,7 +1540,27 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           <Button key="local-table-propose" label={t('project.local.table.propose')} onPress={press => void proposeSkillsTable($, press)} />
         </Box>
       ),
-    ]
+    ])
+  }
+
+  /**
+   * The names loaded more than once, grouped by the places they come from, in the order each set first appears. A
+   * set's places are told once each, in a fixed order (project, yours, account, other, then plugins by name), so the
+   * same places in another order make one line and one button each.
+   */
+  const twiceGroups = (twice: readonly { name: string; from: readonly string[] }[]): { key: string; from: readonly string[]; names: string[] }[] => {
+    const order = ['project', 'user', 'account', 'other']
+    const rank = (from: string): string => `${order.includes(from) ? order.indexOf(from) : 9}${from}`
+    const groups = new Map<string, { key: string; from: readonly string[]; names: string[] }>()
+    for (const one of twice) {
+      const from = [...new Set(one.from)].sort((a, b) => rank(a).localeCompare(rank(b)))
+      const key = from.join('+')
+      const group = groups.get(key) ?? { key, from, names: [] }
+      group.names.push(one.name)
+      groups.set(key, group)
+    }
+
+    return [...groups.values()]
   }
 
   /** The skills the session has loaded: this project's by name, each origin's count and tokens, and the names loaded twice. */
@@ -1521,22 +1582,23 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       ...origin('project.local.account', 'account', skills.account, { names: skills.account.names.join(', ') }),
       ...origin('project.local.fromPlugins', 'plugins', skills.plugins, { plugins: tn(skills.plugins.plugins, 'project.local.plugin.one', 'project.local.plugin.other') }),
       ...origin('project.local.others', 'others', skills.others),
-      ...skills.twice.flatMap(one => {
-        // A button per copy that has a folder on disk: the account's skills have none.
-        const copies = one.from.flatMap(from => {
+      ...twiceGroups(skills.twice).flatMap(group => {
+        // One line per set of places the same skills come from, and a button per copy that has a folder on disk:
+        // the folder is the place's, so one button opens it for every name on the line. The account's skills have none.
+        const copies = group.from.flatMap(from => {
           const folder = local.folders?.[from]
 
-          return folder === undefined ? [] : [<Button key={`twice-${one.name}-${from}`} label={source(from)} onPress={() => void openPath($, folder)} />]
+          return folder === undefined ? [] : [<Button key={`twice-${group.key}-${from}`} label={source(from)} onPress={() => void openPath($, folder)} />]
         })
 
         return [
-          <Text key={`local-twice-${one.name}`} color={WARN} wrap="wrap">
-            {`⚠ ${t('project.local.twice', { name: one.name, from: one.from.map(source).join(', ') })}`}
+          <Text key={`local-twice-${group.key}`} color={WARN} wrap="wrap">
+            {`⚠ ${t('project.local.twice', { names: group.names.join(', '), from: group.from.map(source).join(', ') })}`}
           </Text>,
           ...(copies.length === 0
             ? []
             : [
-                <Box key={`local-twice-${one.name}-open`} flexDirection="row" flexWrap="wrap" columnGap={1}>
+                <Box key={`local-twice-${group.key}-open`} flexDirection="row" flexWrap="wrap" columnGap={1}>
                   {copies}
                 </Box>,
               ]),
@@ -1852,13 +1914,28 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         )}
       </Box>
     )
-    /** A heading, the figure beside it when there is one; it wraps whole on a narrow pane. */
-    const heading = (key: string, title: string, figure = '') => (
-      <Box key={key} flexDirection="row" flexWrap="wrap" columnGap={2}>
-        <Text color={USAGE_COLOR} bold>{title}</Text>
-        {figure !== '' && <Text dimColor>{figure}</Text>}
-      </Box>
-    )
+    /**
+     * A section that folds: its header (arrow, title and the figure beside it) is the button, then the rows `always`
+     * shows, then the rest while unfolded. Folded when the tab opens unless open by default.
+     */
+    const fold = (id: string, title: string, rows: RenderChildren[], opts: { figure?: string; isOpenByDefault?: boolean; always?: RenderChildren[] } = {}) => {
+      const isOpen = opts.isOpenByDefault === true ? !open.includes(id) : open.includes(id)
+      const figure = opts.figure ?? ''
+
+      return (
+        <Box key={`${id}-section`} flexDirection="column" rowGap="xs">
+          <Box flexDirection="row">
+            <Button key={id} plain label={title} onPress={() => toggle(id)}>
+              {isOpen ? '▾ ' : '▸ '}
+              <Text color={USAGE_COLOR} bold>{title}</Text>
+              {figure !== '' && <Text dimColor>{`  ${figure}`}</Text>}
+            </Button>
+          </Box>
+          {opts.always}
+          {isOpen && rows}
+        </Box>
+      )
+    }
     /** The biggest few of a list and the rest summed, each with its tokens (and how many it groups). */
     const list = (key: string, title: string, items: readonly StatItem[], extra?: string) => {
       if (items.length === 0) return null
@@ -1882,9 +1959,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       const sourceKey = comp.source === undefined ? undefined : COMPACT_SOURCE_KEYS[comp.source]
 
       return (
-        <Box key="usage-compact" flexDirection="column" rowGap="xs">
-          {heading('usage-compact-h', t('compact.title'))}
-          {comp.hasCommand && (
+        fold(FOLD_USAGE.compact, t('compact.title'), [
+          comp.hasCommand && (
           <Box key="compact-row" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">
             {COMPACT_PRESETS.map(v => {
               const isOff = isFixed || v > max
@@ -1926,8 +2002,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
               onPress={() => toggleCompactInput($)}
             />
           </Box>
-          )}
-          {comp.hasCommand && comp.draft !== undefined && (
+          ),
+          comp.hasCommand && comp.draft !== undefined && (
             <Box key="compact-field">
               <Input
                 key="compact-input"
@@ -1939,15 +2015,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                 onSubmit={typed => void submitCompact($, typed)}
               />
             </Box>
-          )}
-          {isFixed && <Text dimColor wrap="wrap">{t('compact.env', { name: COMPACT_ENV })}</Text>}
-          {comp.window > 0 && sourceKey !== undefined && (
-            <Text dimColor wrap="wrap">
+          ),
+          isFixed && <Text key="compact-env" dimColor wrap="wrap">{t('compact.env', { name: COMPACT_ENV })}</Text>,
+          comp.window > 0 && sourceKey !== undefined && (
+            <Text key="compact-now" dimColor wrap="wrap">
               {t('compact.now', { value: compactLabel(comp.window), source: t(sourceKey, { name: COMPACT_ENV }) })}
             </Text>
-          )}
-          {comp.hasCommand && comp.model !== undefined && <Text dimColor wrap="wrap">{t('compact.scope', { model: comp.model })}</Text>}
-        </Box>
+          ),
+          comp.hasCommand && comp.model !== undefined && <Text key="compact-scope" dimColor wrap="wrap">{t('compact.scope', { model: comp.model })}</Text>,
+        ])
       )
     }
 
@@ -1957,10 +2033,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       if (history.rows.length === 0) return null
       const money = (usd: number): string => (usd >= 0.01 ? `$${usd.toFixed(2)}` : '<$0.01')
 
-      return (
-        <Box key="usage-roles" flexDirection="column" rowGap="xs">
-          {heading('usage-roles-h', t('usage.roles'))}
-          {history.rows.map(r => {
+      return fold(FOLD_USAGE.roles, t('usage.roles'), [
+          ...history.rows.map(r => {
             const model = MODEL_LABEL[r.model as TeamModel] ?? `${r.model.charAt(0).toUpperCase()}${r.model.slice(1)}`
             const figures = [
               `${r.runs}×`,
@@ -1976,10 +2050,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                 <Text dimColor wrap="wrap">{figures}</Text>
               </Box>
             )
-          })}
-          <Text dimColor wrap="wrap">{t('usage.roles.method', { sessions: history.sessions })}</Text>
-        </Box>
-      )
+          }),
+          <Text key="usage-roles-method" dimColor wrap="wrap">{t('usage.roles.method', { sessions: history.sessions })}</Text>,
+        ])
     }
 
     // Where the tab's counts and estimates end, what Claude Code measures itself.
@@ -1991,14 +2064,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     const measureRow = () => {
       const isForced = isMeasuringForced()
 
-      return (
-        <Box key="usage-measure" flexDirection="column" rowGap="xs">
-          {heading('usage-measure-h', t('measure.title'))}
-          <Text dimColor wrap="wrap">{t('measure.about', { file: LEDGER_FILE })}</Text>
-          {isForced ? (
-            <Text wrap="wrap">{t('measure.forced', { name: 'AGENT_TEAM_MEASURE' })}</Text>
+      return fold(FOLD_USAGE.measure, t('measure.title'), [
+          <Text key="measure-about" dimColor wrap="wrap">{t('measure.about', { file: LEDGER_FILE })}</Text>,
+          isForced ? (
+            <Text key="measure-forced" wrap="wrap">{t('measure.forced', { name: 'AGENT_TEAM_MEASURE' })}</Text>
           ) : (
-            <Box flexDirection="row">
+            <Box key="measure-switch" flexDirection="row">
               <Button
                 key="toggle-measure"
                 label={t(isMeasureOn ? 'measure.on' : 'measure.off')}
@@ -2006,9 +2077,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                 onPress={() => void toggleMeasure($)}
               />
             </Box>
-          )}
-        </Box>
-      )
+          ),
+        ])
     }
 
     const hasTokens = counted.turns > 0 || inTokens(counted) + counted.output > 0
@@ -2023,12 +2093,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     if (hasTokens) {
       const share = cacheShare(counted)
       rows.push(
-        <Box key="usage-tokens" flexDirection="column">
-          {heading('usage-tokens-h', t('usage.tokens'))}
-          <Text wrap="wrap">
+        fold(FOLD_USAGE.tokens, t('usage.tokens'), [
+          <Text key="usage-tokens-line" wrap="wrap">
             {t('usage.tokens.line', { input: kilo(inTokens(counted)), output: kilo(counted.output) })}
-          </Text>
-          <Text dimColor wrap="wrap">
+          </Text>,
+          <Text key="usage-tokens-more" dimColor wrap="wrap">
             {[
               share === undefined ? '' : t('usage.cache', { percent: percentText(share) }),
               tn(counted.turns, 'tokens.turns.one', 'tokens.turns.other'),
@@ -2036,8 +2105,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
             ]
               .filter(part => part !== '')
               .join(' · ')}
-          </Text>
-        </Box>,
+          </Text>,
+        ], { isOpenByDefault: true }),
       )
     }
 
@@ -2046,7 +2115,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     if (ctx === undefined) {
       rows.push(
         <Box key="usage-context" flexDirection="column">
-          {heading('usage-context-h', t('usage.context'))}
+          <Text color={USAGE_COLOR} bold>{t('usage.context')}</Text>
           <Text dimColor wrap="wrap">{t('usage.context.waiting')}</Text>
         </Box>,
       )
@@ -2060,45 +2129,39 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         return { ...row, color, name }
       })
       const barWidth = Math.min(40, Math.max(4, e.props.bodyColumns - 8))
-      rows.push(
-        <Box key="usage-context" flexDirection="column">
-          {heading(
-            'usage-context-h',
-            `${t('usage.context')} · ${percentText(u.context?.percent ?? contextPercent(ctx))}`,
-            t('usage.context.size', { used: roundTokens(ctx.used), window: roundTokens(ctx.window) }),
-          )}
-          <Box key="usage-bar" flexDirection="row" flexShrink={0}>
-            {barCells(painted, barWidth)
-              .filter(seg => seg.cells > 0)
-              .map(seg => (
-                <Text key={`seg-${seg.name}`} {...(seg.color === undefined ? { dimColor: true } : { color: seg.color })}>
-                  {TRACK.repeat(seg.cells)}
-                </Text>
-              ))}
-          </Box>
-          {painted.map(row =>
-            stat(
-              `legend-${row.name}`,
-              row.name,
-              kilo(row.tokens),
-              row.color === undefined ? {} : { color: row.color },
-            ),
-          )}
-        </Box>,
-      )
       const groups = [
         list('usage-skills', t('usage.skills'), ctx.skills),
         list('usage-mcp', t('usage.mcp'), ctx.mcp, ctx.mcpDeferred > 0 ? t('usage.mcp.deferred', { n: ctx.mcpDeferred }) : undefined),
         list('usage-memory', t('usage.memory'), ctx.memory),
         list('usage-agents', t('usage.agents'), ctx.agents),
       ].filter(one => one !== null)
-      if (groups.length > 0) {
-        rows.push(
-          <Box key="usage-items" flexDirection="column" rowGap="xs">
-            {groups}
-          </Box>,
-        )
-      }
+      // The bar and its colours stay in sight; what each item weighs unfolds under them.
+      rows.push(
+        fold(
+          FOLD_USAGE.context,
+          `${t('usage.context')} · ${percentText(u.context?.percent ?? contextPercent(ctx))}`,
+          groups.length === 0 ? [] : [<Box key="usage-items" flexDirection="column" rowGap="xs">{groups}</Box>],
+          {
+            figure: t('usage.context.size', { used: roundTokens(ctx.used), window: roundTokens(ctx.window) }),
+            always: [
+              <Box key="usage-bar" flexDirection="row" flexShrink={0}>
+                {barCells(painted, barWidth)
+                  .filter(seg => seg.cells > 0)
+                  .map(seg => (
+                    <Text key={`seg-${seg.name}`} {...(seg.color === undefined ? { dimColor: true } : { color: seg.color })}>
+                      {TRACK.repeat(seg.cells)}
+                    </Text>
+                  ))}
+              </Box>,
+              <Box key="usage-legend" flexDirection="column">
+                {painted.map(row =>
+                  stat(`legend-${row.name}`, row.name, kilo(row.tokens), row.color === undefined ? {} : { color: row.color }),
+                )}
+              </Box>,
+            ],
+          },
+        ),
+      )
     }
 
     // The compaction window: where the context is compacted, set from here.
@@ -2106,7 +2169,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
     // 3. Where it goes: each role (the line moved here from the team tab), the tools whose results weigh most, the costliest turns.
     if (hasSpend) {
-      const spendRows: RenderChildren[] = [heading('usage-spend-h', t('usage.spend'))]
+      const spendRows: RenderChildren[] = []
       if (spend.parts.length > 0) {
         spendRows.push(
           <Box key="team-spend" flexDirection="row" flexWrap="wrap" columnGap={2}>
@@ -2138,11 +2201,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           </Box>,
         )
       }
-      rows.push(
-        <Box key="usage-spend" flexDirection="column" rowGap="xs">
-          {spendRows}
-        </Box>,
-      )
+      rows.push(fold(FOLD_USAGE.spend, t('usage.spend'), spendRows))
     }
 
     // 4. What the kit cost and what the team saved, both estimates, with the method said in one line.
@@ -2151,13 +2210,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     if (coordination > 0 || hasTeam) {
       const savings = savingsOf(counted)
       rows.push(
-        <Box key="usage-savings" flexDirection="column">
-          {heading('usage-savings-h', t('usage.savings'))}
-          {hasTeam && <Text wrap="wrap">{t('usage.savings.line', savingsTexts(savings))}</Text>}
-          {coordination > 0 && stat('usage-coordination', t('usage.coordination'), `≈ ${kilo(coordination)}`)}
-          {coordination > 0 && counted.turns > 0 && stat('usage-coordination-turn', t('usage.coordination.turn'), `≈ ${kilo(Math.round(coordination / counted.turns))}`)}
-          {hasTeam && <Text dimColor wrap="wrap">{t('usage.savings.method', { date: savings.priceTableDate })}</Text>}
-        </Box>,
+        fold(FOLD_USAGE.savings, t('usage.savings'), [
+          hasTeam && <Text key="usage-savings-line" wrap="wrap">{t('usage.savings.line', savingsTexts(savings))}</Text>,
+          coordination > 0 && stat('usage-coordination', t('usage.coordination'), `≈ ${kilo(coordination)}`),
+          coordination > 0 && counted.turns > 0 && stat('usage-coordination-turn', t('usage.coordination.turn'), `≈ ${kilo(Math.round(coordination / counted.turns))}`),
+          hasTeam && <Text key="usage-savings-method" dimColor wrap="wrap">{t('usage.savings.method', { date: savings.priceTableDate })}</Text>,
+        ]),
       )
     }
 

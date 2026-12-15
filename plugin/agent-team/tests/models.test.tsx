@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test } from './support'
+import { test, openActions } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { DEFAULT_MODELS, MODELS_KEY, MODELS_SHAPE, TEAM_DELEGATION, chosenFor, isCostlier, isCostliest, modelsEntry, modelsFrom, teamDelegation, withTeamDelegation } from '../hooks/state'
@@ -111,6 +111,7 @@ test('the defaults are what the agent files say', () => {
 test('a choice made in the pane is stored, and the next session starts with it', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await press($, 'model-tester', 2)
   await press($, 'effort-explorer')
   expect(world.stored[MODELS_KEY]).toEqual({
@@ -122,6 +123,7 @@ test('a choice made in the pane is stored, and the next session starts with it',
 test('a session whose store holds choices draws them and runs on them', async ($, on) => {
   const world = boot(on, { store: { [MODELS_KEY]: { shape: MODELS_SHAPE, roles: { ...DEFAULT_MODELS, implementer: { model: 'opus', effort: 'high' } } } } })
   await start($)
+  await openActions($)
   expect((await block($)).roles.implementer).toEqual({ model: 'Opus', effort: 'high' })
   const sent = await callAgent($, world, { subagent_type: 'agent-team:implementer' })
   expect(sent.model).toBe('opus')
@@ -146,6 +148,7 @@ test('a role moved off its defaults fills what the call left unset', () => {
 test('the Agent call carries the chosen model and effort; an explicit model from Claude wins', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   // implementer: Sonnet → Opus, medium → high
   await press($, 'model-implementer')
   await press($, 'effort-implementer')
@@ -166,6 +169,7 @@ test('the Agent call carries the chosen model and effort; an explicit model from
 test('a role on its defaults and other agent types are called as Claude wrote it', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await press($, 'model-tester')
 
   const reviewer = await callAgent($, world, { subagent_type: 'agent-team:reviewer' })
@@ -182,6 +186,7 @@ test('a role on its defaults and other agent types are called as Claude wrote it
 test("a call from inside an agent is rewritten too, and the spawned agent's row shows the model it runs on", async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await press($, 'model-explorer')
   const sent = await callAgent($, world, { subagent_type: 'agent-team:explorer', agentId: 'impl-1' })
   expect(sent.model).toBe('sonnet')
@@ -212,6 +217,7 @@ for (const [lang, env, words] of [
     test(`the models block in ${lang} on ${surface}: one row a role, the default mark, cycling and reset`, async ($, on) => {
       boot(on, env === undefined ? {} : { env })
       await start($)
+      await openActions($)
 
       const fresh = await block($, surface)
       expect(fresh.texts).toContain(words.title)
@@ -261,6 +267,7 @@ for (const [lang, env, words] of [
 test('a role moved to a cheaper setting is not called costly, and one moved up is', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   // implementer: medium → high → xhigh → max → low, still Sonnet
   await press($, 'effort-implementer', 4)
   const shown = await block($)
@@ -277,6 +284,7 @@ test('a role moved to a cheaper setting is not called costly, and one moved up i
 test('reset stores the defaults, so a later session starts on them', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await press($, 'model-reviewer')
   await press($, 'models-reset')
   expect(modelsFrom(world.stored[MODELS_KEY])).toEqual(DEFAULT_MODELS)
@@ -293,7 +301,7 @@ const DEFAULT_PARAGRAPH =
   'writes and runs tests) and `agent-team:reviewer` (Opus, reviews a finished diff; the costliest, so only for ' +
   'non-trivial changes). The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, ' +
   'data integrity or a public interface. The team is offered, not required: a spawn rebuilds its context, so use a member, without ' +
-  'asking first, where it pays off: a wide search through files you will not edit, independent pieces of a change ' +
+  'asking first, where it pays off: reading or searching more than three files you will not edit, independent pieces of a change ' +
   'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
   "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
   'without this conversation, so its brief carries the goal, why, files with lines, done-when and limits. To follow ' +
@@ -337,6 +345,8 @@ test('the Agent tool is described with the models in the store, even before the 
   expect(await describe()).toContain('`agent-team:explorer` (Opus, cheap read-only search)')
 
   await start($)
+
+  await openActions($)
   await press($, 'models-reset')
   expect(await describe()).toBe(`Launch.\n\n${DEFAULT_PARAGRAPH}`)
   await press($, 'model-reviewer')
@@ -348,6 +358,7 @@ test('the Agent tool is described with the models in the store, even before the 
 test("a press applies to what the store holds: another window's choice made since this one started is kept", async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   // another window moves the tester after this one read the store
   world.stored[MODELS_KEY] = { shape: MODELS_SHAPE, roles: { ...DEFAULT_MODELS, tester: { model: 'opus', effort: 'medium' } } }
   await press($, 'model-explorer')
@@ -365,6 +376,7 @@ test("a press applies to what the store holds: another window's choice made sinc
 test('the Agent call runs on what another window stored, as the team paragraph says', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   world.stored[MODELS_KEY] = { shape: MODELS_SHAPE, roles: { ...DEFAULT_MODELS, implementer: { model: 'haiku', effort: 'high' } } }
   const sent = await callAgent($, world, { subagent_type: 'agent-team:implementer' })
   expect(sent.model).toBe('haiku')
@@ -375,6 +387,7 @@ test("a store that cannot be read gives the Agent call this window's choice, and
   const world = boot(on)
   on('tool.describe', (_, e) => ({ description: e.description }))
   await start($)
+  await openActions($)
   await press($, 'model-tester')
   world.onStoreGet = key => (key === MODELS_KEY ? Promise.reject(new Error('store is down')) : undefined)
   const described = await $.tool.describe({ tool: 'Agent', description: 'Launch.', provider: { plugin: 'engine', tier: 'core' } } as never)
@@ -386,6 +399,7 @@ test("a store that cannot be read gives the Agent call this window's choice, and
 test('an explicit model the pane does not offer survives the rewrite, and a fork is called as written', async ($, on) => {
   const world = boot(on)
   await start($)
+  await openActions($)
   await press($, 'model-implementer')
   const fable = await callAgent($, world, { subagent_type: 'agent-team:implementer', model: 'fable' })
   expect(fable.model).toBe('fable')
@@ -416,6 +430,7 @@ test('a role is costlier when moved up to Opus from below, or when its effort is
 test('a reviewer lowered to Opus at low says nothing of the limits', async ($, on) => {
   boot(on)
   await start($)
+  await openActions($)
   // medium → high → xhigh → max → low
   await press($, 'effort-reviewer', 4)
   const shown = await block($)

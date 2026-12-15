@@ -39,14 +39,79 @@ test('listing or showing the stash and asking for help are not git writes', () =
   expect(isGitWrite('git stash push -m wip')).toBe(true)
 })
 
-test('reading git and staging are not git writes', () => {
+test('reading git is not a git write', () => {
   expect(isGitWrite('git status')).toBe(false)
   expect(isGitWrite('git diff --stat')).toBe(false)
   expect(isGitWrite('git log --oneline -5')).toBe(false)
-  expect(isGitWrite('git add src/a.ts')).toBe(false)
   expect(isGitWrite('git show HEAD:src/a.ts')).toBe(false)
   expect(isGitWrite('ls -la')).toBe(false)
   expect(isGitWrite('')).toBe(false)
+})
+
+test('staging, pulling and removing are git writes: the team leaves its changes unstaged', () => {
+  expect(isGitWrite('git add src/a.ts')).toBe(true)
+  expect(isGitWrite('git add -A')).toBe(true)
+  expect(isGitWrite('git pull --rebase')).toBe(true)
+  expect(isGitWrite('git rm --cached a.ts')).toBe(true)
+  expect(isGitWrite('git add --help')).toBe(false)
+})
+
+test('deleting, forcing or moving a branch is a git write, listing branches is not', () => {
+  expect(isGitWrite('git branch -d feat/x')).toBe(true)
+  expect(isGitWrite('git branch -D feat/x')).toBe(true)
+  expect(isGitWrite('git branch -f main HEAD~2')).toBe(true)
+  expect(isGitWrite('git branch -M old new')).toBe(true)
+  expect(isGitWrite('git branch --delete feat/x')).toBe(true)
+  expect(isGitWrite('git branch --force main HEAD~2')).toBe(true)
+  expect(isGitWrite('git branch --move old new')).toBe(true)
+  // a force-copy overwrites a branch; pruning drops unreachable work
+  expect(isGitWrite('git branch -C feat/x main')).toBe(true)
+  expect(isGitWrite('git prune')).toBe(true)
+  expect(isGitWrite('git gc --prune=now')).toBe(true)
+  expect(isGitWrite('git gc')).toBe(false)
+  // a heredoc fed to a shell is commands, and a `<<` inside a quote that spans lines opens no heredoc
+  expect(isGitWrite("bash <<'EOF'\ngit push\nEOF")).toBe(true)
+  expect(isGitWrite('sh -s <<EOF\ngit commit -m x\nEOF')).toBe(true)
+  expect(isGitWrite('echo "a << b\nc"\ngit push')).toBe(true)
+  // a rename, and short flags run together
+  expect(isGitWrite('git branch -m old new')).toBe(true)
+  expect(isGitWrite('git branch -df feat/x')).toBe(true)
+  expect(isGitWrite('git tag -fa v1 -m "moved"')).toBe(true)
+  // a new annotated tag moves nothing; a branch copy or a verbose list is no write
+  expect(isGitWrite('git tag -a v1 -m "first"')).toBe(false)
+  expect(isGitWrite('git branch -c feat/x feat/y')).toBe(false)
+  expect(isGitWrite('git branch -vv')).toBe(false)
+  expect(isGitWrite('git branch')).toBe(false)
+  expect(isGitWrite('git branch -a')).toBe(false)
+  expect(isGitWrite('git branch --show-current')).toBe(false)
+})
+
+test('deleting or forcing a tag is a git write, listing tags is not', () => {
+  expect(isGitWrite('git tag -d v1.0.0')).toBe(true)
+  expect(isGitWrite('git tag --delete v1.0.0')).toBe(true)
+  expect(isGitWrite('git tag -f v1.0.0')).toBe(true)
+  expect(isGitWrite('git tag --force v1.0.0')).toBe(true)
+  expect(isGitWrite('git tag')).toBe(false)
+  expect(isGitWrite('git tag -l "v1.*"')).toBe(false)
+})
+
+test('removing or pruning worktrees, moving refs and expiring the reflog are git writes', () => {
+  expect(isGitWrite('git worktree remove ../wt')).toBe(true)
+  expect(isGitWrite('git worktree prune')).toBe(true)
+  expect(isGitWrite('git update-ref -d refs/heads/x')).toBe(true)
+  expect(isGitWrite('git reflog expire --expire=now --all')).toBe(true)
+  expect(isGitWrite('git reflog delete HEAD@{1}')).toBe(true)
+  expect(isGitWrite('git worktree list')).toBe(false)
+  expect(isGitWrite('git reflog')).toBe(false)
+  expect(isGitWrite('git reflog show -5')).toBe(false)
+})
+
+test('a heredoc body is text, not commands; a command after it still counts', () => {
+  expect(isGitWrite("cat > a.md <<'EOF'\ngit commit -m x\nEOF")).toBe(false)
+  expect(isGitWrite('cat > a.md <<EOF\ngit push\nEOF')).toBe(false)
+  expect(isGitWrite('cat > a.md <<-"EOF"\n\tgit reset --hard\n\tEOF')).toBe(false)
+  expect(isGitWrite("cat > a.md <<'EOF'\ngit commit -m x\nEOF\ngit push")).toBe(true)
+  expect(isGitWrite('git commit -F - <<EOF\nmessage\nEOF')).toBe(true)
 })
 
 test('global options before the subcommand do not hide it', () => {
@@ -86,7 +151,8 @@ test('a team agent is refused git writes in Bash and PowerShell, and still reads
   expect(pushed).toBe('agent-team: team agents leave their changes in the working tree; the lead proposes commits to the user.')
   expect(await denyOf($, { tool: 'PowerShell', command: 'git add a.ts; git commit -m x', agentId: 'impl-1' })).toBe(pushed)
   expect(await denyOf($, { command: 'git status', agentId: 'impl-1' })).toBeUndefined()
-  expect(await denyOf($, { command: 'git add a.ts', agentId: 'impl-1' })).toBeUndefined()
+  expect(await denyOf($, { command: 'git diff a.ts', agentId: 'impl-1' })).toBeUndefined()
+  expect(await denyOf($, { command: 'git add a.ts', agentId: 'impl-1' })).toBe(pushed)
 })
 
 test('a team agent the pane did not see start is refused git writes once its row is adopted', async ($, on) => {
