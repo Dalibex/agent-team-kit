@@ -45,8 +45,8 @@ test('the pack tool is registered at session start with a short description and 
   await openActions($)
   const tool = world.tools.find(one => one.name === 'skill_packs')
   expect(tool).toBeDefined()
-  expect((tool?.description ?? '').length).toBeLessThan(400)
-  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","delete","enable","zone","about"]')
+  expect((tool?.description ?? '').length).toBeLessThan(450)
+  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","delete","enable","zone","about","group","move"]')
 })
 
 test('the pack tool creates, lists, adds, removes, sets, renames and deletes packs in the store the pane reads', async ($, on) => {
@@ -674,6 +674,77 @@ test('an edit with a pack picked and none of its skills loaded carries one line,
   await $.turn.start({ text: 'tres', turnId: 't3' } as never)
   await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test('a conversation resumed after the app restarts keeps the skills it loaded: its edits carry no note', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('session.id', () => ({ value: 's1' }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  // the app closes: what the process held is gone; the same conversation is then resumed
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test('a conversation compacted, then resumed after a restart, does not count the skills from before the compaction', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('session.id', () => ({ value: 's1' }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await $.classic.SessionStart({ source: 'compact', session_id: 's1' } as never)
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([expect.stringContaining('editing /src/a.ts')])
+})
+
+test('the session id the resume event names wins over the one the engine reports', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  let id = 's1'
+  on('session.id', () => ({ value: id }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  // the engine still reports the conversation left, the event names the one resumed
+  id = 's2'
+  await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test('resuming another conversation does not take the skills this one loaded', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  let id = 's1'
+  on('session.id', () => ({ value: id }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  id = 's2'
+  await $.classic.SessionStart({ source: 'resume', session_id: 's2' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([expect.stringContaining('editing /src/a.ts')])
 })
 
 test('an edit says nothing when no pack is picked', async ($, on) => {

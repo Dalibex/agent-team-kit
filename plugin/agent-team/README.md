@@ -123,19 +123,9 @@ What you see:
     each role's button carries ● while one of its agents runs, `?N` while
     some ask, otherwise its runs this session. A role's sub-tab shows one
     line with its model, effort, runs, tokens and rounds, then only its rows
-    (Claude's: its turns and tokens, then its own row). **Todo** ends with
-    has three sections (Team, Team actions and
-    Timeline), each folded or unfolded with its header's arrow (all start
-    unfolded). Once a team agent has run,
-    a **Timeline** section under Team actions draws the session as text
-    lanes, Claude's first and then the last 6 team agents by their start:
-    each cell is a ━ in the lane's colour where a turn or a round of that
-    lane ran in its stretch of time and a dim ━ where none did, so the lanes
-    line up in any font, with ? after an agent that is asking. The
-    lanes span from the first team agent's first round to now, a minute at
-    least, so Claude's earlier turns fall outside, and are as wide as the pane allows (10 to 48 cells). They show
-    whether agents ran one after another or side by side. Each agent keeps
-    its current round and the 12 before it, and Claude its last 12 turns. **Team** holds the Delegate switch and the
+    (Claude's: its turns and tokens, then its own row). **Todo**
+    has two sections (Team and Team actions), each folded or unfolded with
+    its header's arrow (all start unfolded). **Team** holds the Delegate switch and the
     Models block (see The team, below). **Team actions** has one line per
     member: Claude, then the recent agents, the
     whole history of 16. A working one reads "working…" with
@@ -713,7 +703,7 @@ up to 100 characters); the rest of the call goes through. When the session's
 skill list cannot be read, a call that adds skills (`add`, `set` with
 skills, `create` with skills) is refused and says so. Only the main session may use the
 tool: a subagent's call is refused. Every other change (`create`, `rename`, `add`,
-`remove`, `set`, `zone`, `about`) goes through Claude Code's own permission prompt
+`remove`, `set`, `zone`, `about`, `group`, `move`) goes through Claude Code's own permission prompt
 and is applied only once it is allowed (the pane serves it at `tool.run`); a
 rule that denies refuses it. `list`, `enable` and `delete` need no prompt: the pane
 serves them before the permission check, and `enable` and `delete` still obey a deny
@@ -724,6 +714,24 @@ with its number of skills and of projects that pick it or give it a zone, and
 Delete and Keep. Delete runs the pane's own delete (the pack, its pick and its
 zones go); Keep drops the card. Either way your next prompt tells Claude
 which.
+
+Pack groups: once a pack is in a group, the Skills tab shows the packs under
+a heading per group, in the groups' order, and the packs with no group under
+"Other" last, with the empty slots. Inside a group the packs keep the order
+of their slots. A heading folds its packs, and the pane remembers the folded
+groups across sessions (`packGroupsFolded`). Its box picks every pack of the
+group for this project, or unpicks them all once all are picked; it shows ☑
+for all, ☐ for none and ⊟ for some. Keys 1 to 9 press the first nine packs
+shown. Groups are set with the pack tool: `group` puts a pack in a group by
+name, in any case, and makes the group at the end of the list when none has
+that name (`''` takes the pack out); `create` takes the same `group`;
+`move` puts a pack at a position among its group's packs, or a group at a
+position among the groups; `rename` with a `group` renames it. A group with
+no pack left is deleted. `list` shows the packs grouped in the pane's order.
+The groups are kept in the store under `packGroups`; packs saved before
+groups existed have none and show as before, with no heading, until a group
+is made. The text Claude reads with your prompts lists the picked packs
+without their groups.
 
 How much Claude may change packs without you is set by permission rules on
 the tool, in your `settings.json` (`delete` always asks on the card, unless a

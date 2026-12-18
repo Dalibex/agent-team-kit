@@ -5,7 +5,7 @@ import { clockParts } from './clock'
 import { t } from './i18n'
 import { contextLevelOf, levelOf, percentText, projectionOf, resetClock, roundTokens, windowName } from './usage'
 import { ASK, BRAND, branding, CARD, CONTEXT_COLOR, EASE, EASE_OUT, esc, INK, LEVEL_COLOR, LOOK, neonTint, neonWord, pixelWord, roleName, SOFT, spline, starfield, statusText, WARN, wordWidth } from './look'
-import { AFTERGLOW_MS, apiErrorAtOf, attrOf, familyOf, FRAME_HOLD_MS, isAlive, isAsking, isLoop, isRestingAt, isShellRunning, MAIN_END_MS, PULSE_MS, SHELL_DONE_MS, SETTLE_MS, SHELL_MS, SMIL_TAG, liveStretchOf, toolKindOf } from './state'
+import { AFTERGLOW_MS, apiErrorAtOf, isBuilding, attrOf, familyOf, FRAME_HOLD_MS, isAlive, isAsking, isLoop, isRestingAt, isShellRunning, MAIN_END_MS, PULSE_MS, SHELL_DONE_MS, SETTLE_MS, SHELL_MS, SMIL_TAG, liveStretchOf, toolKindOf } from './state'
 import type { ToolKind } from './state'
 
 // ---------------------------------------------------------------- figures
@@ -1349,7 +1349,7 @@ const leadLeaf = (squad: Team, at: number, isMotionOn: boolean): Leaf => {
     1,
     isMotionOn ? motionOf(start, epoch, leadTransition(squad, at, epoch, isWorking)) : undefined,
     // the hard hat and tongue: Claude is building the change itself, not a subagent
-    isInTool && toolKindOf(main.lastTool) === 'edit',
+    isInTool && isBuilding(main),
   )
   if (isMotionOn && errorAt !== undefined && at - errorAt < MAIN_END_MS) {
     // a shake: the API cut the turn short

@@ -45,8 +45,6 @@ export type AgentRow = {
   skills?: string[]
   /** Times it was woken again after it had ended (a SendMessage continuation). */
   rounds?: number
-  /** The rounds before the current one as `[start, end]`, the newest last; bounded: the timeline's lane. */
-  earlier?: [number, number][]
   /** Time worked in the rounds before the current one, in ms: a wake-up resets `startedAt`, this keeps the earlier work. */
   workedMs?: number
   /** Tokens used in the rounds before the current one: a wake-up clears `tokens`, this keeps the earlier work. */
@@ -147,10 +145,10 @@ export type MainLoop = {
   calls: number
   lastTool?: string
   lastDetail?: string
+  /** Whether its last shell command writes files, told by the command's text: it wears the hard hat as for an edit. */
+  isShellWriting?: boolean
   /** When the session opened: an idle Claude's loops and the header's epoch are timed from it. */
   openedAt?: number
-  /** Claude's finished turns as `[start, end]`, the newest last; bounded: the timeline's lane. */
-  turns?: [number, number][]
   /** When the last turn ended, whatever the reason; cleared when the next turn starts. */
   endedAt?: number
   /** Whether that turn ended with an answer: only then the drawing checks Claude off. */
@@ -324,6 +322,8 @@ declare module 'claude-code' {
       armed: string[]
       /** The pack slots, a pack or null; mirrored in `$.store`, so global. */
       packs: (Pack | null)[]
+      /** The pack groups, in the order the pane shows them; mirrored in `$.store` (`packGroups`), so global. */
+      packGroups: PackGroup[]
       /** The ids of the packs picked: every prompt offers their skills until they are unpicked. */
       armedPacks: string[]
       /** This project's pack zones, by pack id: kept in `$.store` per project (`packZones`), set with the pack tool. */
@@ -457,6 +457,16 @@ export type Pack = {
   skills: string[]
   /** What the pack is for, one line of up to PACK_ABOUT_MAX characters; absent until set. */
   about?: string
+  /** The id of the group the pane shows it under; absent, or naming a group that is gone, it shows under "Other". */
+  groupId?: string
+}
+
+/** A heading the pane shows packs under. The groups' order is their list's; a pack's place in its group is its slot's. */
+export type PackGroup = {
+  /** Stable across renames, so a pack keeps its group. */
+  id: string
+  /** Cleaned like a pack name; matched without regard to case. */
+  name: string
 }
 
 /** One project's pack zones: by pack id, the globs (relative to the project root) its skills cover. */

@@ -616,3 +616,188 @@ test('twenty-four packs stay within a narrow pane', async ($, on) => {
   for (const card of cards) expect(Number(card.props.width)).toBeLessThanOrEqual(14)
   await ui.unmount()
 })
+
+// ------------------------------------------------------------ pack groups
+
+/** Calls the model's pack tool as the main session does. */
+const packTool = ($: Engine, input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__agent-team__skill_packs', ...input } as never)
+
+/** The text a tool call answered the model with, an error's too. */
+const answered = (ran: unknown): string => {
+  const r = ran as { text?: string; deny?: string; result?: unknown }
+
+  return r.text ?? r.deny ?? (typeof r.result === 'string' ? r.result : '')
+}
+
+const pk = (id: string, name: string, groupId?: string) => ({ id, name, skills: [], ...(groupId === undefined ? {} : { groupId }) })
+
+test('group puts a pack in a group, made at the end when no group has that name; list shows the groups in order, Other last', async ($, on) => {
+  const world = boot(on, { store: { skillPacks2: [pk('a', 'A'), pk('b', 'B'), pk('c', 'C')] } })
+  await startOnPacks($)
+  expect(answered(await packTool($, { action: 'group', pack: 'B', group: '  Juegos ' }))).toContain('"Juegos"')
+  await packTool($, { action: 'group', pack: 'c', group: 'Web' })
+  // the name matches whatever its case
+  await packTool($, { action: 'group', pack: 'a', group: 'juegos' })
+  const groups = world.stored.packGroups as { id: string; name: string }[]
+  expect(groups.map(g => g.name)).toEqual(['Juegos', 'Web'])
+  expect(packsFrom(world.stored.skillPacks2).map(p => p?.groupId).slice(0, 3)).toEqual([groups[0]?.id, groups[0]?.id, groups[1]?.id])
+  expect(answered(await packTool($, { action: 'list' }))).toBe(
+    'Skill packs (3 of 24):\nGroup "Juegos":\n- id a, "A" (0): no skills\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills',
+  )
+  // out of its group, a pack shows under Other, after every group
+  await packTool($, { action: 'group', pack: 'a', group: '' })
+  expect(answered(await packTool($, { action: 'list' }))).toBe(
+    'Skill packs (3 of 24):\nGroup "Juegos":\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills\nOther (no group):\n- id a, "A" (0): no skills',
+  )
+})
+
+test('a group is deleted when its last pack leaves it, by the tool or by a delete in the pane', async ($, on) => {
+  const world = boot(on, { store: { skillPacks2: [pk('a', 'A', 'g1'), pk('b', 'B', 'g2')], packGroups: [{ id: 'g1', name: 'Uno' }, { id: 'g2', name: 'Dos' }] } })
+  await startOnPacks($)
+  await packTool($, { action: 'group', pack: 'a', group: 'Dos' })
+  expect(world.stored.packGroups).toEqual([{ id: 'g2', name: 'Dos' }])
+  await press($, 'skills-edit', 'pack-btn-0', 'pack-delete', 'pack-delete')
+  await press($, 'pack-btn-1', 'pack-delete', 'pack-delete')
+  expect(world.stored.packGroups).toEqual([])
+})
+
+test('a change that empties no group keeps every group, even ones a window on an older version left without packs', async ($, on) => {
+  // a window still on 0.10.5 rewrote the packs without their groups; the groups themselves are still stored
+  const groups = [{ id: 'g1', name: 'Uno' }, { id: 'g2', name: 'Dos' }]
+  const world = boot(on, { store: { skillPacks2: [pk('a', 'A'), pk('b', 'B')], packGroups: groups } })
+  await startOnPacks($)
+  await packTool($, { action: 'rename', pack: 'a', name: 'Alfa' })
+  expect(world.stored.packGroups).toEqual(groups)
+  await press($, 'skills-edit', 'pack-btn-2')
+  expect(world.stored.packGroups).toEqual(groups)
+})
+
+test('renaming or moving a group keeps the stored groups that have no pack', async ($, on) => {
+  const groups = [{ id: 'g1', name: 'Uno' }, { id: 'g2', name: 'Dos' }, { id: 'g3', name: 'Tres' }]
+  const world = boot(on, { store: { skillPacks2: [pk('a', 'A', 'g1'), pk('b', 'B', 'g3')], packGroups: groups } })
+  await startOnPacks($)
+  await packTool($, { action: 'rename', pack: '', group: 'Uno', name: 'One' })
+  expect(world.stored.packGroups).toEqual([{ id: 'g1', name: 'One' }, { id: 'g2', name: 'Dos' }, { id: 'g3', name: 'Tres' }])
+  await packTool($, { action: 'move', group: 'Tres', position: 1 })
+  expect((world.stored.packGroups as { id: string }[]).map(g => g.id)).toEqual(['g3', 'g1', 'g2'])
+  // a name an empty group holds is taken
+  expect(answered(await packTool($, { action: 'rename', group: 'One', name: 'dos' }))).toContain('already named')
+})
+
+test('create takes a group, made when missing; without one the pack has no group', async ($, on) => {
+  const world = boot(on, { store: { skillPacks2: [pk('a', 'A', 'g1')], packGroups: [{ id: 'g1', name: 'Juegos' }] } })
+  await startOnPacks($)
+  await packTool($, { action: 'create', name: 'Unity', group: 'JUEGOS' })
+  await packTool($, { action: 'create', name: 'Rust', group: 'Lenguajes' })
+  await packTool($, { action: 'create', name: 'Suelto' })
+  const kept = packsFrom(world.stored.skillPacks2)
+  const groups = world.stored.packGroups as { id: string; name: string }[]
+  expect(groups.map(g => g.name)).toEqual(['Juegos', 'Lenguajes'])
+  expect(kept[1]?.groupId).toBe('g1')
+  expect(kept[2]?.groupId).toBe(groups[1]?.id)
+  expect(kept[3]?.groupId).toBeUndefined()
+})
+
+test('move puts a pack at a place in its own group, the other groups’ packs keeping their slots', async ($, on) => {
+  const world = boot(on, {
+    store: {
+      skillPacks2: [pk('a', 'A', 'g1'), pk('x', 'X', 'g2'), pk('b', 'B', 'g1'), null, pk('c', 'C', 'g1'), pk('y', 'Y')],
+      packGroups: [{ id: 'g1', name: 'Uno' }, { id: 'g2', name: 'Dos' }],
+    },
+  })
+  await startOnPacks($)
+  expect(answered(await packTool($, { action: 'move', pack: 'c', position: 1 }))).toContain('Moved to 1 of 3 in group "Uno"')
+  expect(packsFrom(world.stored.skillPacks2).slice(0, 6).map(p => p?.id ?? null)).toEqual(['c', 'x', 'a', null, 'b', 'y'])
+  expect(answered(await packTool($, { action: 'move', pack: 'c', position: 4 }))).toContain('Give a position from 1 to 3.')
+  // a pack with no group moves among the packs with no group
+  expect(answered(await packTool($, { action: 'move', pack: 'y', position: 1 }))).toContain('Moved to 1 of 1')
+})
+
+test('move and rename take a group: its place in the list, its name', async ($, on) => {
+  const world = boot(on, {
+    store: {
+      skillPacks2: [pk('a', 'A', 'g1'), pk('b', 'B', 'g2'), pk('c', 'C', 'g3')],
+      packGroups: [{ id: 'g1', name: 'Uno' }, { id: 'g2', name: 'Dos' }, { id: 'g3', name: 'Tres' }],
+    },
+  })
+  await startOnPacks($)
+  await packTool($, { action: 'move', group: 'tres', position: 1 })
+  expect(world.stored.packGroups).toEqual([{ id: 'g3', name: 'Tres' }, { id: 'g1', name: 'Uno' }, { id: 'g2', name: 'Dos' }])
+  await packTool($, { action: 'rename', group: 'g1', name: '  Juegos  ' })
+  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toEqual(['Tres', 'Juegos', 'Dos'])
+  expect(answered(await packTool($, { action: 'rename', group: 'Dos', name: 'JUEGOS' }))).toContain('A group is already named "JUEGOS"')
+  expect(answered(await packTool($, { action: 'move', group: 'Nada', position: 1 }))).toContain('No group "Nada"')
+  // the packs are untouched by either
+  expect(packsFrom(world.stored.skillPacks2).slice(0, 3).map(p => p?.id)).toEqual(['a', 'b', 'c'])
+})
+
+test('old stored packs without a group load unchanged and list flat, in their order', async ($, on) => {
+  const world = boot(on, { store: { skillPacks2: [pk('b', 'B'), null, pk('a', 'A')] } })
+  await startOnPacks($)
+  expect(answered(await packTool($, { action: 'list' }))).toBe('Skill packs (2 of 24):\n- id b, "B" (0): no skills\n- id a, "A" (0): no skills')
+  expect(await labelOf($, 'pack-btn-0')).toBe('B (0)')
+  expect(await labelOf($, 'pack-btn-2')).toBe('A (0)')
+  expect(world.stored.packGroups).toBeUndefined()
+})
+
+const GROUPED = {
+  skillPacks2: [pk('a', 'A', 'g2'), pk('b', 'B'), pk('c', 'C', 'g1'), pk('d', 'D', 'g2')],
+  packGroups: [{ id: 'g1', name: 'Juegos' }, { id: 'g2', name: 'Web' }],
+}
+
+/** The Buttons' keys of a drawing, in the order drawn, of those that start with `prefix`. */
+const keysOf = async ($: Engine, prefix: string): Promise<string[]> => {
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const found = await ui.findAll({ type: 'Button' })
+  await ui.unmount()
+
+  return found.map(b => String(b.key)).filter(k => k.startsWith(prefix))
+}
+
+test('the pane shows the packs under their groups, in order, with Other last and the empty slots there', async ($, on) => {
+  boot(on, { store: GROUPED })
+  await startOnPacks($)
+  expect(await keysOf($, 'pack-group-fold-')).toEqual(['pack-group-fold-g1', 'pack-group-fold-g2', 'pack-group-fold-other'])
+  expect(await labelOf($, 'pack-group-fold-g1')).toBe('Juegos')
+  expect(await labelOf($, 'pack-group-fold-other')).toBe('Otros')
+  const order = (await keysOf($, 'pack-btn-')).slice(0, 5)
+  expect(order).toEqual(['pack-btn-2', 'pack-btn-0', 'pack-btn-3', 'pack-btn-1', 'pack-btn-4'])
+  // keys 1 to 9 follow the order shown
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Button', key: 'pack-btn-2' }))?.props.hotkey).toBe('1')
+  expect((await ui.find({ type: 'Button', key: 'pack-btn-1' }))?.props.hotkey).toBe('4')
+  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(20)
+  await ui.unmount()
+})
+
+test('a group folds from its heading, and stays folded in the next session', async ($, on) => {
+  const world = boot(on, { store: GROUPED })
+  await startOnPacks($)
+  await press($, 'pack-group-fold-g2')
+  expect(await labelOf($, 'pack-btn-0')).toBeUndefined()
+  expect(await labelOf($, 'pack-btn-3')).toBeUndefined()
+  expect(await labelOf($, 'pack-btn-2')).toBe('C (0)')
+  expect(world.stored.packGroupsFolded).toEqual(['fold-group-g2'])
+  // a new session finds it folded
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  expect(await labelOf($, 'pack-btn-0')).toBeUndefined()
+  await press($, 'pack-group-fold-g2')
+  expect(await labelOf($, 'pack-btn-0')).toBe('A (0)')
+  expect(world.stored.packGroupsFolded).toEqual([])
+})
+
+test('a group’s box picks all its packs, unpicks them all once all are picked, and shows a mix', async ($, on) => {
+  const world = boot(on, { store: GROUPED })
+  await startOnPacks($)
+  expect(await labelOf($, 'pack-group-pick-g2')).toBe('☐')
+  await press($, 'pack-btn-0')
+  expect(await labelOf($, 'pack-group-pick-g2')).toBe('⊟')
+  await press($, 'pack-group-pick-g2')
+  expect(await labelOf($, 'pack-group-pick-g2')).toBe('☑')
+  expect(armedBookFrom(world.stored.armedByProject)['/work']?.packs).toEqual(['a', 'd'])
+  // the other groups are left as they were
+  expect(await labelOf($, 'pack-group-pick-g1')).toBe('☐')
+  await press($, 'pack-group-pick-g2')
+  expect(await labelOf($, 'pack-group-pick-g2')).toBe('☐')
+  expect(armedBookFrom(world.stored.armedByProject)).toEqual({})
+})

@@ -6,6 +6,46 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pack groups. The Skills tab shows the packs under foldable group headings,
+  "Other" last, and each heading's box picks or unpicks all of its packs for
+  the project. Claude sets them with the pack tool's new `group` and `move`
+  actions, `rename` with a group, and `create` with a group. Packs saved
+  before have no group and show as before.
+- Claude wears the hard hat while a Bash or PowerShell command of its own
+  writes files too (a redirection into a file, `tee`, `sed -i`, `cp`, `mv`,
+  `rm`, `mkdir`, `Set-Content`, `Out-File` and the like), not only with Edit
+  and Write. It is told by the command's text, so quoted text, heredoc bodies
+  (a commit message, a script) and output sent to `/dev/null` or `$null` do
+  not count.
+- The Team actions header counts the agents working and the agents in all
+  ("· 2 working · 9"), so the count shows with the section folded.
+
+### Changed
+
+- The team rules close two gaps that led Claude to hand a single change to
+  an implementer: a piece counts as parallel only while another part of the
+  change is built at the same time, and a short context calls for a handover,
+  not a delegated edit. The Models paragraph now applies once Claude has
+  decided to delegate, and says an Opus implementer costs what Claude does.
+  The 0.10.5 text is still recognised, so its blocks update without a
+  warning.
+
+### Fixed
+
+- A conversation resumed after the app restarts no longer gets the "none of
+  the picked packs' skills loaded" note on its first edit: the skills each
+  conversation loaded are kept by its session id (the last 20) and read back
+  when it is resumed.
+- With measuring on, a session that ends without a turn or any tokens, such
+  as an old session reopened and closed again, no longer writes an empty line
+  to `ledger.jsonl` that skews `/agent-team ledger`.
+
+### Removed
+
+- The Team tab's Timeline section is gone.
+
 ## [0.10.5] - 2026-12-15
 
 ### Changed

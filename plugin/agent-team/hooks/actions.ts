@@ -35,6 +35,8 @@ import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
 import { checkLightAfter, MEASURE_KEY, NO_CHECKS, reviewLines, roleModelRows } from './state'
+import { GROUP_FOLD_PREFIX, groupsKept, NO_PACK_GROUPS, PACK_FOLDS_KEY, PACK_GROUPS_KEY, packGroupsFrom } from './state'
+import type { PackGroup } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -51,6 +53,7 @@ const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOIC
 const picker = atom({ plugin: 'agent-team', key: 'picker' } as const, NO_PICKER)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
+const packGroups = atom({ plugin: 'agent-team', key: 'packGroups' } as const, NO_PACK_GROUPS)
 const zones = atom({ plugin: 'agent-team', key: 'zones' } as const, NO_ZONES)
 const project = atom({ plugin: 'agent-team', key: 'project' } as const, '')
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
@@ -767,6 +770,9 @@ export async function readPacks($: EngineInterface): Promise<(Pack | null)[] | u
 // each reads the store after the last one wrote it. A module variable: a reload starts it over, harmlessly.
 let packQueue: Promise<void> = Promise.resolve()
 
+/** The packs and their groups, changed together. */
+type Shelf = { list: (Pack | null)[]; groups: PackGroup[] }
+
 /**
  * Applies one change to the packs over what the store holds now, not over
  * this session's copy, so a pack another window made or changed meanwhile is
@@ -775,6 +781,11 @@ let packQueue: Promise<void> = Promise.resolve()
  * and the answer is false.
  */
 function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
+  return changeShelf($, shelf => ({ list: change(shelf.list), groups: shelf.groups }))
+}
+
+/** A change to the packs and their groups at once, queued with the pack changes; a group left with no pack goes. */
+function changeShelf($: EngineInterface, change: (shelf: Shelf) => Shelf): Promise<boolean> {
   const done = packQueue.then(() => applyPacks($, change))
   packQueue = done.then(
     () => undefined,
@@ -784,14 +795,25 @@ function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pac
   return done
 }
 
-async function applyPacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
+async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): Promise<boolean> {
   const stored = await readPacks($).then(
     list => ({ isRead: true, list }),
     () => ({ isRead: false, list: undefined }),
   )
-  const next = change(stored.list ?? (await read($, packs)))
+  const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
+    value => (value === undefined ? undefined : packGroupsFrom(value)),
+    () => undefined,
+  )
+  const before = storedGroups ?? (await read($, packGroups))
+  const was = stored.list ?? (await read($, packs))
+  const changed = change({ list: was, groups: before })
+  const next = changed.list
+  const nextGroups = groupsKept(was, next, changed.groups)
   if (stored.isRead && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
+  // The groups are written beside the packs: a pack left pointing at no group would show under Other.
+  if (stored.isRead && JSON.stringify(nextGroups) !== JSON.stringify(before) && !(await $.store.set(PACK_GROUPS_KEY, nextGroups).then(() => true, () => false))) return false
   await update($, packs, () => next)
+  await update($, packGroups, () => nextGroups)
 
   return true
 }
@@ -837,6 +859,34 @@ export async function turnPackPage($: EngineInterface, page: number): Promise<vo
 export async function togglePack($: EngineInterface, id: string): Promise<void> {
   await update($, armedPacks, list => (list.includes(id) ? list.filter(one => one !== id) : [...list, id]))
   await quietly(saveArmed($))
+}
+
+/**
+ * A group's box: when every pack in `ids` is picked, unpicks them all;
+ * otherwise picks the ones that are not. The project keeps the choice.
+ */
+export async function toggleGroupPicks($: EngineInterface, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return
+  await update($, armedPacks, list => (ids.every(id => list.includes(id)) ? list.filter(one => !ids.includes(one)) : [...list, ...ids.filter(id => !list.includes(id))]))
+  await quietly(saveArmed($))
+}
+
+/** Folds or unfolds a pack group's heading (`fold` from packGroupFold); the folds are kept in the store, like the sub-tabs. */
+export async function toggleGroupFold($: EngineInterface, fold: string): Promise<void> {
+  await update($, expanded, list => (list.includes(fold) ? list.filter(one => one !== fold) : [...list, fold]))
+  const folded = (await read($, expanded)).filter(one => one.startsWith(GROUP_FOLD_PREFIX))
+  await quietly($.store.set(PACK_FOLDS_KEY, folded))
+}
+
+/** Reads the pack groups and the folded ones at the start; a store that cannot be read leaves the session's copies. */
+export async function loadPackGroups($: EngineInterface): Promise<void> {
+  const groups = await $.store.get(PACK_GROUPS_KEY).then(packGroupsFrom, () => undefined)
+  if (groups !== undefined) await update($, packGroups, () => groups)
+  const stored = await $.store.get(PACK_FOLDS_KEY).then(
+    value => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string' && one.startsWith(GROUP_FOLD_PREFIX)) : []),
+    () => undefined,
+  )
+  if (stored !== undefined && stored.length > 0) await update($, expanded, list => [...list.filter(one => !stored.includes(one)), ...stored])
 }
 
 /** Deletes a pack on the second press: the first one only asks. Its pick goes with it. */
@@ -948,7 +998,11 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   if (input.action === 'delete') return requestPackDelete($, input).then(asked => ({ text: asked.text, isError: asked.isError === true }))
   if (input.action === 'list') {
     const stored = await readPacks($).catch(() => undefined)
-    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)))
+    const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
+      value => (value === undefined ? undefined : packGroupsFrom(value)),
+      () => undefined,
+    )
+    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)), storedGroups ?? (await read($, packGroups)))
     // The plugins that are off here go with the list, so a fit can be asked for with enable.
     if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
     const off = (await read($, plugins)).off
@@ -962,10 +1016,10 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   }
   // Set inside the change, which runs over what the store holds then.
   const made: { outcome?: PackToolOutcome } = {}
-  const isSaved = await changePacks($, list => {
-    made.outcome = packToolOn(list, input, installed, id)
+  const isSaved = await changeShelf($, shelf => {
+    made.outcome = packToolOn(shelf.list, input, installed, id, NO_ZONES, shelf.groups)
 
-    return made.outcome.list
+    return { list: made.outcome.list, groups: made.outcome.groups }
   })
   const outcome = made.outcome
   if (outcome === undefined) return { text: 'The packs could not be read.', isError: true }

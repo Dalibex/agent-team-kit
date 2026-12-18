@@ -1,6 +1,6 @@
 // The pane's state (atoms and store keys), its limits and timings, and the pure logic over the team.
 
-import type { AgentRow, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
+import type { AgentRow, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, PackGroup, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
 import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, ProjectSub, Proposal, SubTabs, TeamSub } from '../types'
 import type { LoadedSkills, ProjectLocal, RoleModelRow, ScopedPlugin } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
@@ -47,6 +47,10 @@ export const SLOT_COUNT = 8
 export const PACKS_KEY = 'skillPacks2'
 /** Where 0.9.3 and before kept the packs, padded with empty slots: read once to fill PACKS_KEY, never written again. */
 export const OLD_PACKS_KEY = 'skillPacks'
+/** Kept in `$.store`, global like the packs: the pack groups, in the order the pane shows them. */
+export const PACK_GROUPS_KEY = 'packGroups'
+/** Kept in `$.store`, like the sub-tabs: the `expanded` ids of the pack groups folded in the pane. */
+export const PACK_FOLDS_KEY = 'packGroupsFolded'
 export const PACK_COUNT = 24
 /** Most skills a pack keeps; its list is kept compact, with no empty slots. */
 export const PACK_SIZE = 99
@@ -81,6 +85,7 @@ export const GIT_SHAPE = 'git-2'
 export const NO_IDS: string[] = []
 export const NO_SLOTS: (string | null)[] = Array.from({ length: SLOT_COUNT }, () => null)
 export const NO_PACKS: (Pack | null)[] = Array.from({ length: PACK_COUNT }, () => null)
+export const NO_PACK_GROUPS: PackGroup[] = []
 export const NO_CHOICES: SkillChoice[] = []
 export const NO_PICKER: SlotPicker | null = null
 export const NO_UPDATE: UpdateNotice | null = null
@@ -139,8 +144,6 @@ export const JOB_ROWS = 12
 export const TAIL_MS = 2000
 /** An output file past this size is not read: one read copies it whole, every two seconds. */
 export const TAIL_MAX_BYTES = 512 * 1024
-/** How often GitHub is asked again while a check or a run is still going. */
-export const CI_POLL_MS = 2 * 60 * 1000
 /** A finished main turn reads git again (locally) at most this often. */
 export const GIT_LOCAL_MS = 15 * 1000
 /** Shell commands that touch git or GitHub: the card is read again shortly after. */
@@ -597,13 +600,49 @@ export const toolKindOf = (tool: string | undefined): ToolKind => {
   }
 }
 
+/** The words that start a shell command writing files, in bash or PowerShell, at the head of a command or after xargs. */
+const SHELL_WRITE_WORDS =
+  /(?:^|[;&|(\n{])\s*(?:sudo\s+)?(?:xargs(?:\s+-\S+)*\s+)?(?:tee|cp|mv|rm|rmdir|mkdir|touch|ln|truncate|sed(?:\s+-\S+)*?\s+(?:-i\S*|--in-place)|set-content|add-content|out-file|new-item|remove-item|copy-item|move-item|rename-item)(?=\s|$)/i
+/** `find` deleting what it finds. */
+const SHELL_FIND_DELETE = /(?:^|[;&|(\n{])\s*find\b[^;&|\n]*\s-delete\b/
+/** A redirection into a file: `>`, `>>` or `&>`, with or without a stream number, not into another stream nor an arrow. */
+const SHELL_REDIRECT = /(?:&>>?|(?:^|[^<>&=\-])\d?>{1,2}(?!&))\s*([^\s;&|)]+)/g
+/** Where a redirection writes nothing. */
+const SHELL_NOWHERE = new Set(['/dev/null', '/dev/stderr', '/dev/stdout', '$null', 'nul'])
+/** A heredoc's body, up to its closing word; its first line (`<<EOF`, maybe `> file`) stays. */
+const SHELL_HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g
+
+/**
+ * Whether a shell command writes files, told by its text: a redirection into a
+ * file, or a command that copies, moves, deletes, creates or edits in place.
+ * Heredoc bodies, quoted text and `(( ))` arithmetic are left out, so a commit
+ * message or a script read from a heredoc reads nothing as a write. It only
+ * picks the hard hat in the drawing, so a miss costs a picture, not a result.
+ */
+export const isShellWrite = (command: string): boolean => {
+  const bare = command
+    .replace(SHELL_HEREDOC, '<<$2$3')
+    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
+    .replace(/\(\([\s\S]*?\)\)/g, '')
+  if (SHELL_WRITE_WORDS.test(bare) || SHELL_FIND_DELETE.test(bare)) return true
+
+  return [...bare.matchAll(SHELL_REDIRECT)].some(([, target]) => !SHELL_NOWHERE.has((target ?? '').toLowerCase()))
+}
+
+/** Whether Claude is building the change itself: its last tool edits files, or is a shell command that writes them. */
+export const isBuilding = (m: Pick<MainLoop, 'lastTool' | 'isShellWriting'>): boolean =>
+  toolKindOf(m.lastTool) === 'edit' || (toolKindOf(m.lastTool) === 'shell' && m.isShellWriting === true)
+
 /**
  * Claude's loop after one of its tool calls, `toolSince` stamped when the call
  * changed its picture: the first tool of the turn, another kind of tool, or
  * its reading crossing the limit. Calls that change nothing keep the stamp.
  */
 export const stampTool = (before: MainLoop, after: MainLoop, at: number): MainLoop =>
-  before.lastTool === undefined || toolKindOf(before.lastTool) !== toolKindOf(after.lastTool) || isOverReading(before) !== isOverReading(after)
+  before.lastTool === undefined ||
+  toolKindOf(before.lastTool) !== toolKindOf(after.lastTool) ||
+  isOverReading(before) !== isOverReading(after) ||
+  isBuilding(before) !== isBuilding(after)
     ? { ...after, toolSince: at }
     : after
 
@@ -716,7 +755,6 @@ export const endRow = (
       continued: (row.continued ?? 0) + 1,
       newStep: undefined,
       workedMs: workedOf(row, row.endedAt ?? end.endedAt),
-      earlier: withSpan(row.earlier, row.startedAt, row.endedAt ?? end.endedAt),
       spent: plusTokens(row.spent, row.tokens),
     }
 
@@ -1388,6 +1426,34 @@ export const SKILLS_SEEN = 12
 /** The main session's loaded skills with one more, the whole conversation's: each name once, the newest last. */
 export const withLoaded = (list: readonly string[] | undefined, name: string): string[] => [...(list ?? []).filter(one => one !== name), name]
 
+/** The store key of the skills each main conversation loaded, so a conversation resumed in a new process keeps them. */
+export const LOADED_KEY = 'loadedSkills'
+/** How many conversations the book keeps, the latest written. */
+export const LOADED_KEPT = 20
+
+/** The skills each conversation loaded, by session id, with when they were last written. */
+export type LoadedBook = Record<string, { at: number; skills: string[] }>
+
+/** A stored book read back: entries that are not a time and a list of names are dropped. */
+export const loadedBookFrom = (value: unknown): LoadedBook => {
+  if (typeof value !== 'object' || value === null) return {}
+  const book: LoadedBook = {}
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+    const { at, skills } = (entry ?? {}) as { at?: unknown; skills?: unknown }
+    if (typeof at === 'number' && Array.isArray(skills)) book[id] = { at, skills: skills.filter((n): n is string => typeof n === 'string') }
+  }
+
+  return book
+}
+
+/** The book with one conversation's skills written: the oldest entries past LOADED_KEPT fall off. */
+export const withLoadedBook = (book: LoadedBook, id: string, skills: readonly string[], at: number): LoadedBook =>
+  Object.fromEntries(
+    Object.entries({ ...book, [id]: { at, skills: [...skills] } })
+      .sort(([, x], [, y]) => y.at - x.at)
+      .slice(0, LOADED_KEPT),
+  )
+
 /** A list of loaded skills with one more: each name once, the newest last. */
 export const withSkill = (list: readonly string[] | undefined, name: string): string[] =>
   [...(list ?? []).filter(one => one !== name), name].slice(-SKILLS_SEEN)
@@ -1561,14 +1627,65 @@ export const packsFrom = (value: unknown): (Pack | null)[] =>
     const listed = Array.isArray(fields.skills) ? (fields.skills as unknown[]) : []
 
     const about = typeof fields.about === 'string' ? cleanPackAbout(fields.about) : ''
+    const groupId = typeof fields.groupId === 'string' ? fields.groupId : ''
 
     return {
       id: fields.id,
       name: typeof fields.name === 'string' ? cleanPackName(fields.name) : '',
       skills: [...new Set(listed.flatMap(name => (typeof name === 'string' && name.trim() !== '' ? [name.trim()] : [])))].slice(0, PACK_SIZE),
       ...(about === '' ? {} : { about }),
+      ...(groupId === '' ? {} : { groupId }),
     }
   })
+
+/** The pack groups read back from the store, whatever it held: each with an id and a clean name, an id once, at most PACK_COUNT. */
+export const packGroupsFrom = (value: unknown): PackGroup[] => {
+  const kept: PackGroup[] = []
+  for (const one of Array.isArray(value) ? (value as unknown[]) : []) {
+    if (one === null || typeof one !== 'object') continue
+    const fields = one as Record<string, unknown>
+    const name = typeof fields.name === 'string' ? cleanPackName(fields.name) : ''
+    if (typeof fields.id !== 'string' || fields.id === '' || name === '' || kept.some(g => g.id === fields.id)) continue
+    kept.push({ id: fields.id, name })
+  }
+
+  return kept.slice(0, PACK_COUNT)
+}
+
+/** The groups some pack is in. */
+export const groupsInUse = (list: readonly (Pack | null)[], groups: readonly PackGroup[]): PackGroup[] =>
+  groups.filter(g => list.some(p => p?.groupId === g.id))
+
+/**
+ * The groups after a change: a group goes only when this change took its last
+ * pack out. One already without packs stays (a window on an older version may
+ * have written the packs without their groups), and the pane hides it.
+ */
+export const groupsKept = (before: readonly (Pack | null)[], after: readonly (Pack | null)[], groups: readonly PackGroup[]): PackGroup[] =>
+  groups.filter(g => !before.some(p => p?.groupId === g.id) || after.some(p => p?.groupId === g.id))
+
+/** One heading of the packs as the pane and the tool's list show them: a group, or null for the packs with none ("Other"). */
+export type PackShelf = { group: PackGroup | null; packs: { pack: Pack; slot: number }[] }
+
+/**
+ * The packs under their groups: the groups in their list's order, each pack in
+ * its slot's order, then the packs with no group or a group that is gone. A
+ * group with no packs is left out, and so is "Other" when it has none.
+ */
+export const packShelves = (list: readonly (Pack | null)[], groups: readonly PackGroup[]): PackShelf[] => {
+  const held = list.flatMap((pack, slot) => (pack === null ? [] : [{ pack, slot }]))
+  const known = new Set(groups.map(g => g.id))
+  const shelves: PackShelf[] = groups.map(group => ({ group, packs: held.filter(one => one.pack.groupId === group.id) }))
+  const other = held.filter(one => one.pack.groupId === undefined || !known.has(one.pack.groupId))
+
+  return [...shelves, { group: null, packs: other }].filter(shelf => shelf.packs.length > 0)
+}
+
+/** What every pack group's `expanded` id starts with. */
+export const GROUP_FOLD_PREFIX = 'fold-group-'
+
+/** The `expanded` id of a pack group's heading, or of "Other" (null): an id means folded. */
+export const packGroupFold = (groupId: string | null): string => `${GROUP_FOLD_PREFIX}${groupId ?? 'other'}`
 
 /**
  * A pack's skills with one changed, by name, not by position: the list may
@@ -1590,23 +1707,29 @@ export const SKILL_NAME = /^[\w.:-]{1,100}$/
 
 /** The tool the model manages the packs with, as it calls it: `mcp__agent-team__skill_packs`. */
 export const PACK_TOOL = 'skill_packs'
-export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'delete', 'enable', 'zone', 'about'] as const
+export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'delete', 'enable', 'zone', 'about', 'group', 'move'] as const
 
 /** The pack tool's description and schema: short, the model reads them. */
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
-    'Skill packs. Actions: list; create {name, skills?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
+    'Skill packs. Actions: list; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
     'delete {pack}: asks the person in the pane; enable {plugin, scope?}: asks to turn on a plugin; ' +
     'zone {pack, globs}: root globs (* and ? in a segment, ** across); [] clears. ' +
     `about {pack, text}: one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
+    'group {pack, group}; move {pack, position}. ' +
     `Pack: id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
   inputSchema: {
     type: 'object',
     properties: {
       action: { type: 'string', enum: [...PACK_TOOL_ACTIONS] },
       pack: { type: 'string', description: 'The pack: its id or exact name.' },
-      name: { type: 'string', description: `A pack name, up to ${PACK_NAME_MAX} characters.` },
+      group: {
+        type: 'string',
+        description: `A group, by id or by name in any case. For group: a new name (up to ${PACK_NAME_MAX}) makes it, last; '' takes the pack out; a group left empty goes. For rename and move: a group instead of a pack.`,
+      },
+      position: { type: 'integer', minimum: 1, description: "For move: the place from 1, among the packs of the pack's group or among the groups." },
+      name: { type: 'string', description: `A pack or group name, up to ${PACK_NAME_MAX} characters.` },
       skills: { type: 'array', items: { type: 'string' }, description: 'Skill names, exactly as the Skill tool takes them.' },
       plugin: { type: 'string', description: 'For enable: the plugin as name@marketplace, as list shows the ones that are off.' },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
@@ -1617,8 +1740,8 @@ export const PACK_TOOL_SPEC = {
   },
 }
 
-/** What a pack tool call did: the packs after it, its answer, and the pack it deleted, if any. */
-export type PackToolOutcome = { list: (Pack | null)[]; text: string; isError?: true; deleted?: string }
+/** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
+export type PackToolOutcome = { list: (Pack | null)[]; groups: PackGroup[]; text: string; isError?: true; deleted?: string }
 
 /** A pack as the tool lists it: id, name, count and skills, and its zone in this project when it has one. */
 const packLine = (p: Pack, zone: readonly string[] = []): string =>
@@ -1630,7 +1753,8 @@ const packLine = (p: Pack, zone: readonly string[] = []): string =>
  * One pack tool call applied to the packs: pure, so it runs over what the
  * store holds now, as the pane's own changes do. Skills the session does not
  * have (once its list is known), already held or past the limit are left out
- * and named; the rest of the call goes through.
+ * and named; the rest of the call goes through. A group made by the call
+ * takes `newId` with `group-` for its `pack-`; a group left with no pack goes.
  */
 export const packToolOn = (
   list: readonly (Pack | null)[],
@@ -1638,12 +1762,65 @@ export const packToolOn = (
   installed: readonly SkillChoice[],
   newId: string,
   zones: PackZones = NO_ZONES,
+  groups: readonly PackGroup[] = NO_PACK_GROUPS,
 ): PackToolOutcome => {
-  const fail = (text: string): PackToolOutcome => ({ list: [...list], text, isError: true })
+  const fail = (text: string): PackToolOutcome => ({ list: [...list], groups: [...groups], text, isError: true })
   const action = input.action
   const held = list.filter((p): p is Pack => p !== null)
   if (action === 'list') {
-    return { list: [...list], text: held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}):`, ...held.map(p => packLine(p, zones[p.id]))].join('\n') }
+    // The pane's order: the groups, then Other; with no group at all, the plain list.
+    const shelves = packShelves(list, groups)
+    const isGrouped = shelves.some(shelf => shelf.group !== null)
+    const lines = shelves.flatMap(shelf => [
+      ...(isGrouped ? [shelf.group === null ? 'Other (no group):' : `Group "${shelf.group.name}":`] : []),
+      ...shelf.packs.map(({ pack }) => packLine(pack, zones[pack.id])),
+    ])
+
+    return { list: [...list], groups: [...groups], text: held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}):`, ...lines].join('\n') }
+  }
+  /** A group by id or by name, whatever its case. */
+  const findGroup = (ref: string): PackGroup | undefined => {
+    const key = cleanPackName(ref).toLowerCase()
+
+    return groups.find(g => g.id === ref.trim()) ?? groups.find(g => g.name.toLowerCase() === key)
+  }
+  /** Where a typed group puts a pack: none for '', the group with that name, or a new one at the end. */
+  const groupFor = (typed: string): { group?: PackGroup; groups: PackGroup[]; notes: string[] } => {
+    const name = cleanPackName(typed)
+    if (name === '') return { groups: [...groups], notes: [] }
+    const found = findGroup(typed)
+    if (found !== undefined) return { group: found, groups: [...groups], notes: [] }
+    const made = { id: newId.replace(/^pack-/, 'group-'), name }
+
+    return { group: made, groups: [...groups, made], notes: [`Group "${name}" made, last.`] }
+  }
+  /** A move's place, from 1 to `count`, or why it is not one. */
+  const positionOk = (count: number): number | PackToolOutcome => {
+    const at = input.position
+    if (typeof at !== 'number' || !Number.isInteger(at) || at < 1 || at > count) return fail(`Give a position from 1 to ${count}.`)
+
+    return at
+  }
+  if (typeof input.group === 'string' && (input.pack === undefined || input.pack === '') && (action === 'rename' || action === 'move')) {
+    const inUse = groupsInUse(list, groups)
+    const group = findGroup(input.group)
+    if (group === undefined || !inUse.includes(group)) return fail(`No group "${input.group.trim()}".`)
+    if (action === 'rename') {
+      const name = typeof input.name === 'string' ? cleanPackName(input.name) : ''
+      if (name === '') return fail('Give the group a name.')
+      if (groups.some(g => g.id !== group.id && g.name.toLowerCase() === name.toLowerCase())) return fail(`A group is already named "${name}".`)
+
+      // Every stored group stays, those with no pack too (see groupsKept).
+      return { list: [...list], groups: groups.map(g => (g.id === group.id ? { ...g, name } : g)), text: `Renamed group "${group.name}" to "${name}".` }
+    }
+    const at = positionOk(inUse.length)
+    if (typeof at !== 'number') return at
+    const moved = inUse.filter(g => g.id !== group.id)
+    moved.splice(at - 1, 0, group)
+    // The place counts among the groups shown; the stored ones with no pack keep a place after them.
+    const kept = [...moved, ...groups.filter(g => !inUse.includes(g))]
+
+    return { list: [...list], groups: kept, text: `Moved group "${group.name}" to ${at} of ${moved.length}: ${moved.map(g => `"${g.name}"`).join(', ')}.` }
   }
   const given = Array.isArray(input.skills) ? [...new Set(input.skills.map(n => (typeof n === 'string' ? n.trim() : String(n))))] : []
   const badNames = given.filter(n => !SKILL_NAME.test(n))
@@ -1685,10 +1862,11 @@ export const packToolOn = (
       ],
     }
   }
-  const done = (next: (Pack | null)[], pack: Pack, verb: string, notes: string[], deleted?: string): PackToolOutcome => ({
+  const done = (next: (Pack | null)[], pack: Pack, verb: string, notes: string[], more: { deleted?: string; groups?: PackGroup[] } = {}): PackToolOutcome => ({
     list: next,
+    groups: groupsKept(list, next, more.groups ?? groups),
     text: [`${verb}:`, packLine(pack), ...notes].join('\n'),
-    ...(deleted === undefined ? {} : { deleted }),
+    ...(more.deleted === undefined ? {} : { deleted: more.deleted }),
   })
 
   if (action === 'create') {
@@ -1698,9 +1876,10 @@ export const packToolOn = (
     if (free < 0) return fail(`All ${PACK_COUNT} pack slots are taken: delete one first.`)
     if (given.length > 0 && installed.length === 0) return unlisted()
     const { skills, extra } = filled([], usable)
-    const made: Pack = { id: newId, name, skills }
+    const placed = groupFor(typeof input.group === 'string' ? input.group : '')
+    const made: Pack = { id: newId, name, skills, ...(placed.group === undefined ? {} : { groupId: placed.group.id }) }
 
-    return done(list.map((p, i) => (i === free ? made : p)), made, 'Created', leftOut(extra))
+    return done(list.map((p, i) => (i === free ? made : p)), made, 'Created', [...leftOut(extra), ...placed.notes], { groups: placed.groups })
   }
   if (!(PACK_TOOL_ACTIONS as readonly unknown[]).includes(action)) return fail(`Unknown action; use one of: ${PACK_TOOL_ACTIONS.join(', ')}.`)
   const ref = typeof input.pack === 'string' ? input.pack.trim() : ''
@@ -1710,7 +1889,31 @@ export const packToolOn = (
   if (pack === undefined) return fail(byName.length > 1 ? `Several packs are named "${ref}": use its id.` : `No pack "${ref}".`)
   const replaced = (changed: Pack): (Pack | null)[] => list.map(p => (p?.id === pack.id ? changed : p))
 
-  if (action === 'delete') return done(list.map(p => (p?.id === pack.id ? null : p)), pack, 'Deleted', [], pack.id)
+  if (action === 'delete') return done(list.map(p => (p?.id === pack.id ? null : p)), pack, 'Deleted', [], { deleted: pack.id })
+  if (action === 'group') {
+    if (typeof input.group !== 'string') return fail("Give the group: its name, or '' to take the pack out of its group.")
+    const placed = groupFor(input.group)
+    const { groupId: _gone, ...bare } = pack
+    const changed: Pack = placed.group === undefined ? bare : { ...bare, groupId: placed.group.id }
+
+    return done(replaced(changed), changed, placed.group === undefined ? 'Out of its group' : `In group "${placed.group.name}"`, placed.notes, { groups: placed.groups })
+  }
+  if (action === 'move') {
+    // Its group's packs keep their slots among them: only their order there changes.
+    const shelf = packShelves(list, groups).find(one => one.packs.some(({ pack: p }) => p.id === pack.id))
+    if (shelf === undefined) return fail(`No pack "${ref}".`)
+    const at = positionOk(shelf.packs.length)
+    if (typeof at !== 'number') return at
+    const order = shelf.packs.map(one => one.pack).filter(p => p.id !== pack.id)
+    order.splice(at - 1, 0, pack)
+    const next = [...list]
+    shelf.packs.forEach(({ slot }, k) => {
+      next[slot] = order[k] ?? null
+    })
+    const where = shelf.group === null ? 'the packs with no group' : `group "${shelf.group.name}"`
+
+    return done(next, pack, `Moved to ${at} of ${order.length} in ${where}`, [])
+  }
   if (action === 'rename') {
     const name = nameOk(input.name, pack.id)
     if (typeof name !== 'string') return name
@@ -2773,90 +2976,6 @@ export const plusTokens = (a: Tokens | undefined, b: Tokens | undefined): Tokens
 /** What a row worked in all its rounds, up to its end or `at`. */
 export const workedOf = (a: AgentRow, at: number): number => (a.workedMs ?? 0) + Math.max(0, (a.endedAt ?? at) - a.startedAt)
 
-/** Spans a lane keeps: enough for a session's shape, bounded state. */
-const SPANS_MAX = 12
-
-/** Spans with one more, the newest last and the oldest dropped past SPANS_MAX. */
-export const withSpan = (spans: readonly [number, number][] | undefined, start: number, end: number): [number, number][] =>
-  [...(spans ?? []), [start, end] as [number, number]].slice(-SPANS_MAX)
-
-/** Team agents the timeline shows, the latest started: the rest scroll off with the rows. */
-const LANES_MAX = 6
-/** The shortest stretch the timeline spans: a quick session still reads as one. */
-const LANES_MIN_MS = 60_000
-
-export type Lane = { key: string; role: Role; cells: string; isAsking: boolean; busyMs: number }
-
-/** The time `spans` cover between `from` and `to`, each moment counted once. */
-const coveredMs = (spans: readonly [number, number][], from: number, to: number): number => {
-  const clipped = spans
-    .map(([start, end]) => [Math.max(start, from), Math.min(end, to)] as [number, number])
-    .filter(([start, end]) => end > start)
-    .sort((a, b) => a[0] - b[0])
-  let total = 0
-  let reach = from
-  for (const [start, end] of clipped) {
-    if (end <= reach) continue
-    total += end - Math.max(start, reach)
-    reach = end
-  }
-
-  return total
-}
-
-/**
- * The session's shape as lanes of `cells` characters, Claude's first, then the
- * last team agents by their start: a cell is `█` where a turn or a round of the
- * lane ran in its stretch of time, `·` where none did. The stretch runs from the
- * first team agent's first span to `at`, a minute at least: Claude's turns before
- * it fall outside, so a long session does not squeeze the team's work into a few
- * cells. Undefined until a team agent ran: the timeline is for seeing agents in
- * series or side by side. Each lane carries its working time inside the stretch,
- * and `parallel` counts the team runs that overlapped another, out of `runs`.
- */
-export const timelineOf = (
-  squad: Team,
-  at: number,
-  cells: number,
-): { from: number; to: number; lanes: Lane[]; parallel: number; runs: number } | undefined => {
-  const agents = squad.agents.filter(a => TEAM_TYPES.has(a.type)).slice(-LANES_MAX)
-  if (agents.length === 0 || cells <= 0) return undefined
-  const m = squad.main
-  const mainSpans: [number, number][] = [...(m.turns ?? []), ...(m.status === 'working' ? [[m.since, at] as [number, number]] : [])]
-  const agentSpans = (a: AgentRow): [number, number][] => [...(a.earlier ?? []), [a.startedAt, a.endedAt ?? at]]
-  const to = at
-  const from = Math.min(to - LANES_MIN_MS, ...agents.flatMap(agentSpans).map(([start]) => start))
-  const width = (to - from) / cells
-  const lane = (spans: readonly [number, number][]): string =>
-    Array.from({ length: cells }, (_, i) => {
-      const lo = from + i * width
-      const hi = lo + width
-
-      return spans.some(([start, end]) => start < hi && end > lo) ? '█' : '·'
-    }).join('')
-  const ordered = [...agents].sort((a, b) => (a.earlier?.[0]?.[0] ?? a.startedAt) - (b.earlier?.[0]?.[0] ?? b.startedAt))
-  const overlaps = (a: AgentRow, b: AgentRow): boolean =>
-    agentSpans(a).some(([s1, e1]) => agentSpans(b).some(([s2, e2]) => s1 < e2 && s2 < e1))
-  const parallel = agents.filter(a => agents.some(b => b !== a && overlaps(a, b))).length
-
-  return {
-    from,
-    to,
-    lanes: [
-      { key: 'main', role: 'main', cells: lane(mainSpans), isAsking: false, busyMs: coveredMs(mainSpans, from, to) },
-      ...ordered.map(a => ({
-        key: `${a.role}-${a.id}`,
-        role: a.role,
-        cells: lane(agentSpans(a)),
-        isAsking: isAsking(a),
-        busyMs: coveredMs(agentSpans(a), from, to),
-      })),
-    ],
-    parallel,
-    runs: agents.length,
-  }
-}
-
 /** How a row stood when it was logged: another key means it moved since. */
 const rowKey = (a: AgentRow): string => `${a.rounds ?? 0}|${a.status}|${a.endedAt ?? 0}|${a.closedByList === true ? 'list' : ''}`
 
@@ -3153,17 +3272,6 @@ export const ledgerSummary = (text: string): string => {
   if (uses.size > 0) lines.push(t('ledger.uses', { list: [...uses.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => `${name} ${count}`).join(' · ') }))
 
   return lines.join('\n')
-}
-
-/** The same spend as one line, for places with room for it. */
-export const spendLine = (squad: Team): string => {
-  const all = sessionTokensOf(squad)
-  if (all === '') return ''
-  const total = Object.values(squad.totals).reduce((sum, one) => sum + (one?.tokens ?? 0), 0)
-  const team = total - (squad.totals.main?.tokens ?? 0)
-  const share = total === 0 || team === 0 ? '' : ` · ${t('spend.share', { percent: percentText(Math.round((team / total) * 100)) })}`
-
-  return t('spend.line', { all: `${all}${share}` })
 }
 
 // ------------------------------------------------------------ plugins turned off here, and the project's setup

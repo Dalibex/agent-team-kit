@@ -249,7 +249,7 @@ test('the working dots move with the clock', async ($, on) => {
   await spawn($, 'a1', 'Explore')
   const dots = async () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-    const found = await ui.find({ type: 'Text', text: /trabajando/ })
+    const found = await ui.find({ type: 'Text', text: /^(?!·).*trabajando/ })
     await ui.unmount()
 
     return found?.text
