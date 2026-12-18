@@ -5,8 +5,8 @@ by anyone reviewing a pull request.
 
 ## Severity
 
-- **Blocker**: anything that damages what the user owns or blocks their
-  work. Always a blocker, however small the diff:
+- **Blocker** (Important in Code Review): anything that damages what the user
+  owns or blocks their work. Always a blocker, however small the diff:
   - writes to the user's `CLAUDE.md` or `settings.json` that lose or corrupt
     their own content;
   - loss or corruption of saved packs, picks or other stored plugin data;
