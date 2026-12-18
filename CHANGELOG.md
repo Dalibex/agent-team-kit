@@ -46,7 +46,8 @@ All notable changes to agent-team-kit. The format follows
   of the text it was. `list` with `pack` or `group` gives those packs with
   their skills, and `list` with `plugin` gives an off plugin's skills.
   `list` with `skills` finds the packs and the plugins off here that hold
-  any of them, by full or bare name (`tdd` finds `pstack:tdd`).
+  any of them, by bare name or a part of the name (`tdd` finds `pstack:tdd`,
+  `test` finds `java-unit-testing`).
 
 ### Fixed
 

@@ -673,12 +673,12 @@ test('group puts a pack in a group, made at the end when no group has that name;
   expect(groups.map(g => g.name)).toEqual(['Juegos', 'Web'])
   expect(packsFrom(world.stored.skillPacks2).map(p => p?.groupId).slice(0, 3)).toEqual([groups[0]?.id, groups[0]?.id, groups[1]?.id])
   expect(answered(await packTool($, { action: 'list' }))).toBe(
-    'Skill packs (3 of 48); list with pack or group gives their skills, with skills finds the packs holding one:\nGroup "Juegos":\n- id a, "A" (0)\n- id b, "B" (0)\nGroup "Web":\n- id c, "C" (0)',
+    'Skill packs (3 of 48); list with pack or group gives their skills, with skills searches skill names:\nGroup "Juegos":\n- id a, "A" (0)\n- id b, "B" (0)\nGroup "Web":\n- id c, "C" (0)',
   )
   // out of its group, a pack shows under Other, after every group
   await packTool($, { action: 'group', pack: 'a', group: '' })
   expect(answered(await packTool($, { action: 'list' }))).toBe(
-    'Skill packs (3 of 48); list with pack or group gives their skills, with skills finds the packs holding one:\nGroup "Juegos":\n- id b, "B" (0)\nGroup "Web":\n- id c, "C" (0)\nOther (no group):\n- id a, "A" (0)',
+    'Skill packs (3 of 48); list with pack or group gives their skills, with skills searches skill names:\nGroup "Juegos":\n- id b, "B" (0)\nGroup "Web":\n- id c, "C" (0)\nOther (no group):\n- id a, "A" (0)',
   )
 })
 
@@ -790,7 +790,7 @@ test('move and rename take a group: its place in the list, its name', async ($, 
 test('old stored packs without a group load unchanged and list flat, in their order', async ($, on) => {
   const world = boot(on, { store: { skillPacks2: [pk('b', 'B'), null, pk('a', 'A')] } })
   await startOnPacks($)
-  expect(answered(await packTool($, { action: 'list' }))).toBe('Skill packs (2 of 48); list with pack or group gives their skills, with skills finds the packs holding one:\n- id b, "B" (0)\n- id a, "A" (0)')
+  expect(answered(await packTool($, { action: 'list' }))).toBe('Skill packs (2 of 48); list with pack or group gives their skills, with skills searches skill names:\n- id b, "B" (0)\n- id a, "A" (0)')
   expect(await labelOf($, 'pack-btn-0')).toBe('B (0)')
   expect(await labelOf($, 'pack-btn-2')).toBe('A (0)')
   expect(world.stored.packGroups).toBeUndefined()
