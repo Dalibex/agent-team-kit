@@ -51,7 +51,9 @@ export const OLD_PACKS_KEY = 'skillPacks'
 export const PACK_GROUPS_KEY = 'packGroups'
 /** Kept in `$.store`, like the sub-tabs: the `expanded` ids of the pack groups folded in the pane. */
 export const PACK_FOLDS_KEY = 'packGroupsFolded'
-export const PACK_COUNT = 24
+export const PACK_COUNT = 48
+/** Most pack groups kept; a new group past it is refused. */
+export const PACK_GROUP_COUNT = 24
 /** Most skills a pack keeps; its list is kept compact, with no empty slots. */
 export const PACK_SIZE = 99
 /** Skill slots an open pack shows per page. */
@@ -1638,7 +1640,7 @@ export const packsFrom = (value: unknown): (Pack | null)[] =>
     }
   })
 
-/** The pack groups read back from the store, whatever it held: each with an id and a clean name, an id once, at most PACK_COUNT. */
+/** The pack groups read back from the store, whatever it held: each with an id and a clean name, an id once, at most PACK_GROUP_COUNT. */
 export const packGroupsFrom = (value: unknown): PackGroup[] => {
   const kept: PackGroup[] = []
   for (const one of Array.isArray(value) ? (value as unknown[]) : []) {
@@ -1649,7 +1651,7 @@ export const packGroupsFrom = (value: unknown): PackGroup[] => {
     kept.push({ id: fields.id, name })
   }
 
-  return kept.slice(0, PACK_COUNT)
+  return kept.slice(0, PACK_GROUP_COUNT)
 }
 
 /** The groups some pack is in. */
@@ -1784,12 +1786,13 @@ export const packToolOn = (
 
     return groups.find(g => g.id === ref.trim()) ?? groups.find(g => g.name.toLowerCase() === key)
   }
-  /** Where a typed group puts a pack: none for '', the group with that name, or a new one at the end. */
-  const groupFor = (typed: string): { group?: PackGroup; groups: PackGroup[]; notes: string[] } => {
+  /** Where a typed group puts a pack: none for '', the group with that name, or a new one at the end while there is room for it. */
+  const groupFor = (typed: string): { group?: PackGroup; groups: PackGroup[]; notes: string[] } | PackToolOutcome => {
     const name = cleanPackName(typed)
     if (name === '') return { groups: [...groups], notes: [] }
     const found = findGroup(typed)
     if (found !== undefined) return { group: found, groups: [...groups], notes: [] }
+    if (groups.length >= PACK_GROUP_COUNT) return fail(`All ${PACK_GROUP_COUNT} groups are taken: put the pack in one of them.`)
     const made = { id: newId.replace(/^pack-/, 'group-'), name }
 
     return { group: made, groups: [...groups, made], notes: [`Group "${name}" made, last.`] }
@@ -1877,6 +1880,7 @@ export const packToolOn = (
     if (given.length > 0 && installed.length === 0) return unlisted()
     const { skills, extra } = filled([], usable)
     const placed = groupFor(typeof input.group === 'string' ? input.group : '')
+    if (!('notes' in placed)) return placed
     const made: Pack = { id: newId, name, skills, ...(placed.group === undefined ? {} : { groupId: placed.group.id }) }
 
     return done(list.map((p, i) => (i === free ? made : p)), made, 'Created', [...leftOut(extra), ...placed.notes], { groups: placed.groups })
@@ -1893,6 +1897,7 @@ export const packToolOn = (
   if (action === 'group') {
     if (typeof input.group !== 'string') return fail("Give the group: its name, or '' to take the pack out of its group.")
     const placed = groupFor(input.group)
+    if (!('notes' in placed)) return placed
     const { groupId: _gone, ...bare } = pack
     const changed: Pack = placed.group === undefined ? bare : { ...bare, groupId: placed.group.id }
 

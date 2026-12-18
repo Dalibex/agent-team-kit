@@ -108,7 +108,7 @@ test('the pack tool keeps a skill that ships with Claude Code', async ($, on) =>
 })
 
 test('the pack tool refuses what it cannot do, with a reason', async ($, on) => {
-  const full = Array.from({ length: 24 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
+  const full = Array.from({ length: 48 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
   const world = boot(on, { store: { skillPacks: [{ id: 'a', name: 'Same', skills: [] }, { id: 'b', name: 'Same', skills: [] }] } })
   await start($)
   await openActions($)
@@ -117,7 +117,7 @@ test('the pack tool refuses what it cannot do, with a reason', async ($, on) => 
   expect(answered(await packTool($, { action: 'create', name: 'Same' }))).toContain('A pack is already named "Same".')
   expect(answered(await packTool($, { action: 'create', name: '   ' }))).toContain('Give the pack a name.')
   world.stored.skillPacks2 = full
-  expect(answered(await packTool($, { action: 'create', name: 'One more' }))).toContain('All 24 pack slots are taken')
+  expect(answered(await packTool($, { action: 'create', name: 'One more' }))).toContain('All 48 pack slots are taken')
 })
 
 /** Presses one button of the pane, on the desktop. */

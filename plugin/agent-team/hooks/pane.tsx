@@ -1070,7 +1070,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   }
 
   /**
-   * The packs under their group headings, Other last with the empty slots.
+   * The packs under their group headings, Other last with one ＋ for a new pack.
    * A heading folds its packs (kept across sessions) and, but in edit mode,
    * its box picks them all, or unpicks them all once all are picked; it shows
    * ☑ all, ☐ none, ⊟ some. Keys 1 to 9 press the first nine packs shown.
@@ -1099,7 +1099,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
               return packCell(pack, slot, keyed <= 9 ? { hotkey: String(keyed) } : {})
             }),
-            ...(group === null ? empties.map(emptyCell) : []),
+            ...(group === null ? empties.slice(0, 1).map(emptyCell) : []),
           ]
 
       return (
@@ -1174,9 +1174,16 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     }
     const filledPacks = packList.filter(one => one !== null).length
     const shelves = packShelves(packList, groupList)
-    // With no group at all, the slots as they always were: keys by slot.
+    // With no group at all, the packs in their slots, keys by slot; one ＋, in the first free slot, makes the next.
+    const firstFree = packList.indexOf(null)
     const body = !shelves.some(shelf => shelf.group !== null)
-      ? [grid('packs', packList.map((pack, i) => (pack === null ? emptyCell(i) : packCell(pack, i, i < 9 ? { hotkey: String(i + 1) } : {}))), '50%')]
+      ? [
+          grid(
+            'packs',
+            packList.flatMap((pack, i) => (pack === null ? (i === firstFree ? [emptyCell(i)] : []) : [packCell(pack, i, i < 9 ? { hotkey: String(i + 1) } : {})])),
+            '50%',
+          ),
+        ]
       : groupedPacks(shelves, emptyCell, packCell)
 
     return [

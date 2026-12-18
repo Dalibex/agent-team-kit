@@ -144,7 +144,7 @@ test('a skill that ships with Claude Code counts as installed: a picked pack off
 // ------------------------------------------------------------ the pure logic
 
 test('packs read back from anything the store held', () => {
-  expect(packsFrom(undefined)).toHaveLength(24)
+  expect(packsFrom(undefined)).toHaveLength(48)
   expect(packsFrom('nope').every(p => p === null)).toBe(true)
   const [one, two] = packsFrom([{ id: 'x', name: '  Mi   pack  ', skills: [' a ', 3, ''] }, { name: 'sin id' }])
   expect(one).toEqual({ id: 'x', name: 'Mi pack', skills: ['a'] })
@@ -220,11 +220,11 @@ const labelOf = async ($: Engine, key: string): Promise<string | undefined> => {
   return found === undefined ? undefined : String(found.props.label)
 }
 
-test('the skills tab opens on twenty-four empty pack slots, with the loose skills a press away', async ($, on) => {
+test('the skills tab opens on one empty pack slot, with the loose skills a press away', async ($, on) => {
   boot(on)
   await startOnPacks($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(24)
+  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(1)
   expect(String((await ui.find({ type: 'Button', key: 'skills-loose' }))?.props.label)).toBe('Skills sueltas')
   await ui.press({ key: 'skills-loose' })
   await ui.unmount()
@@ -255,7 +255,7 @@ test('a new pack is named in its text field and filled with the picker; both are
   await press($, 'pack-back')
   expect(await labelOf($, 'pack-btn-0')).toBe('Revisión web (2)')
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(23)
+  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(1)
   await ui.unmount()
 })
 
@@ -673,12 +673,12 @@ test('group puts a pack in a group, made at the end when no group has that name;
   expect(groups.map(g => g.name)).toEqual(['Juegos', 'Web'])
   expect(packsFrom(world.stored.skillPacks2).map(p => p?.groupId).slice(0, 3)).toEqual([groups[0]?.id, groups[0]?.id, groups[1]?.id])
   expect(answered(await packTool($, { action: 'list' }))).toBe(
-    'Skill packs (3 of 24):\nGroup "Juegos":\n- id a, "A" (0): no skills\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills',
+    'Skill packs (3 of 48):\nGroup "Juegos":\n- id a, "A" (0): no skills\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills',
   )
   // out of its group, a pack shows under Other, after every group
   await packTool($, { action: 'group', pack: 'a', group: '' })
   expect(answered(await packTool($, { action: 'list' }))).toBe(
-    'Skill packs (3 of 24):\nGroup "Juegos":\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills\nOther (no group):\n- id a, "A" (0): no skills',
+    'Skill packs (3 of 48):\nGroup "Juegos":\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills\nOther (no group):\n- id a, "A" (0): no skills',
   )
 })
 
@@ -729,6 +729,18 @@ test('create takes a group, made when missing; without one the pack has no group
   expect(kept[3]?.groupId).toBeUndefined()
 })
 
+test('a 25th group is refused, by group and by create; an existing group still takes packs', async ($, on) => {
+  const groups = Array.from({ length: 24 }, (_, i) => ({ id: `g${i}`, name: `G${i}` }))
+  const world = boot(on, { store: { skillPacks2: [...groups.map(g => pk(`p${g.id}`, `P${g.id}`, g.id)), pk('z', 'Z')], packGroups: groups } })
+  await startOnPacks($)
+  expect(answered(await packTool($, { action: 'group', pack: 'Z', group: 'Nueva' }))).toContain('All 24 groups are taken')
+  expect(answered(await packTool($, { action: 'create', name: 'Otro', group: 'Nueva' }))).toContain('All 24 groups are taken')
+  expect(world.stored.packGroups).toEqual(groups)
+  expect(packsFrom(world.stored.skillPacks2).filter(p => p !== null)).toHaveLength(25)
+  await packTool($, { action: 'group', pack: 'Z', group: 'G3' })
+  expect(packsFrom(world.stored.skillPacks2)[24]?.groupId).toBe('g3')
+})
+
 test('move puts a pack at a place in its own group, the other groups’ packs keeping their slots', async ($, on) => {
   const world = boot(on, {
     store: {
@@ -765,7 +777,7 @@ test('move and rename take a group: its place in the list, its name', async ($, 
 test('old stored packs without a group load unchanged and list flat, in their order', async ($, on) => {
   const world = boot(on, { store: { skillPacks2: [pk('b', 'B'), null, pk('a', 'A')] } })
   await startOnPacks($)
-  expect(answered(await packTool($, { action: 'list' }))).toBe('Skill packs (2 of 24):\n- id b, "B" (0): no skills\n- id a, "A" (0): no skills')
+  expect(answered(await packTool($, { action: 'list' }))).toBe('Skill packs (2 of 48):\n- id b, "B" (0): no skills\n- id a, "A" (0): no skills')
   expect(await labelOf($, 'pack-btn-0')).toBe('B (0)')
   expect(await labelOf($, 'pack-btn-2')).toBe('A (0)')
   expect(world.stored.packGroups).toBeUndefined()
@@ -785,7 +797,7 @@ const keysOf = async ($: Engine, prefix: string): Promise<string[]> => {
   return found.map(b => String(b.key)).filter(k => k.startsWith(prefix))
 }
 
-test('the pane shows the packs under their groups, in order, with Other last and the empty slots there', async ($, on) => {
+test('the pane shows the packs under their groups, in order, with Other last and one empty slot there', async ($, on) => {
   boot(on, { store: GROUPED })
   await startOnPacks($)
   expect(await keysOf($, 'pack-group-fold-')).toEqual(['pack-group-fold-g1', 'pack-group-fold-g2', 'pack-group-fold-other'])
@@ -797,7 +809,7 @@ test('the pane shows the packs under their groups, in order, with Other last and
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Button', key: 'pack-btn-2' }))?.props.hotkey).toBe('1')
   expect((await ui.find({ type: 'Button', key: 'pack-btn-1' }))?.props.hotkey).toBe('4')
-  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(20)
+  expect(await ui.findAll({ type: 'Button', text: /^＋$/ })).toHaveLength(1)
   await ui.unmount()
 })
 

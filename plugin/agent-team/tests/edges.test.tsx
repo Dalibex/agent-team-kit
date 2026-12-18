@@ -18,7 +18,7 @@ import {
 } from '../hooks/state'
 
 const pack = (id: string, name: string, skills: string[] = []): Pack => ({ id, name, skills })
-const slots = (...held: Pack[]): (Pack | null)[] => Array.from({ length: 24 }, (_, i) => held[i] ?? null)
+const slots = (...held: Pack[]): (Pack | null)[] => Array.from({ length: 48 }, (_, i) => held[i] ?? null)
 /** Every skill the input names counts as installed unless the test gives the session's list. */
 const everyNamed = (input: Record<string, unknown>) => [
   { name: 'known', description: '' },
@@ -34,16 +34,16 @@ const row = (over: Partial<AgentRow>): AgentRow =>
 test('packsFrom turns a non-array, an array of non-objects and an empty id into empty slots', () => {
   for (const junk of [{}, 42, true, null, [1, 'a', null, [], undefined], [{ id: '' }, { id: 7 }, { name: 'x' }]]) {
     const out = packsFrom(junk)
-    expect(out).toHaveLength(24)
+    expect(out).toHaveLength(48)
     expect(out.every(p => p === null)).toBe(true)
   }
 })
 
-test('packsFrom reads at most 24 slots and ignores the rest', () => {
-  const many = Array.from({ length: 30 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
+test('packsFrom reads at most 48 slots and ignores the rest', () => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
   const out = packsFrom(many)
-  expect(out).toHaveLength(24)
-  expect(out.at(-1)?.id).toBe('p23')
+  expect(out).toHaveLength(48)
+  expect(out.at(-1)?.id).toBe('p47')
 })
 
 test('packsFrom drops whitespace-only skill names, trims the rest and keeps the slot position', () => {
@@ -93,16 +93,16 @@ test('an unknown action is refused and names the valid ones', () => {
 test('list says there are no packs, or lists each with its count', () => {
   expect(run(slots(), { action: 'list' })).toMatchObject({ text: 'No skill packs yet.' })
   expect(run(slots(pack('a', 'A'), pack('b', '')), { action: 'list' }).text).toBe(
-    'Skill packs (2 of 24):\n- id a, "A" (0): no skills\n- id b, unnamed (0): no skills',
+    'Skill packs (2 of 48):\n- id a, "A" (0): no skills\n- id b, unnamed (0): no skills',
   )
 })
 
-test('create takes the first free slot, even after a gap, and refuses when all 24 are taken', () => {
+test('create takes the first free slot, even after a gap, and refuses when all 48 are taken', () => {
   const gap = slots(pack('a', 'A'))
   gap[3] = pack('d', 'D')
   const out = run(gap, { action: 'create', name: 'Fresh' }, [], 'n1')
   expect(out.list[1]).toEqual({ id: 'n1', name: 'Fresh', skills: [] })
-  const full = Array.from({ length: 24 }, (_, i) => pack(`p${i}`, `P${i}`))
+  const full = Array.from({ length: 48 }, (_, i) => pack(`p${i}`, `P${i}`))
   const refused = run(full, { action: 'create', name: 'More' })
   expect(refused.isError).toBe(true)
   expect(refused.list).toEqual(full)

@@ -37,6 +37,10 @@ All notable changes to agent-team-kit. The format follows
   decided to delegate, and says an Opus implementer costs what Claude does.
   The 0.10.5 text is still recognised, so its blocks update without a
   warning.
+- Up to 48 skill packs, up from 24, in up to 24 groups; the pack tool
+  refuses a 25th group. The Skills tab shows one ＋ for a new pack instead of
+  one per free slot. A window still on 0.10.5 keeps only the first 24 packs
+  when it saves them.
 
 ### Fixed
 
