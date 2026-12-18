@@ -198,6 +198,13 @@ test('the pack tool lists the plugins off here by name and count, and gives one 
     'Skill plugin blender-skills@dalibex-skills, off here (enable asks the person): blender-skills:blender-core, blender-skills:blender-export',
   )
   expect(answered(await packTool($, { action: 'list', plugin: 'nope@x' }))).toBe('No plugin "nope@x" is off here.')
+  // a search by skill names the packs and the plugins off here that hold it, and nothing else
+  expect(answered(await packTool($, { action: 'list', skills: ['blender-export'] }))).toBe(
+    'No pack holds blender-export.\nOff here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-export"',
+  )
+  expect(answered(await packTool($, { action: 'list', skills: ['blender-core'] }))).toBe(
+    'Packs holding blender-core:\n- id p1, "Art": "blender-skills:blender-core"\nOff here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-core"',
+  )
 })
 
 test('a skill off in skillOverrides is not offered nor sent to agents, is named once, greyed in its pack and listed in Inactive', async ($, on) => {

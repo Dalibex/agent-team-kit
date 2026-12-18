@@ -35,7 +35,7 @@ import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
 import { checkLightAfter, MEASURE_KEY, NO_CHECKS, reviewLines, roleModelRows } from './state'
-import { GROUP_FOLD_PREFIX, groupsKept, NO_PACK_GROUPS, PACK_FOLDS_KEY, PACK_GROUPS_KEY, packGroupsFrom } from './state'
+import { GROUP_FOLD_PREFIX, groupsKept, holdsSkill, NO_PACK_GROUPS, PACK_FOLDS_KEY, PACK_GROUPS_KEY, packGroupsFrom, skillsAsked } from './state'
 import type { PackGroup } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
@@ -1033,15 +1033,22 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
     )
     const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)), storedGroups ?? (await read($, packGroups)))
     if (outcome.isError === true) return { text: outcome.text, isError: true }
-    // The plain list names the plugins that are off here, with how many skills each has; one pack or group does not.
-    const isPlain = !(typeof input.pack === 'string' && input.pack.trim() !== '') && !(typeof input.group === 'string' && input.group.trim() !== '')
-    const offText =
-      !isPlain || off.length === 0
-        ? []
+    // The plain list names the plugins that are off here, with how many skills each has; a search names those holding a skill asked for; one pack or group names none.
+    const isDetail = (typeof input.pack === 'string' && input.pack.trim() !== '') || (typeof input.group === 'string' && input.group.trim() !== '')
+    const asked = isDetail ? [] : skillsAsked(input)
+    const offHits = off.flatMap(p => {
+      const found = p.skills.filter(name => holdsSkill(name, asked))
+
+      return found.length === 0 ? [] : [`- ${p.id}: ${found.map(n => `"${n}"`).join(', ')}`]
+    })
+    const offText = isDetail || off.length === 0
+      ? []
+      : asked.length > 0
+        ? offHits.length === 0 ? [] : ['Off here, enable asks the person:', ...offHits]
         : ['Skill plugins off here (enable asks the person; list with plugin gives their skills):', ...off.map(p => `- ${p.id} (${p.skills.length})`)]
-    // The packs' skills skillOverrides hides: listed in a pack, yet never loadable.
+    // The packs' skills skillOverrides hides: listed in a pack, yet never loadable; in a search, only those it found.
     const inPacks = new Set((stored ?? (await read($, packs))).flatMap(p => p?.skills ?? []))
-    const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n))
+    const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n) && (asked.length === 0 || holdsSkill(n, asked)))
     const hiddenText = hidden.length === 0 ? [] : [`Skills off in skillOverrides (cannot be loaded): ${hidden.join(', ')}.`]
 
     return { text: [outcome.text, ...offText, ...hiddenText].join('\n'), isError: false }

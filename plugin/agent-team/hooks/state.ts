@@ -1732,7 +1732,11 @@ export const PACK_TOOL_SPEC = {
       },
       position: { type: 'integer', minimum: 1, description: "For move: the place from 1, among the packs of the pack's group or among the groups." },
       name: { type: 'string', description: `A pack or group name, up to ${PACK_NAME_MAX} characters.` },
-      skills: { type: 'array', items: { type: 'string' }, description: 'Skill names, exactly as the Skill tool takes them.' },
+      skills: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Skill names, exactly as the Skill tool takes them. For list: finds the packs, and plugins off here, holding any of them, by full or bare name.',
+      },
       plugin: { type: 'string', description: "For enable, and for list to give its skills: the plugin as name@marketplace, as list shows the ones that are off." },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
       text: { type: 'string', description: `For about: one line, up to ${PACK_ABOUT_MAX} characters; an empty text clears it.` },
@@ -1741,6 +1745,16 @@ export const PACK_TOOL_SPEC = {
     required: ['action'],
   },
 }
+
+/** The skill names a list call searches for: its `skills`, trimmed, the blank ones left out. */
+export const skillsAsked = (input: Record<string, unknown>): string[] =>
+  Array.isArray(input.skills) ? input.skills.flatMap(n => (typeof n === 'string' && n.trim() !== '' ? [n.trim()] : [])) : []
+
+/** The part of a skill name after its plugin prefix, in lower case: `x:tdd` and `tdd` are both `tdd`. */
+const bareSkill = (name: string): string => name.toLowerCase().split(':').at(-1) ?? ''
+
+/** Whether a skill is one of those asked for, by full or bare name, whatever the case. */
+export const holdsSkill = (name: string, asked: readonly string[]): boolean => asked.some(one => one.toLowerCase() === name.toLowerCase() || bareSkill(one) === bareSkill(name))
 
 /** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
 export type PackToolOutcome = { list: (Pack | null)[]; groups: PackGroup[]; text: string; isError?: true; deleted?: string }
@@ -1800,6 +1814,20 @@ export const packToolOn = (
 
       return answer([`Group "${group.name}":`, ...(shelf?.packs ?? []).map(({ pack }) => packLine(pack, zones[pack.id]))].join('\n'))
     }
+    // The packs holding any skill asked for, with only those skills, in the pane's order.
+    const asked = skillsAsked(input)
+    if (asked.length > 0) {
+      const hits = shelves.flatMap(shelf =>
+        shelf.packs.flatMap(({ pack }) => {
+          const found = pack.skills.filter(name => holdsSkill(name, asked))
+          const name = pack.name === '' ? 'unnamed' : `"${pack.name}"`
+
+          return found.length === 0 ? [] : [`- id ${pack.id}, ${name}${shelf.group === null ? '' : `, group "${shelf.group.name}"`}: ${found.map(n => `"${n}"`).join(', ')}`]
+        }),
+      )
+
+      return answer(hits.length === 0 ? `No pack holds ${asked.join(', ')}.` : [`Packs holding ${asked.join(', ')}:`, ...hits].join('\n'))
+    }
     // Every pack, without its skills, in the pane's order: the groups, then Other; with no group at all, the plain list.
     const isGrouped = shelves.some(shelf => shelf.group !== null)
     const lines = shelves.flatMap(shelf => [
@@ -1807,7 +1835,11 @@ export const packToolOn = (
       ...shelf.packs.map(({ pack }) => packLine(pack, zones[pack.id], true)),
     ])
 
-    return answer(held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}); list with pack or group gives their skills:`, ...lines].join('\n'))
+    return answer(
+      held.length === 0
+        ? 'No skill packs yet.'
+        : [`Skill packs (${held.length} of ${PACK_COUNT}); list with pack or group gives their skills, with skills finds the packs holding one:`, ...lines].join('\n'),
+    )
   }
   /** Where a typed group puts a pack: none for '', the group with that name, or a new one at the end while there is room for it. */
   const groupFor = (typed: string): { group?: PackGroup; groups: PackGroup[]; notes: string[] } | PackToolOutcome => {

@@ -45,6 +45,8 @@ All notable changes to agent-team-kit. The format follows
   plugins that are off here with how many skills each has, about a quarter
   of the text it was. `list` with `pack` or `group` gives those packs with
   their skills, and `list` with `plugin` gives an off plugin's skills.
+  `list` with `skills` finds the packs and the plugins off here that hold
+  any of them, by full or bare name (`tdd` finds `pstack:tdd`).
 
 ### Fixed
 

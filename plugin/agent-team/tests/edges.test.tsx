@@ -93,8 +93,17 @@ test('an unknown action is refused and names the valid ones', () => {
 test('list says there are no packs, or lists each with its count', () => {
   expect(run(slots(), { action: 'list' })).toMatchObject({ text: 'No skill packs yet.' })
   expect(run(slots(pack('a', 'A'), pack('b', '')), { action: 'list' }).text).toBe(
-    'Skill packs (2 of 48); list with pack or group gives their skills:\n- id a, "A" (0)\n- id b, unnamed (0)',
+    'Skill packs (2 of 48); list with pack or group gives their skills, with skills finds the packs holding one:\n- id a, "A" (0)\n- id b, unnamed (0)',
   )
+})
+
+test('list with skills names the packs holding any of them, by full or bare name and any case', () => {
+  const list = slots(pack('a', 'A', ['tdd', 'x:y']), pack('b', 'B', ['x:tdd']), pack('c', 'C', ['other']))
+  expect(run(list, { action: 'list', skills: [' TDD '] }).text).toBe('Packs holding TDD:\n- id a, "A": "tdd"\n- id b, "B": "x:tdd"')
+  expect(run(list, { action: 'list', skills: ['z:y', 'other'] }).text).toBe('Packs holding z:y, other:\n- id a, "A": "x:y"\n- id c, "C": "other"')
+  const none = run(list, { action: 'list', skills: ['nada'] })
+  expect(none.text).toBe('No pack holds nada.')
+  expect(none.isError).toBeUndefined()
 })
 
 test('create takes the first free slot, even after a gap, and refuses when all 48 are taken', () => {
