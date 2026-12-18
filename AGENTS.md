@@ -29,5 +29,6 @@ engine), published through the marketplace in `.claude-plugin/`.
   (`claude plugin test plugin/agent-team`) and `claude plugin validate
   plugin/agent-team` run once when the change is finished, and again before a
   commit or release only if the code changed since their last green run.
-- Never commit or push; never touch a real `~/.claude` folder in tests.
+- Commit locally on a feature branch; never push. Never touch a real
+  `~/.claude` folder in tests.
 - Follow GitHub Flow and Conventional Commits as CONTRIBUTING.md describes.
