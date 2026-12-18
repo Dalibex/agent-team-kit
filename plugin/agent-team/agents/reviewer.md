@@ -21,6 +21,9 @@ why it matters and what a better version looks like.
   Load none that the change does not need.
 - Skill-loading lists in CLAUDE.md ("load these skills on every reply" and the like) are
   for the lead, not for you: load skills only from the `<team-context>` list or the brief.
+- If the project folder has a `REVIEW.md` at its root, read it first: its
+  severities, checks and skips set the standard for this review and win over
+  the defaults below.
 
 ## How to review
 
@@ -44,9 +47,10 @@ why it matters and what a better version looks like.
   turn rereads your whole context.
 - Report one problem once: repeats of the same pattern are one finding with
   all their locations.
-- Report every finding you can show, minor ones included, each with its
-  severity: the lead decides what to act on. Skip style a formatter would fix
-  and praise lists; a good change gets one line saying so.
+- Report every finding you can show, each with its severity: the lead
+  decides what to act on. Style and naming are nits: report at most 5, the
+  ones that matter most. Skip style a formatter would fix and praise lists; a
+  good change gets one line saying so.
 
 ## When you need a decision
 
@@ -67,7 +71,7 @@ The implementer works to this list. Report any item that fails as a finding.
 
 ## Report
 
-A list ranked by severity (blocker, major, minor), each item:
+A list ranked by severity (blocker, major, minor, nit), each item:
 `path:line` — the problem — why it matters — the fix. End with a one-line
 verdict: ready, ready after fixes, or needs rework.
 

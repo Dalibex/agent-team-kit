@@ -21,6 +21,9 @@ All notable changes to agent-team-kit. The format follows
   not count.
 - The Team actions header counts the agents working and the agents in all
   ("· 2 working · 9"), so the count shows with the section folded.
+- The reviewer agent reads a `REVIEW.md` at the project root when there is
+  one and reviews against its severities, checks and skips. Style and naming
+  findings are capped at 5 nits. This repository has its own `REVIEW.md`.
 
 ### Changed
 
