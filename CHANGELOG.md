@@ -41,6 +41,10 @@ All notable changes to agent-team-kit. The format follows
   refuses a 25th group. The Skills tab shows one ＋ for a new pack instead of
   one per free slot. A window still on 0.10.5 keeps only the first 24 packs
   when it saves them.
+- The pack tool's `list` names every pack without its skills, and the
+  plugins that are off here with how many skills each has, about a quarter
+  of the text it was. `list` with `pack` or `group` gives those packs with
+  their skills, and `list` with `plugin` gives an off plugin's skills.
 
 ### Fixed
 

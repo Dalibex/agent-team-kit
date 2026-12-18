@@ -147,7 +147,8 @@ test('skill_packs sets and clears a zone for this project, lists it, and refuses
   const set = await packTool($, { action: 'zone', pack: 'Web', globs: ['./web/src/**/', 'web\\lib'] })
   expect(answered(set)).toBe('Zone of "Web" in this project: web/src/**, web/lib.')
   expect(world.stored.packZones).toEqual({ '/work': { p1: ['web/src/**', 'web/lib'] } })
-  expect(answered(await packTool($, { action: 'list' }))).toContain('- id p1, "Web" (2): "web-a", "web-b"; zone here: web/src/**, web/lib')
+  expect(answered(await packTool($, { action: 'list' }))).toContain('- id p1, "Web" (2); zone here: web/src/**, web/lib')
+  expect(answered(await packTool($, { action: 'list', pack: 'p1' }))).toContain('- id p1, "Web" (2): "web-a", "web-b"; zone here: web/src/**, web/lib')
 
   for (const bad of ['../web', '/abs/web', 'C:/web', 'web/a**', 'web//x', 'web/{a,b}']) {
     const refused = await packTool($, { action: 'zone', pack: 'p1', globs: ['ok/**', bad] })

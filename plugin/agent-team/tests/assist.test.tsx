@@ -66,8 +66,12 @@ test('the pack tool creates, lists, adds, removes, sets, renames and deletes pac
 
   await packTool($, { action: 'add', pack: 'Web work', skills: ['frontend-design:frontend-design', 'code-review'] })
   expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review', 'frontend-design:frontend-design'])
+  // the list names the pack without its skills; asked for the pack, it gives them exactly
   const listed = answered(await packTool($, { action: 'list' }))
-  expect(listed).toContain(`- id ${id}, "Web work" (2): "code-review", "frontend-design:frontend-design"`)
+  expect(listed).toContain(`- id ${id}, "Web work" (2)`)
+  expect(listed).not.toContain('"code-review"')
+  expect(answered(await packTool($, { action: 'list', pack: 'Web work' }))).toBe(`Skill pack:\n- id ${id}, "Web work" (2): "code-review", "frontend-design:frontend-design"`)
+  expect(answered(await packTool($, { action: 'list', pack: 'ghost' }))).toBe('No pack "ghost".')
 
   await packTool($, { action: 'remove', pack: id, skills: ['code-review'] })
   expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['frontend-design:frontend-design'])

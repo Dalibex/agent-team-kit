@@ -1015,16 +1015,30 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   // A pack is deleted only by the person: from whichever path, the tool's delete raises the pane's card.
   if (input.action === 'delete') return requestPackDelete($, input).then(asked => ({ text: asked.text, isError: asked.isError === true }))
   if (input.action === 'list') {
+    if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
+    const off = (await read($, plugins)).off
+    // One plugin that is off here, with its skills, so a fit can be added to a pack or asked for with enable.
+    const askedPlugin = typeof input.plugin === 'string' ? input.plugin.trim() : ''
+    if (askedPlugin !== '') {
+      const one = off.find(p => p.id === askedPlugin)
+
+      return one === undefined
+        ? { text: `No plugin "${askedPlugin}" is off here.`, isError: true }
+        : { text: `Skill plugin ${one.id}, off here (enable asks the person): ${one.skills.join(', ')}`, isError: false }
+    }
     const stored = await readPacks($).catch(() => undefined)
     const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
       value => (value === undefined ? undefined : packGroupsFrom(value)),
       () => undefined,
     )
     const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)), storedGroups ?? (await read($, packGroups)))
-    // The plugins that are off here go with the list, so a fit can be asked for with enable.
-    if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
-    const off = (await read($, plugins)).off
-    const offText = off.length === 0 ? [] : ['Skill plugins off here (enable asks the person):', ...off.map(p => `- ${p.id}: ${p.skills.join(', ')}`)]
+    if (outcome.isError === true) return { text: outcome.text, isError: true }
+    // The plain list names the plugins that are off here, with how many skills each has; one pack or group does not.
+    const isPlain = !(typeof input.pack === 'string' && input.pack.trim() !== '') && !(typeof input.group === 'string' && input.group.trim() !== '')
+    const offText =
+      !isPlain || off.length === 0
+        ? []
+        : ['Skill plugins off here (enable asks the person; list with plugin gives their skills):', ...off.map(p => `- ${p.id} (${p.skills.length})`)]
     // The packs' skills skillOverrides hides: listed in a pack, yet never loadable.
     const inPacks = new Set((stored ?? (await read($, packs))).flatMap(p => p?.skills ?? []))
     const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n))

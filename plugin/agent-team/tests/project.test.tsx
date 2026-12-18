@@ -188,6 +188,18 @@ test('a picked pack with skills that are off names them, and the off plugins are
   expect(await find($, { type: 'Button', key: 'pack-enable-blender-skills@dalibex-skills' })).toBeDefined()
 })
 
+test('the pack tool lists the plugins off here by name and count, and gives one plugin\'s skills when asked', async ($, on) => {
+  const world = boot(on, { env: { HOME }, store: PICKED })
+  await startOn($, world)
+  const listed = answered(await packTool($, { action: 'list' }))
+  expect(listed).toContain('Skill plugins off here (enable asks the person; list with plugin gives their skills):\n- blender-skills@dalibex-skills (2)\n- superpowers@synced (')
+  expect(listed).not.toContain('blender-skills:blender-core')
+  expect(answered(await packTool($, { action: 'list', plugin: 'blender-skills@dalibex-skills' }))).toBe(
+    'Skill plugin blender-skills@dalibex-skills, off here (enable asks the person): blender-skills:blender-core, blender-skills:blender-export',
+  )
+  expect(answered(await packTool($, { action: 'list', plugin: 'nope@x' }))).toBe('No plugin "nope@x" is off here.')
+})
+
 test('a skill off in skillOverrides is not offered nor sent to agents, is named once, greyed in its pack and listed in Inactive', async ($, on) => {
   const world = boot(on, {
     env: { HOME },

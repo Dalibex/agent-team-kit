@@ -1715,7 +1715,7 @@ export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', '
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
-    'Skill packs. Actions: list; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
+    'Skill packs. Actions: list {pack?|group?}; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
     'delete {pack}: asks the person in the pane; enable {plugin, scope?}: asks to turn on a plugin; ' +
     'zone {pack, globs}: root globs (* and ? in a segment, ** across); [] clears. ' +
     `about {pack, text}: one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
@@ -1725,15 +1725,15 @@ export const PACK_TOOL_SPEC = {
     type: 'object',
     properties: {
       action: { type: 'string', enum: [...PACK_TOOL_ACTIONS] },
-      pack: { type: 'string', description: 'The pack: its id or exact name.' },
+      pack: { type: 'string', description: 'The pack: its id or exact name. For list: that pack with its skills; list alone gives every pack without them.' },
       group: {
         type: 'string',
-        description: `A group, by id or by name in any case. For group: a new name (up to ${PACK_NAME_MAX}) makes it, last; '' takes the pack out; a group left empty goes. For rename and move: a group instead of a pack.`,
+        description: `A group, by id or by name in any case. For group: a new name (up to ${PACK_NAME_MAX}) makes it, last; '' takes the pack out; a group left empty goes. For rename and move: a group instead of a pack. For list: its packs with their skills.`,
       },
       position: { type: 'integer', minimum: 1, description: "For move: the place from 1, among the packs of the pack's group or among the groups." },
       name: { type: 'string', description: `A pack or group name, up to ${PACK_NAME_MAX} characters.` },
       skills: { type: 'array', items: { type: 'string' }, description: 'Skill names, exactly as the Skill tool takes them.' },
-      plugin: { type: 'string', description: 'For enable: the plugin as name@marketplace, as list shows the ones that are off.' },
+      plugin: { type: 'string', description: "For enable, and for list to give its skills: the plugin as name@marketplace, as list shows the ones that are off." },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
       text: { type: 'string', description: `For about: one line, up to ${PACK_ABOUT_MAX} characters; an empty text clears it.` },
       globs: { type: 'array', items: { type: 'string' }, description: 'For zone: globs relative to the project root; an empty list clears it.' },
@@ -1745,9 +1745,14 @@ export const PACK_TOOL_SPEC = {
 /** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
 export type PackToolOutcome = { list: (Pack | null)[]; groups: PackGroup[]; text: string; isError?: true; deleted?: string }
 
-/** A pack as the tool lists it: id, name, count and skills, and its zone in this project when it has one. */
-const packLine = (p: Pack, zone: readonly string[] = []): string =>
-  `- id ${p.id}, ${p.name === '' ? 'unnamed' : `"${p.name}"`} (${p.skills.length}): ${p.skills.length === 0 ? 'no skills' : p.skills.map(n => `"${n}"`).join(', ')}` +
+/**
+ * A pack as the tool lists it: id, name, count and, unless `brief`, its skills;
+ * then its about and its zone in this project when it has them. The plain list
+ * is brief, so the model reads the skills only of the pack or group it asks for.
+ */
+const packLine = (p: Pack, zone: readonly string[] = [], brief = false): string =>
+  `- id ${p.id}, ${p.name === '' ? 'unnamed' : `"${p.name}"`} (${p.skills.length})` +
+  (brief ? '' : `: ${p.skills.length === 0 ? 'no skills' : p.skills.map(n => `"${n}"`).join(', ')}`) +
   (p.about === undefined ? '' : `; about: ${p.about}`) +
   (zone.length === 0 ? '' : `; zone here: ${zone.join(', ')}`)
 
@@ -1769,22 +1774,40 @@ export const packToolOn = (
   const fail = (text: string): PackToolOutcome => ({ list: [...list], groups: [...groups], text, isError: true })
   const action = input.action
   const held = list.filter((p): p is Pack => p !== null)
-  if (action === 'list') {
-    // The pane's order: the groups, then Other; with no group at all, the plain list.
-    const shelves = packShelves(list, groups)
-    const isGrouped = shelves.some(shelf => shelf.group !== null)
-    const lines = shelves.flatMap(shelf => [
-      ...(isGrouped ? [shelf.group === null ? 'Other (no group):' : `Group "${shelf.group.name}":`] : []),
-      ...shelf.packs.map(({ pack }) => packLine(pack, zones[pack.id])),
-    ])
-
-    return { list: [...list], groups: [...groups], text: held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}):`, ...lines].join('\n') }
-  }
   /** A group by id or by name, whatever its case. */
   const findGroup = (ref: string): PackGroup | undefined => {
     const key = cleanPackName(ref).toLowerCase()
 
     return groups.find(g => g.id === ref.trim()) ?? groups.find(g => g.name.toLowerCase() === key)
+  }
+  if (action === 'list') {
+    const answer = (text: string): PackToolOutcome => ({ list: [...list], groups: [...groups], text })
+    const shelves = packShelves(list, groups)
+    // One pack, or one group's packs, with their skills.
+    const askedPack = typeof input.pack === 'string' ? input.pack.trim() : ''
+    if (askedPack !== '') {
+      const byName = held.filter(p => p.name === askedPack)
+      const one = held.find(p => p.id === askedPack) ?? (byName.length === 1 ? byName[0] : undefined)
+      if (one === undefined) return fail(byName.length > 1 ? `Several packs are named "${askedPack}": use its id.` : `No pack "${askedPack}".`)
+
+      return answer(['Skill pack:', packLine(one, zones[one.id])].join('\n'))
+    }
+    const askedGroup = typeof input.group === 'string' ? input.group.trim() : ''
+    if (askedGroup !== '') {
+      const group = findGroup(askedGroup)
+      if (group === undefined) return fail(`No group "${askedGroup}".`)
+      const shelf = shelves.find(one => one.group?.id === group.id)
+
+      return answer([`Group "${group.name}":`, ...(shelf?.packs ?? []).map(({ pack }) => packLine(pack, zones[pack.id]))].join('\n'))
+    }
+    // Every pack, without its skills, in the pane's order: the groups, then Other; with no group at all, the plain list.
+    const isGrouped = shelves.some(shelf => shelf.group !== null)
+    const lines = shelves.flatMap(shelf => [
+      ...(isGrouped ? [shelf.group === null ? 'Other (no group):' : `Group "${shelf.group.name}":`] : []),
+      ...shelf.packs.map(({ pack }) => packLine(pack, zones[pack.id], true)),
+    ])
+
+    return answer(held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}); list with pack or group gives their skills:`, ...lines].join('\n'))
   }
   /** Where a typed group puts a pack: none for '', the group with that name, or a new one at the end while there is room for it. */
   const groupFor = (typed: string): { group?: PackGroup; groups: PackGroup[]; notes: string[] } | PackToolOutcome => {

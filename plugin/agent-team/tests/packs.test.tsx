@@ -673,12 +673,12 @@ test('group puts a pack in a group, made at the end when no group has that name;
   expect(groups.map(g => g.name)).toEqual(['Juegos', 'Web'])
   expect(packsFrom(world.stored.skillPacks2).map(p => p?.groupId).slice(0, 3)).toEqual([groups[0]?.id, groups[0]?.id, groups[1]?.id])
   expect(answered(await packTool($, { action: 'list' }))).toBe(
-    'Skill packs (3 of 48):\nGroup "Juegos":\n- id a, "A" (0): no skills\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills',
+    'Skill packs (3 of 48); list with pack or group gives their skills:\nGroup "Juegos":\n- id a, "A" (0)\n- id b, "B" (0)\nGroup "Web":\n- id c, "C" (0)',
   )
   // out of its group, a pack shows under Other, after every group
   await packTool($, { action: 'group', pack: 'a', group: '' })
   expect(answered(await packTool($, { action: 'list' }))).toBe(
-    'Skill packs (3 of 48):\nGroup "Juegos":\n- id b, "B" (0): no skills\nGroup "Web":\n- id c, "C" (0): no skills\nOther (no group):\n- id a, "A" (0): no skills',
+    'Skill packs (3 of 48); list with pack or group gives their skills:\nGroup "Juegos":\n- id b, "B" (0)\nGroup "Web":\n- id c, "C" (0)\nOther (no group):\n- id a, "A" (0)',
   )
 })
 
@@ -729,6 +729,13 @@ test('create takes a group, made when missing; without one the pack has no group
   expect(kept[3]?.groupId).toBeUndefined()
 })
 
+test('list with a group gives that group\'s packs with their skills; an unknown group is refused', async ($, on) => {
+  boot(on, { store: { skillPacks2: [{ ...pk('a', 'A', 'g1'), skills: ['tdd', 'x:y'] }, pk('b', 'B', 'g2'), pk('c', 'C', 'g1')], packGroups: [{ id: 'g1', name: 'Juegos' }, { id: 'g2', name: 'Web' }] } })
+  await startOnPacks($)
+  expect(answered(await packTool($, { action: 'list', group: 'juegos' }))).toBe('Group "Juegos":\n- id a, "A" (2): "tdd", "x:y"\n- id c, "C" (0): no skills')
+  expect(answered(await packTool($, { action: 'list', group: 'Nada' }))).toBe('No group "Nada".')
+})
+
 test('a 25th group is refused, by group and by create; an existing group still takes packs', async ($, on) => {
   const groups = Array.from({ length: 24 }, (_, i) => ({ id: `g${i}`, name: `G${i}` }))
   const world = boot(on, { store: { skillPacks2: [...groups.map(g => pk(`p${g.id}`, `P${g.id}`, g.id)), pk('z', 'Z')], packGroups: groups } })
@@ -777,7 +784,7 @@ test('move and rename take a group: its place in the list, its name', async ($, 
 test('old stored packs without a group load unchanged and list flat, in their order', async ($, on) => {
   const world = boot(on, { store: { skillPacks2: [pk('b', 'B'), null, pk('a', 'A')] } })
   await startOnPacks($)
-  expect(answered(await packTool($, { action: 'list' }))).toBe('Skill packs (2 of 48):\n- id b, "B" (0): no skills\n- id a, "A" (0): no skills')
+  expect(answered(await packTool($, { action: 'list' }))).toBe('Skill packs (2 of 48); list with pack or group gives their skills:\n- id b, "B" (0)\n- id a, "A" (0)')
   expect(await labelOf($, 'pack-btn-0')).toBe('B (0)')
   expect(await labelOf($, 'pack-btn-2')).toBe('A (0)')
   expect(world.stored.packGroups).toBeUndefined()

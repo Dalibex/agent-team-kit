@@ -93,7 +93,7 @@ test('an unknown action is refused and names the valid ones', () => {
 test('list says there are no packs, or lists each with its count', () => {
   expect(run(slots(), { action: 'list' })).toMatchObject({ text: 'No skill packs yet.' })
   expect(run(slots(pack('a', 'A'), pack('b', '')), { action: 'list' }).text).toBe(
-    'Skill packs (2 of 48):\n- id a, "A" (0): no skills\n- id b, unnamed (0): no skills',
+    'Skill packs (2 of 48); list with pack or group gives their skills:\n- id a, "A" (0)\n- id b, unnamed (0)',
   )
 })
 
