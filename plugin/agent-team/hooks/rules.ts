@@ -184,6 +184,34 @@ ${FIX_RERUN_RULE}
   it. A report without the command's output is not verified.
 - Tell me in one line what each agent did.`
 
+/** The parallel-pieces line as 0.10.5 shipped it, before waiting or reading stopped counting as the other piece. */
+const PARALLEL_0_10_5 = `- **Independent pieces in parallel**: parts of a change with clean
+  boundaries, one implementer each. Never two agents editing the same files.`
+const PARALLEL_RULE = `- **Independent pieces in parallel**: parts of a change with clean
+  boundaries, one implementer each, while you or another implementer build
+  another part at the same time. Never two agents editing the same files.`
+
+/** The work-directly line as 0.10.5 shipped it, before a short context sent Claude to a handover. */
+const DIRECT_0_10_5 = `Work directly for the rest: a handful of tool calls, a change inside context
+you already hold, a design question, or checking your own work.`
+const DIRECT_RULE = `Work directly for the rest: a handful of tool calls, a change inside context
+you already hold, a design question, or checking your own work. When the
+context runs short, the edits stay yours: write a handover for the next
+conversation.`
+
+/** The models paragraph as 0.10.5 shipped it, before it said that it applies once Claude delegates. */
+const MODELS_0_10_5 = `The implementer and the tester run on Sonnet. When one task touches security
+or authorization, data integrity (transactions, migrations, concurrency), a
+public interface, a change across modules or delicate domain logic, launch
+that agent with \`model: "opus"\` for that task only, and tell me in one line
+what you escalated and why.`
+const MODELS_RULE = `Once you have decided to delegate, the implementer and the tester run on
+Sonnet. When one task touches security or authorization, data integrity
+(transactions, migrations, concurrency), a public interface, a change across
+modules or delicate domain logic, launch that agent with \`model: "opus"\` for
+that task only, and tell me in one line what you escalated and why. An Opus
+implementer costs what you do: it pays off only for a piece in parallel.`
+
 /**
  * The rules, as the model reads them. The team is offered, not required: the
  * lead does most of the work and delegates where a subagent pays off, as
@@ -206,24 +234,18 @@ costs tokens and time. It pays off for:
 - **Reading to understand**: more than three files, or a long file you only
   need summarised, that you will not edit: the explorer. Work from its
   report, and reread only the files you are about to edit.
-- **Independent pieces in parallel**: parts of a change with clean
-  boundaries, one implementer each. Never two agents editing the same files.
+${PARALLEL_RULE}
 - **A long, noisy test run** whose output you need only as failures: the
   tester.
 - **An independent review** of a finished, non-trivial change before I commit
   it: the reviewer, which has not seen the code being written. Skip it for
   trivial or mechanical diffs; it is the costliest member.
 
-Work directly for the rest: a handful of tool calls, a change inside context
-you already hold, a design question, or checking your own work.
+${DIRECT_RULE}
 
 ### Models
 
-The implementer and the tester run on Sonnet. When one task touches security
-or authorization, data integrity (transactions, migrations, concurrency), a
-public interface, a change across modules or delicate domain logic, launch
-that agent with \`model: "opus"\` for that task only, and tell me in one line
-what you escalated and why.
+${MODELS_RULE}
 
 ### Briefs
 
@@ -292,7 +314,11 @@ const EXPLORER_READS = `- **Reading to understand**: more than three files, or a
 const EXPLORER_SEARCH_TRIAL = `- **A wide search** that would fill your context with files you will not
   edit: the explorer. Work from its report, and reread only the files you are
   about to edit.`
-const RULES_OFFERED_TRIAL = RULES_TEXT.replace(EXPLORER_READS, EXPLORER_SEARCH_TRIAL)
+/** The rules as 0.10.5 shipped them. */
+const RULES_0_10_5 = RULES_TEXT.replace(PARALLEL_RULE, PARALLEL_0_10_5)
+  .replace(DIRECT_RULE, DIRECT_0_10_5)
+  .replace(MODELS_RULE, MODELS_0_10_5)
+const RULES_OFFERED_TRIAL = RULES_0_10_5.replace(EXPLORER_READS, EXPLORER_SEARCH_TRIAL)
 
 /** The whole block as it sits in the file: the rules between their markers, lines joined by `eol`. */
 export const rulesBlock = (eol = '\n'): string => [RULES_START, ...RULES_TEXT.split('\n'), RULES_END].join(eol)
@@ -311,6 +337,7 @@ export const SHIPPED_BEFORE: readonly string[] = [
   RULES_0_10_2,
   RULES_0_10_4,
   RULES_OFFERED_TRIAL,
+  RULES_0_10_5,
 ]
 
 /** One line of a text: where it starts, where its content ends (line break excluded) and the content. */
