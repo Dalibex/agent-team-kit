@@ -468,6 +468,8 @@ export const register: Register = (on, options) => {
     // Counted as sent only once the prompt went on: one dropped beneath (a settings hook's block) never reached the model.
     if (passed.drop === undefined) {
       if (packHash !== packWas) await quietly(update($, packsSent, () => packHash))
+      // How often the packs' text goes out, for the trial ledger: the base the edit note is weighed against.
+      if (packLine.length > 0) await noteUse($, 'packs.offered')
       if (offHash !== offWas) await quietly(update($, offSent, () => offHash))
       if (loadHash !== loadWas) await quietly(update($, loadSent, () => loadHash))
     }
@@ -802,6 +804,8 @@ export const register: Register = (on, options) => {
           const ran = await next(e)
           if (ran.deny !== undefined || ran.isError === true) return ran
           await quietly(update($, team, t => ({ ...t, main: { ...t.main, skillsTold: true } })))
+          // Counted for the trial ledger: how often Claude edits before loading any picked skill.
+          await noteUse($, 'packs.editNote')
 
           return withNotes($, ran, [editSkillsNote(edit)])
         }

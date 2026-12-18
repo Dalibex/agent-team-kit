@@ -24,6 +24,9 @@ All notable changes to agent-team-kit. The format follows
 - The reviewer agent reads a `REVIEW.md` at the project root when there is
   one and reviews against its severities, checks and skips. Style and naming
   findings are capped at 5 nits. This repository has its own `REVIEW.md`.
+- While measuring, the trial ledger counts `packs.offered` (the picked
+  packs' text sent to Claude) and `packs.editNote` (an edit made before any
+  picked skill was loaded), to judge whether the edit note is still needed.
 
 ### Changed
 

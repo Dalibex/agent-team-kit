@@ -676,6 +676,22 @@ test('an edit with a pack picked and none of its skills loaded carries one line,
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
 })
 
+test('while measuring, the ledger counts the packs text sent and the edit note given', async ($, on) => {
+  const config = '/fake/config'
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const world = boot(on, { store: PICKED, env: { CLAUDE_CONFIG_DIR: config, AGENT_TEAM_MEASURE: '1' } })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toHaveLength(1)
+  await $.session.end({ reason: 'other', sessionId: 's1', resume: { id: 's1' } } as never)
+  const line = JSON.parse((world.files[`${config}/agent-team/runs/ledger.jsonl`] ?? '').trim()) as { uses?: Record<string, number> }
+  expect(line.uses?.['packs.offered']).toBe(1)
+  expect(line.uses?.['packs.editNote']).toBe(1)
+})
+
 test('a conversation resumed after the app restarts keeps the skills it loaded: its edits carry no note', async ($, on) => {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: 's1' }) as never)
