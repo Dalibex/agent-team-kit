@@ -398,6 +398,37 @@ test('after /cd the picks are the new project’s, and the old project’s are l
   expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
 })
 
+test('a move into a subfolder of the same git repository keeps the project and its picks', { options: { setupOffer: false } }, async ($, on) => {
+  const store = {
+    skillSlots: ['code-review', null, null, null, null, null, null, null],
+    armedByProject: { '/repo': { skills: ['code-review'], packs: [], at: 1 } },
+  }
+  const world = boot(on, { store })
+  world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  world.root = '/repo/plugin/sub'
+  await ask($, 'hola')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
+  // unpicked and picked again from the subfolder: the repository's entry is the one written
+  await press($, 'skills-loose', 'slot-btn-0', 'slot-btn-0')
+  const book = armedBookFrom(world.stored.armedByProject)
+  expect(book['/repo']?.skills).toEqual(['code-review'])
+  expect(book['/repo/plugin/sub']).toBeUndefined()
+})
+
+test('a session that starts in a subfolder of a git repository gets the repository’s picks', { options: { setupOffer: false } }, async ($, on) => {
+  const store = {
+    skillSlots: ['code-review', null, null, null, null, null, null, null],
+    armedByProject: { '/repo': { skills: ['code-review'], packs: [], at: 1 } },
+  }
+  const world = boot(on, { store })
+  world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+  world.root = '/repo/plugin/sub'
+  await $.session.start({ cwd: '/repo/plugin/sub', surface: 'desktop', isInteractive: true })
+  await ask($, 'hola')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
+})
+
 test('an open pack shows its skills and one ＋ slot, and an old padded pack keeps its skills', async ($, on) => {
   const world = boot(on, { store: { skillPacks: [PACK] } })
   await startOnPacks($)

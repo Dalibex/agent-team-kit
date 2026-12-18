@@ -37,6 +37,9 @@ All notable changes to agent-team-kit. The format follows
 
 ### Fixed
 
+- A `cd` into a subfolder of the project no longer makes the pane treat it
+  as another project with no picks: the project is the nearest folder with
+  a `.git` at or above the session's folder.
 - A conversation resumed after the app restarts no longer gets the "none of
   the picked packs' skills loaded" note on its first edit: the skills each
   conversation loaded are kept by its session id (the last 20) and read back

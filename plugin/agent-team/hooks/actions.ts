@@ -667,10 +667,28 @@ async function applyZones($: EngineInterface, input: Record<string, unknown>): P
   return { text: outcome.text, isError: false }
 }
 
+/**
+ * The project `folder` belongs to: the nearest folder at or above it that
+ * holds a `.git` (a repository, a linked worktree or a submodule), so a `cd`
+ * into a subfolder stays in the same project; with none, `folder` itself.
+ */
+export async function projectFolderOf($: EngineInterface, folder: string): Promise<string> {
+  const base = folder.replace(/[\\/]+$/, '')
+  for (let dir = base; dir !== ''; ) {
+    if (await $.fs.exists(`${dir}/.git`).catch(() => false)) return dir
+    const cut = Math.max(dir.lastIndexOf('/'), dir.lastIndexOf('\\'))
+    if (cut <= 0 || /^[a-z]:$/i.test(dir)) break
+    dir = dir.slice(0, cut)
+  }
+
+  return folder
+}
+
 /** Follows the session to its new project root after `/cd` or a worktree move; a root it cannot read changes nothing. */
 export async function followProject($: EngineInterface): Promise<void> {
-  const folder = await $.session.root().catch(() => undefined)
-  if (folder === undefined || folder === '') return
+  const root = await $.session.root().catch(() => undefined)
+  if (root === undefined || root === '') return
+  const folder = await projectFolderOf($, root)
   if (projectKeyOf(folder) === (await read($, project))) return
   await loadProject($, folder)
   // A session may start in a spare folder and reach its project later: setup is asked for the new root.
