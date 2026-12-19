@@ -1922,7 +1922,7 @@ export const skillSearchText = (search: {
  * Installed skills in no pack (built-in ones and the project's own, `local`,
  * left out: those never go in a pack), by plugin; skills in more than one pack;
  * packs past PACK_AUDIT_MAX skills, with how many projects pick them or give
- * them a zone; packs without an about; and pack skills the session does not
+ * them a zone (only names a pack can hold count, so no MCP prompt); packs without an about; and pack skills the session does not
  * have, once its list is known. A check with nothing to say is left out.
  */
 export const packAuditText = (audit: {
@@ -1934,7 +1934,8 @@ export const packAuditText = (audit: {
 }): string => {
   const held = audit.list.filter((p): p is Pack => p !== null)
   const title = (p: Pack): string => (p.name === '' ? `id ${p.id}` : `"${p.name}"`)
-  const counted = audit.installed.filter(c => c.isBuiltin !== true && !audit.local.includes(c.name))
+  // Only what a pack can hold counts: an MCP server's prompt (a name with spaces) is listed beside the skills, not one.
+  const counted = audit.installed.filter(c => c.isBuiltin !== true && !audit.local.includes(c.name) && SKILL_NAME.test(c.name))
   const inPacks = new Set(held.flatMap(p => p.skills))
   const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
   // In no pack, by plugin: the plugins in name order, the skills with no plugin last.

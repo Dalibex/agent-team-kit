@@ -26,6 +26,8 @@ const COMMANDS = [
   { name: 'lonely', description: 'In no pack', source: 'user' },
   { name: 'urban-guide', description: 'This project only', source: 'project' },
   { name: 'plugin-authoring', description: 'Mods', source: 'builtin' },
+  // an MCP server's prompt: listed beside the skills, but no pack can hold a name with spaces
+  { name: 'claude.ai Expo:onboarding (MCP)', description: 'Onboarding', source: 'mcp' },
 ]
 
 test('audit names what to tidy: skills in no pack by plugin, skills in two packs, big packs, packs without an about, skills not installed', async ($, on) => {
