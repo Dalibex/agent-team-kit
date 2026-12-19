@@ -151,11 +151,36 @@ test('installed skills in no pack and skills of plugins off here are found too, 
   )
 })
 
-test('at most 30 skills are named, the rest counted', () => {
+test('at most 15 skills are named, the rest counted', () => {
   const many = Array.from({ length: 40 }, (_, i) => `acme:widget-${i}`)
   const text = search({ asked: ['widget'], list: slots(pack('w', 'W', many)) })
-  expect(text.split('"acme:widget-').length - 1).toBe(30)
-  expect(text.endsWith('(10 more matches: use more exact words.)')).toBe(true)
+  expect(text.split('"acme:widget-').length - 1).toBe(15)
+  expect(text.endsWith('(25 more matches: use more exact words.)')).toBe(true)
+})
+
+test('the skills matching the most words come alone when there are five or more of them', () => {
+  const both = Array.from({ length: 6 }, (_, i) => `acme:cron-vercel-${i}`)
+  const one = ['acme:vercel-env', 'acme:vercel-domains', 'acme:cron-tab']
+  const text = search({ asked: ['cron', 'vercel'], list: slots(pack('v', 'V', [...one, ...both])) })
+  expect(text).toBe(`Packs holding cron, vercel:\n- id v, "V": ${both.map(n => `"${n}"`).join(', ')}\n(3 more matches: use more exact words.)`)
+})
+
+test('fewer than five best matches are topped up with the next best, up to five', () => {
+  const off = [
+    {
+      id: 'vercel@m',
+      name: 'vercel',
+      skills: ['vercel:a', 'vercel:b', 'vercel:c', 'vercel:d', 'vercel:e', 'vercel:schedules'],
+      about: { 'vercel:schedules': 'Cron jobs on Vercel' },
+    },
+  ]
+  const text = search({ asked: ['cron', 'vercel'], off })
+  expect(text).toBe('Off here, enable asks the person:\n- vercel@m: "vercel:schedules", "vercel:a", "vercel:b", "vercel:c", "vercel:d"\n(1 more matches: use more exact words.)')
+})
+
+test('a description matches a word only where a word starts: test finds testing and stress-test, not latest', () => {
+  const installed = [choice('x:news', 'Shows the latest news'), choice('x:plan', 'Stress-test a plan'), choice('x:qa', 'Testing tools')]
+  expect(search({ asked: ['test'], installed })).toBe('Installed, in no pack:\n- "x:plan" (Stress-test a plan)\n- "x:qa" (Testing tools)')
 })
 
 test('create takes the first free slot, even after a gap, and refuses when all 48 are taken', () => {

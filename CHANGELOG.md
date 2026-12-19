@@ -49,7 +49,10 @@ All notable changes to agent-team-kit. The format follows
   descriptions, the packs' names and abouts, the installed skills in no pack
   and the skills of the plugins off here (their description read from each
   `SKILL.md`). Hits come best first, a skill found by its description with a
-  piece of it, and at most 30 skills, whatever the packs.
+  piece of it. The skills matching the most words come alone when there
+  are five or more of them, else topped up to five; at most 15 are named,
+  whatever the packs. A word in a description counts only where a word
+  starts (`test` finds "testing", not "latest").
 
 ### Fixed
 

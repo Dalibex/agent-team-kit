@@ -1765,31 +1765,46 @@ const searchWords = (asked: readonly string[]): string[][] =>
     return words.length > 1 ? words.filter(w => w.length >= 3) : words
   })
 
+/** Whether a word starts somewhere in a text: `test` is in "testing" and "stress-test", not in "latest". */
+const startsIn = (text: string, word: string): boolean => {
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1] ?? '')) return true
+
+  return false
+}
+
 /**
- * How well a skill matches a search: 2 for each word in its name (or its bare
- * name equal to the word's), 1 for each word only in its description; 0 is
- * no match. `byName` says whether any word was in the name.
+ * How well a skill matches a search: `cover`, how many of the words it has;
+ * `score`, 2 for each word in its name (or its bare name equal to the word's)
+ * and 1 for each word only where a word of its description starts; `byName`,
+ * whether any word was in the name. A cover of 0 is no match.
  */
-const skillScore = (name: string, description: string, words: readonly string[][]): { score: number; byName: boolean } => {
+const skillScore = (name: string, description: string, words: readonly string[][]): { cover: number; score: number; byName: boolean } => {
   const full = searchable(name)
   const about = searchable(description)
+  let cover = 0
   let score = 0
   let byName = false
-  for (const word of words.flat()) {
+  for (const word of new Set(words.flat())) {
     if (full.includes(word) || bareSkill(word) === bareSkill(full)) {
       score += 2
+      cover += 1
       byName = true
-    } else if (about.includes(word)) score += 1
+    } else if (startsIn(about, word)) {
+      score += 1
+      cover += 1
+    }
   }
 
-  return { score, byName }
+  return { cover, score, byName }
 }
 
 /** Whether a skill's name matches a search, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
 export const holdsSkill = (name: string, asked: readonly string[]): boolean => skillScore(name, '', searchWords(asked)).byName
 
 /** Most skills a search names; the rest are counted. */
-export const SEARCH_MAX = 30
+export const SEARCH_MAX = 15
+/** Fewest skills a search names when there are that many matches: the best ones are topped up with the next. */
+export const SEARCH_MIN = 5
 /** How much of a description a search shows next to a skill found by it. */
 const SEARCH_ABOUT_MAX = 60
 
@@ -1809,68 +1824,58 @@ export const skillSearchText = (search: {
 }): string => {
   const words = searchWords(search.asked)
   const aboutOf = (name: string): string => search.installed.find(c => c.name === name)?.description ?? ''
-  type Hit = { name: string; score: number; byName: boolean; about: string }
-  const hitsOf = (names: readonly string[], about: (name: string) => string): Hit[] =>
-    names
-      .map(name => ({ name, ...skillScore(name, about(name), words), about: about(name) }))
-      .filter(hit => hit.score > 0)
-      .sort((a, b) => b.score - a.score)
-  const packWords = (p: Pack): boolean => {
-    const text = searchable(`${p.name} ${p.about ?? ''}`)
-
-    return words.flat().some(word => text.includes(word))
-  }
+  /** A match: a skill (`name`) in a pack, in no pack or in a plugin off here, or a pack by its own name and about (`name` ''). */
+  type Hit = { where: 'pack' | 'loose' | 'off'; owner: string; name: string; about: string; cover: number; score: number; byName: boolean }
+  const hitsOf = (where: Hit['where'], owner: string, names: readonly string[], about: (name: string) => string): Hit[] =>
+    names.map(name => ({ where, owner, name, about: about(name), ...skillScore(name, about(name), words) })).filter(hit => hit.cover > 0)
+  const shelves = packShelves(search.list, search.groups)
   const inPacks = new Set(search.list.flatMap(p => p?.skills ?? []))
-  const packRows = packShelves(search.list, search.groups).flatMap(shelf =>
-    shelf.packs.flatMap(({ pack }) => {
-      const hits = hitsOf(pack.skills, aboutOf)
-      const isNamed = packWords(pack)
+  const all: Hit[] = [
+    ...shelves.flatMap(shelf =>
+      shelf.packs.flatMap(({ pack }) => {
+        const own = searchable(`${pack.name} ${pack.about ?? ''}`)
+        const cover = new Set(words.flat().filter(word => startsIn(own, word))).size
 
-      return hits.length === 0 && !isNamed ? [] : [{ pack, group: shelf.group, hits, best: hits[0]?.score ?? 0 }]
-    }),
-  )
-  // Stable: packs that match equally keep the pane's order.
-  packRows.sort((a, b) => b.best - a.best)
-  const loose = hitsOf(
-    search.installed.filter(c => c.isBuiltin !== true && !inPacks.has(c.name)).map(c => c.name),
-    aboutOf,
-  )
-  const offRows = search.off.flatMap(plugin => {
-    const hits = hitsOf(plugin.skills, name => plugin.about?.[name] ?? '')
+        return [...hitsOf('pack', pack.id, pack.skills, aboutOf), ...(cover === 0 ? [] : [{ where: 'pack' as const, owner: pack.id, name: '', about: '', cover, score: cover, byName: false }])]
+      }),
+    ),
+    ...hitsOf('loose', '', search.installed.filter(c => c.isBuiltin !== true && !inPacks.has(c.name)).map(c => c.name), aboutOf),
+    ...search.off.flatMap(plugin => hitsOf('off', plugin.id, plugin.skills, name => plugin.about?.[name] ?? '')),
+  ]
+  if (all.length === 0) return `Nothing matches ${search.asked.join(', ')}.`
 
-    return hits.length === 0 ? [] : [{ plugin, hits }]
-  })
-
-  let left = SEARCH_MAX
-  let dropped = 0
-  const take = (hits: readonly Hit[]): Hit[] => {
-    const kept = hits.slice(0, Math.max(left, 0))
-    dropped += hits.length - kept.length
-    left -= kept.length
-
-    return kept
-  }
+  // The matches with the most words, best first; fewer than SEARCH_MIN of them are topped up with the next best; at most SEARCH_MAX.
+  const ranked = [...all].sort((x, y) => y.cover - x.cover || y.score - x.score)
+  const most = ranked[0]?.cover ?? 0
+  const best = ranked.filter(hit => hit.cover === most)
+  const chosen = (best.length >= SEARCH_MIN ? best : ranked.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
+  const dropped = all.length - chosen.length
   const named = (hit: Hit): string => `"${hit.name}"${hit.byName || hit.about === '' ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
-  const packLines = packRows.map(({ pack, group, hits }) => {
-    const kept = take(hits)
-    const title = `- id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${group === null ? '' : `, group "${group.name}"`}`
+  const order = (owner: string, where: Hit['where']): Hit[] => chosen.filter(hit => hit.where === where && hit.owner === owner)
 
-    return `${title}: ${kept.length === 0 ? 'its name or about matches' : kept.map(named).join(', ')}`
-  })
-  const looseLines = take(loose).map(hit => `- ${named(hit)}`)
-  const offLines = offRows.flatMap(({ plugin, hits }) => {
-    const kept = take(hits)
+  const packLines = shelves
+    .flatMap(shelf => shelf.packs.map(({ pack }) => ({ pack, group: shelf.group, hits: order(pack.id, 'pack') })))
+    .filter(row => row.hits.length > 0)
+    .sort((x, y) => chosen.indexOf(x.hits[0] as Hit) - chosen.indexOf(y.hits[0] as Hit))
+    .map(({ pack, group, hits }) => {
+      const skills = hits.filter(hit => hit.name !== '')
+      const title = `- id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${group === null ? '' : `, group "${group.name}"`}`
 
-    return kept.length === 0 ? [] : [`- ${plugin.id}: ${kept.map(named).join(', ')}`]
+      return `${title}: ${skills.length === 0 ? 'its name or about matches' : skills.map(named).join(', ')}`
+    })
+  const looseLines = order('', 'loose').map(hit => `- ${named(hit)}`)
+  const offLines = search.off.flatMap(plugin => {
+    const hits = order(plugin.id, 'off')
+
+    return hits.length === 0 ? [] : [`- ${plugin.id}: ${hits.map(named).join(', ')}`]
   })
-  const lines = [
+
+  return [
     ...(packLines.length === 0 ? [] : [`Packs holding ${search.asked.join(', ')}:`, ...packLines]),
     ...(looseLines.length === 0 ? [] : ['Installed, in no pack:', ...looseLines]),
     ...(offLines.length === 0 ? [] : ['Off here, enable asks the person:', ...offLines]),
-  ]
-  if (lines.length === 0) return `Nothing matches ${search.asked.join(', ')}.`
-
-  return [...lines, ...(dropped === 0 ? [] : [`(${dropped} more matches: use more exact words.)`])].join('\n')
+    ...(dropped === 0 ? [] : [`(${dropped} more matches: use more exact words.)`]),
+  ].join('\n')
 }
 
 /** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
