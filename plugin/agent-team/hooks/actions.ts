@@ -650,21 +650,19 @@ function changeZones($: EngineInterface, input: Record<string, unknown>): Promis
 async function applyZones($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const key = await read($, project)
   if (key === '') return { text: "The session's project is not known yet; try again in a moment.", isError: true }
-  const stored = await $.store.get(ZONES_KEY).then(
-    value => ({ isRead: true, book: zoneBookFrom(value) }),
-    () => ({ isRead: false, book: {} as ZoneBook }),
-  )
   const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
-  const outcome = zoneToolOn(list, stored.isRead ? (stored.book[key] ?? NO_ZONES) : await read($, zones), input)
+  // By compare-and-set: a split's carry another window wrote in between is kept.
+  const written = await casStore($, ZONES_KEY, value => {
+    const book = zoneBookFrom(value)
+    const outcome = zoneToolOn(list, book[key] ?? NO_ZONES, input)
+    if (outcome.isError === true) return { result: outcome, isKept: true }
+    const rest = Object.fromEntries(Object.entries(book).filter(([one]) => one !== key))
+
+    return { value: Object.keys(outcome.zones).length === 0 ? rest : { ...rest, [key]: outcome.zones }, result: outcome }
+  })
+  if (written === undefined) return { text: 'The zone could not be saved; nothing changed.', isError: true }
+  const outcome = written.result
   if (outcome.isError === true) return { text: outcome.text, isError: true }
-  if (stored.isRead) {
-    const rest = Object.fromEntries(Object.entries(stored.book).filter(([one]) => one !== key))
-    const isSaved = await $.store.set(ZONES_KEY, Object.keys(outcome.zones).length === 0 ? rest : { ...rest, [key]: outcome.zones }).then(
-      () => true,
-      () => false,
-    )
-    if (!isSaved) return { text: 'The zone could not be saved; nothing changed.', isError: true }
-  }
   await update($, zones, () => outcome.zones)
 
   return { text: outcome.text, isError: false }
@@ -831,10 +829,14 @@ async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): 
   const changed = change({ list: was, groups: before })
   const next = changed.list
   const nextGroups = groupsKept(was, next, changed.groups)
-  // The groups are written first: a group left with no pack is harmless (the pane hides it), while a pack pointing at a group
-  // that was never written would show under Other. Should the packs then fail, the packs stay as they were.
-  if (stored.isRead && JSON.stringify(nextGroups) !== JSON.stringify(before) && !(await $.store.set(PACK_GROUPS_KEY, nextGroups).then(() => true, () => false))) return false
+  // The groups the change makes are written first, beside the ones it may empty: a pack never points at a group that was not
+  // stored, and should the packs then fail, no group they still use is gone. Once the packs are in, the emptied groups go,
+  // best effort: one left with no pack is harmless, the pane hides it.
+  const isGroupsChanged = JSON.stringify(nextGroups) !== JSON.stringify(before)
+  const both = [...before, ...nextGroups.filter(g => !before.some(one => one.id === g.id))].map(g => nextGroups.find(one => one.id === g.id) ?? g)
+  if (stored.isRead && isGroupsChanged && !(await $.store.set(PACK_GROUPS_KEY, both).then(() => true, () => false))) return false
   if (stored.isRead && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
+  if (stored.isRead && isGroupsChanged && JSON.stringify(both) !== JSON.stringify(nextGroups)) await quietly($.store.set(PACK_GROUPS_KEY, nextGroups))
   await update($, packs, () => next)
   await update($, packGroups, () => nextGroups)
 
@@ -1080,8 +1082,11 @@ async function forgetPack($: EngineInterface, id: string): Promise<void> {
 /** Takes a deleted pack's zones out of the stored book and the session's copy; a store that fails leaves the book as it was. */
 function pruneZones($: EngineInterface, id: string): Promise<void> {
   const done = zoneQueue.then(async () => {
-    const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
-    if (book !== undefined && Object.values(book).some(one => id in one)) await quietly($.store.set(ZONES_KEY, withoutPackZones(book, id)))
+    await casStore($, ZONES_KEY, value => {
+      const book = zoneBookFrom(value)
+
+      return Object.values(book).some(one => id in one) ? { value: withoutPackZones(book, id), result: undefined } : { result: undefined, isKept: true }
+    })
     await update($, zones, list => {
       if (!(id in list)) return list
       const { [id]: _gone, ...rest } = list
@@ -1205,9 +1210,10 @@ async function splitPacks($: EngineInterface, input: Record<string, unknown>, in
   const outcome = made.outcome
   const carry = outcome?.carry
   if (outcome === undefined || outcome.isError === true || !isSaved || carry === undefined) {
-    await uncarry($, dry.carry, links)
+    const isUndone = await uncarry($, dry.carry, links)
+    const why = outcome?.isError === true ? outcome.text : 'The packs could not be saved, so nothing moved; try again.'
 
-    return { text: outcome?.isError === true ? outcome.text : 'The packs could not be saved, so nothing moved; try again.', isError: true }
+    return { text: isUndone ? why : `${why}\nThe carried picks or zones could not be taken back: some projects may now pick the target pack too.`, isError: true }
   }
   // Another window changed the packs between the dry run and the write: the carry goes where the skills went.
   if (carry.to !== dry.carry.to || carry.from !== dry.carry.from) {
@@ -1257,19 +1263,20 @@ async function carryLinks($: EngineInterface, carry: PackCarry): Promise<Carried
   return { picked: picked.projects, zoned: zoned.before }
 }
 
-/** Takes a carry back: the picks it added, and each project's zone for the target as it stood. */
-async function uncarry($: EngineInterface, carry: PackCarry, carried: Carried): Promise<void> {
+/** Takes a carry back: the picks it added, and each project's zone for the target as it stood. False when the store failed. */
+async function uncarry($: EngineInterface, carry: PackCarry, carried: Carried): Promise<boolean> {
+  let isDone = true
   if (carried.picked.length > 0) {
-    await changePickBook($, book => ({
+    isDone = (await changePickBook($, book => ({
       book: Object.fromEntries(
         Object.entries(book).map(([key, entry]) => [key, carried.picked.includes(key) ? { ...entry, packs: entry.packs.filter(one => one !== carry.to) } : entry] as const),
       ),
       projects: carried.picked,
-    }))
+    }))) !== undefined
   }
   const zoned = Object.keys(carried.zoned)
   if (zoned.length > 0) {
-    await changeZoneBook($, book => ({
+    isDone = (await changeZoneBook($, book => ({
       book: Object.fromEntries(
         Object.entries(book).map(([key, zones]) => {
           if (!zoned.includes(key)) return [key, zones] as const
@@ -1280,8 +1287,10 @@ async function uncarry($: EngineInterface, carry: PackCarry, carried: Carried): 
         }),
       ),
       projects: zoned,
-    }))
+    }))) !== undefined && isDone
   }
+
+  return isDone
 }
 
 /** What a carry says to the model, and the review marks of the other projects it reached. */

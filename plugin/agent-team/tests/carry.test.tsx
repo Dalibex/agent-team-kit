@@ -278,3 +278,45 @@ test('a split names bad skill names and a group it cannot use on an existing pac
   expect(said).toContain('Not skill names, left out: "rm -rf /".')
   expect(said).toContain('group is for a new pack: "Docker" stays where it is.')
 })
+
+test('a pack change whose packs cannot be written keeps the groups its packs still use', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($)
+  world.failStoreSet = key => key === 'skillPacks2'
+  expect(answered(await packTool($, { action: 'group', pack: 'java', group: 'B2' }))).toContain('could not be saved')
+  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toContain('Backend')
+  // once the store takes writes, the emptied group goes
+  world.failStoreSet = undefined
+  await packTool($, { action: 'group', pack: 'java', group: 'B2' })
+  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toEqual(['B2'])
+})
+
+test('a split whose packs cannot be written takes the carried picks back', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($)
+  world.failStoreSet = key => key === 'skillPacks2'
+  expect(answered(await packTool($, { action: 'split', pack: 'java', skills: ['java-build'], into: 'Base' }))).toContain('nothing moved')
+  expect(armedBookFrom(world.stored.armedByProject)['/jarvis']?.packs).toEqual(['java'])
+  expect(zoneBookFrom(world.stored.packZones)['/urban']?.base).toBeUndefined()
+  expect(zoneBookFrom(world.stored.packZones)['/jarvis']?.base).toEqual(['**'])
+})
+
+test('a zone set in one window keeps a carry another window wrote meanwhile', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($, '/web')
+  let isRaced = false
+  world.onStoreGet = async key => {
+    if (key !== 'packZones' || isRaced) return
+    isRaced = true
+    const book = world.stored.packZones as Record<string, Record<string, string[]>>
+    world.stored.packZones = { ...book, '/urban': { ...book['/urban'], docker: ['api/**'] } }
+    world.versions.packZones = (world.versions.packZones ?? 0) + 1
+  }
+  await packTool($, { action: 'zone', pack: 'base', globs: ['web/**'] })
+  const book = zoneBookFrom(world.stored.packZones)
+  expect(book['/web']?.base).toEqual(['web/**'])
+  expect(book['/urban']?.docker).toEqual(['api/**'])
+})
