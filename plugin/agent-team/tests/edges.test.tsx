@@ -133,6 +133,19 @@ test('a pack found by its name or about, without accents or case, is named even 
   expect(search({ asked: ['DEPURACION'], list })).toBe('Packs holding DEPURACION:\n- id p, "Python": its name or about matches')
 })
 
+test('a pack found by its about lends its words to the skills in it that match on their own, so they show instead of the pack alone', () => {
+  // the 2026-12-19 reorganization: abouts with the words agents search outranked their own skills and hid them under "N more"
+  const list = slots(
+    { ...pack('sb', 'Spring Boot', ['j:spring-boot', 'j:spring-web', 'j:jpa-repos']), about: 'Spring Boot REST endpoints and tests, pruebas' },
+    { ...pack('d', 'Debug', ['tdd']), about: 'tests' },
+  )
+  const installed = [choice('j:spring-boot', 'Spring Boot apps'), choice('j:spring-web', 'REST endpoints in Spring'), choice('j:jpa-repos', 'Repositories and JPA'), choice('tdd', 'Write tests first')]
+  // jpa-repos matches no word itself, so the pack's words do not make it a hit
+  expect(search({ asked: ['spring boot', 'REST endpoint', 'tests', 'pruebas'], list, installed })).toBe(
+    'Packs holding spring boot, REST endpoint, tests, pruebas:\n- id sb, "Spring Boot": "j:spring-boot", "j:spring-web"\n(2 more in pack "Debug".)',
+  )
+})
+
 test('the words of a sentence are searched one by one, short ones left out, and the best match comes first', () => {
   const list = slots(pack('g', 'Games', ['acme:unity-anim', 'acme:audio']), pack('m', 'Models', ['acme:rig']))
   const installed = [choice('acme:unity-anim', 'Animate characters in Unity'), choice('acme:audio', 'Sound for a game'), choice('acme:rig', 'Rig characters for Unity')]

@@ -47,6 +47,9 @@ All notable changes to agent-team-kit. The format follows
 
 ### Changed
 
+- The pack tool's search shows the skills of a pack found by its name or
+  about, when they match a word themselves, instead of the pack alone. With
+  abouts full of search words, a pack outranked its own skills and hid them.
 - The team rules close two gaps that led Claude to hand a single change to
   an implementer: a piece counts as parallel only while another part of the
   change is built at the same time, and a short context calls for a handover,

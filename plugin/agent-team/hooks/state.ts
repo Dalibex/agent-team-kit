@@ -1783,26 +1783,27 @@ const startsIn = (text: string, word: string): boolean => {
  * How well a skill matches a search: `cover`, how many of the words it has;
  * `score`, 2 for each word in its name (or its bare name equal to the word's)
  * and 1 for each word only where a word of its description starts; `byName`,
- * whether any word was in the name. A cover of 0 is no match.
+ * whether any word was in the name; `matched`, the words it has. A cover of 0
+ * is no match.
  */
-const skillScore = (name: string, description: string, words: readonly string[]): { cover: number; score: number; byName: boolean } => {
+const skillScore = (name: string, description: string, words: readonly string[]): { cover: number; score: number; byName: boolean; matched: string[] } => {
   const full = searchable(name)
   const about = searchable(description)
-  let cover = 0
   let score = 0
   let byName = false
+  const matched: string[] = []
   for (const word of words) {
     if (full.includes(word) || bareSkill(word) === bareSkill(full)) {
       score += 2
-      cover += 1
+      matched.push(word)
       byName = true
     } else if (startsIn(about, word)) {
       score += 1
-      cover += 1
+      matched.push(word)
     }
   }
 
-  return { cover, score, byName }
+  return { cover: matched.length, score, byName, matched }
 }
 
 /** Whether a skill's name matches a search, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
@@ -1835,17 +1836,24 @@ export const skillSearchText = (search: {
   const aboutOf = (name: string): string => search.installed.find(c => c.name === name)?.description ?? ''
   /** A match: a skill (`name`) in a pack, in no pack or in a plugin off here, or a pack by its own name and about (`name` ''). */
   type Hit = { where: 'pack' | 'loose' | 'off'; owner: string; name: string; about: string; cover: number; score: number; byName: boolean }
-  const hitsOf = (where: Hit['where'], owner: string, names: readonly string[], about: (name: string) => string): Hit[] =>
-    names.map(name => ({ where, owner, name, about: about(name), ...skillScore(name, about(name), words) })).filter(hit => hit.cover > 0)
+  /** The hits among `names`; a skill that matches on its own also takes the words its pack's name and about hold (`lent`), so a pack found by its about shows the skills in it that fit rather than standing in for them. */
+  const hitsOf = (where: Hit['where'], owner: string, names: readonly string[], about: (name: string) => string, lent: readonly string[] = []): Hit[] =>
+    names.flatMap(name => {
+      const { matched, score, byName } = skillScore(name, about(name), words)
+      if (matched.length === 0) return []
+
+      return [{ where, owner, name, about: about(name), cover: new Set([...matched, ...lent]).size, score: score + lent.length, byName }]
+    })
   const shelves = packShelves(search.list, search.groups)
   const inPacks = new Set(search.list.flatMap(p => p?.skills ?? []))
   const all: Hit[] = [
     ...shelves.flatMap(shelf =>
       shelf.packs.flatMap(({ pack }) => {
         const own = searchable(`${pack.name} ${pack.about ?? ''}`)
-        const cover = words.filter(word => startsIn(own, word)).length
+        const lent = words.filter(word => startsIn(own, word))
+        const cover = lent.length
 
-        return [...hitsOf('pack', pack.id, pack.skills, aboutOf), ...(cover === 0 ? [] : [{ where: 'pack' as const, owner: pack.id, name: '', about: '', cover, score: cover, byName: false }])]
+        return [...hitsOf('pack', pack.id, pack.skills, aboutOf, lent), ...(cover === 0 ? [] : [{ where: 'pack' as const, owner: pack.id, name: '', about: '', cover, score: cover, byName: false }])]
       }),
     ),
     ...hitsOf('loose', '', search.installed.filter(c => c.isBuiltin !== true && !inPacks.has(c.name)).map(c => c.name), aboutOf),
