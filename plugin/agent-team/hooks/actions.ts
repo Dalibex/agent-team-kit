@@ -17,8 +17,8 @@ import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
-import type { ArmedEntry, RoleModelRow, SetupStep } from '../types'
-import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones } from './state'
+import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
+import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText } from './state'
 import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
@@ -1000,8 +1000,8 @@ function pruneZones($: EngineInterface, id: string): Promise<void> {
  */
 export async function runPackTool($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   await noteUse($, 'skillPacks')
-  // A search's words are not skill names: it only needs the session's list read once.
-  const isSearch = input.action === 'list'
+  // A search's words are not skill names: it, like the audit, only needs the session's list read once.
+  const isSearch = input.action === 'list' || input.action === 'audit'
   const named = !isSearch && Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string') : []
   // A list that could not be read counts as unknown: the tool then refuses to add rather than take any name.
   const isListed = isSearch ? await ensureChoices($, []).then(() => true, () => false) : named.length === 0 || (await ensureChoices($, named).then(() => true, () => false))
@@ -1009,6 +1009,7 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   if (input.action === 'zone') return changeZones($, input)
+  if (input.action === 'audit') return { text: await auditPacks($, installed), isError: false }
   // A pack is deleted only by the person: from whichever path, the tool's delete raises the pane's card.
   if (input.action === 'delete') return requestPackDelete($, input).then(asked => ({ text: asked.text, isError: asked.isError === true }))
   if (input.action === 'list') {
@@ -1072,6 +1073,17 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   if (outcome.carry === undefined) return { text: outcome.text, isError: false }
 
   return { text: [outcome.text, ...(await carryPack($, outcome.carry))].join('\n'), isError: false }
+}
+
+/** The audit over what the store holds now: the packs, every project's picks and zones, and this project's own skills. */
+async function auditPacks($: EngineInterface, installed: readonly SkillChoice[]): Promise<string> {
+  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const armedBook = await $.store.get(ARMED_KEY).then(armedBookFrom, () => ({}))
+  const zoneBook = (await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)) ?? {}
+  const root = await read($, cwd)
+  const local = root === '' ? [] : await $.fs.list(`${root.replace(/[\\/]+$/, '')}/.claude/skills`).then(entries => entries.map(entry => entry.name), () => [])
+
+  return packAuditText({ list, installed, local, armed: armedBook, zoneBook })
 }
 
 /**

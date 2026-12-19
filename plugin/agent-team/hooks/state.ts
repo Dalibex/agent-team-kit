@@ -56,6 +56,9 @@ export const PACK_COUNT = 48
 export const PACK_GROUP_COUNT = 24
 /** Most skills a pack keeps; its list is kept compact, with no empty slots. */
 export const PACK_SIZE = 99
+/** A pack the audit calls big past this many skills: small packs on one theme are the ones a search and a pick get right. */
+export const PACK_AUDIT_MAX = 12
+
 /** Skill slots an open pack shows per page. */
 export const PACK_PAGE = 20
 /** Longest pack name kept; the pixel-free button shows it whole up to this. */
@@ -1709,13 +1712,13 @@ export const SKILL_NAME = /^[\w.:-]{1,100}$/
 
 /** The tool the model manages the packs with, as it calls it: `mcp__agent-team__skill_packs`. */
 export const PACK_TOOL = 'skill_packs'
-export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'split', 'delete', 'enable', 'zone', 'about', 'group', 'move'] as const
+export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'split', 'audit', 'delete', 'enable', 'zone', 'about', 'group', 'move'] as const
 
 /** The pack tool's description and schema: short, the model reads them. */
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
-    'Skill packs: list {pack?|group?|skills?: search words}; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
+    'Skill packs: list {pack?|group?|skills?: search words}; audit; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
     "split {pack, skills, into}: moves them, every project's picks and zones follow; " +
     'delete {pack}: asks in the pane; enable {plugin, scope?}: asks to turn it on; ' +
     'zone {pack, globs}; about {pack, text}; group {pack, group}; move {pack, position}. ' +
@@ -1723,7 +1726,11 @@ export const PACK_TOOL_SPEC = {
   inputSchema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: [...PACK_TOOL_ACTIONS] },
+      action: {
+        type: 'string',
+        enum: [...PACK_TOOL_ACTIONS],
+        description: `audit changes nothing: it names skills in no pack or in several, packs over ${PACK_AUDIT_MAX} skills or without an about, and pack skills not installed.`,
+      },
       pack: { type: 'string', description: 'The pack: its id or exact name. For list: that pack with its skills; list alone gives every pack without them.' },
       group: {
         type: 'string',
@@ -1907,6 +1914,69 @@ export const skillSearchText = (search: {
   return [
     ...rows.flatMap((row, i) => (rows[i - 1]?.where === row.where ? [row.line] : [heading[row.where], row.line])),
     ...leftOut(all.filter(hit => !chosen.includes(hit))),
+  ].join('\n')
+}
+
+/**
+ * The pack tool's audit, read-only: fixed checks that hold for anyone's packs.
+ * Installed skills in no pack (built-in ones and the project's own, `local`,
+ * left out: those never go in a pack), by plugin; skills in more than one pack;
+ * packs past PACK_AUDIT_MAX skills, with how many projects pick them or give
+ * them a zone; packs without an about; and pack skills the session does not
+ * have, once its list is known. A check with nothing to say is left out.
+ */
+export const packAuditText = (audit: {
+  list: readonly (Pack | null)[]
+  installed: readonly SkillChoice[]
+  local: readonly string[]
+  armed: Record<string, ArmedEntry>
+  zoneBook: ZoneBook
+}): string => {
+  const held = audit.list.filter((p): p is Pack => p !== null)
+  const title = (p: Pack): string => (p.name === '' ? `id ${p.id}` : `"${p.name}"`)
+  const counted = audit.installed.filter(c => c.isBuiltin !== true && !audit.local.includes(c.name))
+  const inPacks = new Set(held.flatMap(p => p.skills))
+  const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+  // In no pack, by plugin: the plugins in name order, the skills with no plugin last.
+  const loose = counted.filter(c => !inPacks.has(c.name)).map(c => c.name)
+  const pluginOf = (name: string): string => (name.includes(':') ? name.slice(0, name.indexOf(':')) : '')
+  const plugins = [...new Set(loose.map(pluginOf))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+  const byPlugin = plugins.map(plugin => {
+    const names = loose.filter(n => pluginOf(n) === plugin).map(n => (plugin === '' ? n : n.slice(plugin.length + 1)))
+
+    return `${plugin === '' ? 'no plugin' : plugin}: ${names.join(', ')}`
+  })
+  const twice = [...inPacks].flatMap(name => {
+    const owners = held.filter(p => p.skills.includes(name))
+
+    return owners.length > 1 ? [`"${name}" in ${owners.map(title).join(', ')}`] : []
+  })
+  const big = held.filter(p => p.skills.length > PACK_AUDIT_MAX).map(p => {
+    const picked = Object.values(audit.armed).filter(entry => entry.packs.includes(p.id)).length
+    const zoned = Object.values(audit.zoneBook).filter(zones => (zones[p.id]?.length ?? 0) > 0).length
+
+    return `${title(p)} (${p.skills.length}; picked in ${plural(picked, 'project')}, zone in ${zoned})`
+  })
+  const bare = held.filter(p => p.about === undefined).map(title)
+  const missing =
+    audit.installed.length === 0
+      ? []
+      : held.flatMap(p => {
+          const gone = p.skills.filter(n => !audit.installed.some(c => c.name === n))
+
+          return gone.length === 0 ? [] : [{ line: `${title(p)}: ${gone.join(', ')}`, count: gone.length }]
+        })
+  const lines = [
+    ...(loose.length === 0 ? [] : [`In no pack (${loose.length}), by plugin as plugin:name: ${byPlugin.join('; ')}.`]),
+    ...(twice.length === 0 ? [] : [`In more than one pack (${twice.length}): ${twice.join('; ')}.`]),
+    ...(big.length === 0 ? [] : [`Over ${PACK_AUDIT_MAX} skills (${big.length}): ${big.join(', ')}.`]),
+    ...(bare.length === 0 ? [] : [`Without an about (${bare.length}): ${bare.join(', ')}.`]),
+    ...(missing.length === 0 ? [] : [`Not installed here (${missing.reduce((sum, one) => sum + one.count, 0)}): ${missing.map(one => one.line).join('; ')}.`]),
+  ]
+
+  return [
+    `Pack audit: ${plural(held.length, 'pack')}, ${plural(counted.length, 'skill')} installed (built-in ones and this project's own left out).`,
+    ...(lines.length > 0 ? lines : [`Nothing to tidy: every skill is in one pack, no pack is over ${PACK_AUDIT_MAX} skills and each has an about.`]),
   ].join('\n')
 }
 
