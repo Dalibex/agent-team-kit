@@ -88,7 +88,7 @@ test('a missing or blank pack reference asks for the id or name', () => {
 test('an unknown action is refused and names the valid ones', () => {
   const out = run(slots(), { action: 'explode' })
   expect(out.isError).toBe(true)
-  expect(out.text).toContain('list, create, rename, add, remove, set, delete')
+  expect(out.text).toContain('list, create, rename, add, remove, set, split, audit, delete')
   expect(run(slots(), {}).isError).toBe(true)
 })
 
