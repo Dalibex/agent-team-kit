@@ -206,14 +206,14 @@ test('the pack tool lists the plugins off here by name and count, and gives one 
   expect(answered(await packTool($, { action: 'list', plugin: 'nope@x' }))).toBe('No plugin "nope@x" is off here.')
   // a search by skill names the packs and the plugins off here that hold it, and nothing else
   expect(answered(await packTool($, { action: 'list', skills: ['blender-export'] }))).toBe(
-    '- off blender-skills@dalibex-skills: "blender-skills:blender-export"\nOff here: enable asks the person.',
+    'Off here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-export"',
   )
   // an off plugin's skill is found by the description its SKILL.md gives
   expect(answered(await packTool($, { action: 'list', skills: ['basics'] }))).toBe(
-    '- off blender-skills@dalibex-skills: "blender-skills:blender-core" (Blender basics)\nOff here: enable asks the person.',
+    'Off here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-core" (Blender basics)',
   )
   expect(answered(await packTool($, { action: 'list', skills: ['blender-core'] }))).toBe(
-    '- pack id p1, "Art": "blender-skills:blender-core"\n- off blender-skills@dalibex-skills: "blender-skills:blender-core" (Blender basics)\nOff here: enable asks the person.',
+    'Packs holding blender-core:\n- id p1, "Art": "blender-skills:blender-core"\nOff here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-core"',
   )
 })
 

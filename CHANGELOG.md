@@ -48,21 +48,17 @@ All notable changes to agent-team-kit. The format follows
   `list` with `skills` searches: each word in the skills' names and
   descriptions, the packs' names and abouts, the installed skills in no pack
   and the skills of the plugins off here (their description read from each
-  `SKILL.md`). The packs whose name or about matches come first, five at
-  most. Then the hits, best first, one line per place (`pack`, `no pack`,
-  `off`), with a piece of the description for the best three and for a
-  skill found only by its description. The hits matching the most words
-  come alone when there are five or more of them, else topped up to five
-  with hits missing one word at most; at most 15 are named, and the last
-  line says where the rest are (a pack by name, no pack, an off plugin, four
-  places at most), so the model can list that pack or plugin. A word that
-  some name has counts in descriptions only when five or fewer have it, so
-  "python" no longer brings every skill that scripts in Python. A word under
-  three letters finds only a name it is a whole part of (`pr` finds
-  `acme:pr-tools`, not "prompts"), unless every word is that short. A word
-  in a description counts only where a word starts (`test` finds
-  "testing", not "latest"). The tool asks for each word in English and in
-  the user's language, since pack names and abouts are in the user's.
+  `SKILL.md`). Hits come best first across packs, skills in no pack and off
+  plugins, a skill found by its description with a piece of it. The skills
+  matching the most words come alone when there are five or more of them,
+  else topped up to five with hits missing one word at most; at most 15 are
+  named, whatever the packs, and the last line says where the rest are (a
+  pack by name, no pack, an off plugin, four places at most), so the model
+  can list that pack or plugin. Words under three letters are left out unless
+  every word is that short (`pr` alone still searches). A word in a
+  description counts only where a word starts (`test` finds "testing", not
+  "latest"). The tool asks for each word in English and in the user's
+  language, since pack names and abouts are in the user's.
 
 ### Fixed
 
