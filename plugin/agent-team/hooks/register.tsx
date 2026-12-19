@@ -14,6 +14,7 @@ import { AGENT_PATHS_MAX, briefPaths, handoffLines, NO_KINDS, isAnswering, isOve
 import { NO_GIT } from './github'
 import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
 import { forgetLimit } from './actions'
+import { refreshPicks } from './actions'
 import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext, USAGE_TOOL_SPEC, usageToolText } from './usage'
 import { noteHandoverSaved } from './actions'
 import { rootNamesOf } from './actions'
@@ -428,6 +429,8 @@ export const register: Register = (on, options) => {
     if (enabled.length > 0) await quietly(update($, enableNotes, () => []))
     const full = contextNote(await contextPercentNow($).catch(() => undefined))
     const notes = [...(full === undefined ? [] : [full]), ...bare.map(bareReportNote), ...heavy.map(costNote), ...enabled]
+    // Another window may have changed the packs or this project's picks: a split's carry, a pick made there.
+    await quietly(refreshPicks($))
     const loose = await read($, armed)
     const packIds = await read($, armedPacks)
     if (loose.length > 0 || packIds.length > 0) {

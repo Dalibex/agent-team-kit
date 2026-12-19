@@ -17,8 +17,9 @@ import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
-import type { RoleModelRow, SetupStep } from '../types'
-import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf } from './state'
+import type { ArmedEntry, RoleModelRow, SetupStep } from '../types'
+import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones } from './state'
+import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
@@ -609,10 +610,7 @@ export async function loadProject($: EngineInterface, folder: string): Promise<v
   await update($, project, () => key)
   await update($, cwd, () => folder)
   const kept = await $.store.get(ARMED_KEY).then(book => armedBookFrom(book)[key], () => undefined)
-  const heldSkills = await read($, slots)
-  const heldPacks = (await read($, packs)).flatMap(p => (p === null ? [] : [p.id]))
-  await update($, armed, () => (kept?.skills ?? []).filter(n => heldSkills.includes(n)))
-  await update($, armedPacks, () => (kept?.packs ?? []).filter(id => heldPacks.includes(id)))
+  await showPicks($, { skills: kept?.skills ?? [], packs: kept?.packs ?? [] })
   const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
   await update($, zones, () => book?.[key] ?? NO_ZONES)
 }
@@ -732,17 +730,12 @@ async function changeSlot($: EngineInterface, index: number, name: string | null
   const held = await read($, slots)
   if (stored.isRead) await quietly($.store.set(SLOTS_KEY, held))
   // A skill no slot holds any more is no longer picked.
-  const before = await read($, armed)
-  if (before.some(one => !held.includes(one))) {
-    await update($, armed, list => list.filter(one => held.includes(one)))
-    await quietly(saveArmed($))
-  }
+  if ((await read($, armed)).some(one => !held.includes(one))) await changePicks($, picks => ({ ...picks, skills: picks.skills.filter(one => held.includes(one)) }))
 }
 
 /** Picks a slot's skill for the prompts to come, or unpicks it; the project keeps the choice. */
 export async function toggleArmed($: EngineInterface, name: string): Promise<void> {
-  await update($, armed, list => (list.includes(name) ? list.filter(one => one !== name) : [...list, name]))
-  await quietly(saveArmed($))
+  await changePicks($, picks => ({ ...picks, skills: picks.skills.includes(name) ? picks.skills.filter(one => one !== name) : [...picks.skills, name] }))
 }
 
 /**
@@ -783,6 +776,10 @@ export async function readPacks($: EngineInterface): Promise<(Pack | null)[] | u
 
   return moved
 }
+
+// The pick changes of this window, one at a time, each over what the store holds then.
+// A module variable: a reload starts it over, harmlessly.
+let pickQueue: Promise<void> = Promise.resolve()
 
 // The pack changes of this window, one at a time, the pane's and the model's tool's alike:
 // each reads the store after the last one wrote it. A module variable: a reload starts it over, harmlessly.
@@ -875,8 +872,7 @@ export async function turnPackPage($: EngineInterface, page: number): Promise<vo
 
 /** Picks a pack for the prompts to come, or unpicks it; the project keeps the choice. */
 export async function togglePack($: EngineInterface, id: string): Promise<void> {
-  await update($, armedPacks, list => (list.includes(id) ? list.filter(one => one !== id) : [...list, id]))
-  await quietly(saveArmed($))
+  await changePicks($, picks => ({ ...picks, packs: picks.packs.includes(id) ? picks.packs.filter(one => one !== id) : [...picks.packs, id] }))
 }
 
 /**
@@ -885,8 +881,10 @@ export async function togglePack($: EngineInterface, id: string): Promise<void> 
  */
 export async function toggleGroupPicks($: EngineInterface, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return
-  await update($, armedPacks, list => (ids.every(id => list.includes(id)) ? list.filter(one => !ids.includes(one)) : [...list, ...ids.filter(id => !list.includes(id))]))
-  await quietly(saveArmed($))
+  // Judged by what the pane shows, applied over what the store holds.
+  const shown = await read($, armedPacks)
+  const isAll = ids.every(id => shown.includes(id))
+  await changePicks($, picks => ({ ...picks, packs: isAll ? picks.packs.filter(one => !ids.includes(one)) : [...picks.packs, ...ids.filter(id => !picks.packs.includes(id))] }))
 }
 
 /** Folds or unfolds a pack group's heading (`fold` from packGroupFold); the folds are kept in the store, like the sub-tabs. */
@@ -971,10 +969,7 @@ export async function answerPackDelete($: EngineInterface, id: string, isDeletin
 
 /** What goes with a deleted pack: its pick, for this project, and its zones, in every project. */
 async function forgetPack($: EngineInterface, id: string): Promise<void> {
-  if ((await read($, armedPacks)).includes(id)) {
-    await update($, armedPacks, list => list.filter(one => one !== id))
-    await quietly(saveArmed($))
-  }
+  await changePicks($, picks => ({ ...picks, packs: picks.packs.filter(one => one !== id) }))
   await pruneZones($, id)
 }
 
@@ -1066,8 +1061,78 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   // A refused call names its own reason, even when the unchanged list could not be written back.
   if (outcome.isError) return { text: outcome.text, isError: true }
   if (!isSaved) return { text: 'The packs could not be saved; nothing changed.', isError: true }
+  if (outcome.emptied !== undefined) {
+    // Skills taken out of a pack other projects pick leave those projects too: said, so the model can split instead.
+    const book = await $.store.get(ARMED_KEY).then(armedBookFrom, () => ({}) as Record<string, ArmedEntry>)
+    const picking = Object.values(book).filter(entry => entry.packs.includes(outcome.emptied ?? '')).length
+    const note = picking === 0 ? [] : [`Picked in ${picking} project${picking === 1 ? '' : 's'}: they lose these skills; to keep them in another pack, use split.`]
 
-  return { text: outcome.text, isError: outcome.isError === true }
+    return { text: [outcome.text, ...note].join('\n'), isError: false }
+  }
+  if (outcome.carry === undefined) return { text: outcome.text, isError: false }
+
+  return { text: [outcome.text, ...(await carryPack($, outcome.carry))].join('\n'), isError: false }
+}
+
+/**
+ * A split's carry, in code, over every project the store keeps: the projects
+ * that pick the source pick the new one too, and it takes the source's zone in
+ * each. The session's own copies follow. Says what it carried, or what failed.
+ */
+async function carryPack($: EngineInterface, carry: PackCarry): Promise<string[]> {
+  const picked = await changePickBook($, book => carriedPicks(book, carry))
+  const zoned = await changeZoneBook($, book => carriedZones(book, carry))
+  const count = (n: number): string => `${n} project${n === 1 ? '' : 's'}`
+  const said = [
+    picked === undefined || zoned === undefined
+      ? `The store could not be read or written, so projects other than this one may not follow: ${picked === undefined ? 'picks' : 'zones'} not carried.`
+      : `Carried: picked in ${count(picked.length)}, zone in ${zoned.length}.`,
+  ]
+  if (carry.extra > 0 && picked !== undefined && picked.length > 0) {
+    said.push(`Those ${count(picked.length)} now also get the ${carry.extra} other skill${carry.extra === 1 ? '' : 's'} of the target pack.`)
+  }
+
+  return said
+}
+
+/** A change to every project's picks, queued with this window's pick changes; the projects it touched, or undefined when the store failed. */
+function changePickBook($: EngineInterface, change: (book: Record<string, ArmedEntry>) => { book: Record<string, ArmedEntry>; projects: string[] }): Promise<string[] | undefined> {
+  const done = pickQueue.then(async () => {
+    const book = await $.store.get(ARMED_KEY).then(armedBookFrom, () => undefined)
+    if (book === undefined) return undefined
+    const changed = change(book)
+    if (changed.projects.length > 0 && !(await $.store.set(ARMED_KEY, changed.book).then(() => true, () => false))) return undefined
+    const here = await read($, project)
+    if (changed.projects.includes(here)) await showPicks($, { skills: changed.book[here]?.skills ?? [], packs: changed.book[here]?.packs ?? [] })
+
+    return changed.projects
+  })
+  pickQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
+}
+
+/** A change to every project's zones, queued with this window's zone changes; the projects it touched, or undefined when the store failed. */
+function changeZoneBook($: EngineInterface, change: (book: ZoneBook) => { book: ZoneBook; projects: string[] }): Promise<string[] | undefined> {
+  const done = zoneQueue.then(async () => {
+    const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
+    if (book === undefined) return undefined
+    const changed = change(book)
+    if (changed.projects.length > 0 && !(await $.store.set(ZONES_KEY, changed.book).then(() => true, () => false))) return undefined
+    const here = await read($, project)
+    if (changed.projects.includes(here)) await update($, zones, () => changed.book[here] ?? NO_ZONES)
+
+    return changed.projects
+  })
+  zoneQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
 }
 
 /**
@@ -1085,15 +1150,64 @@ export async function checkReviewSize($: EngineInterface, id: string, diff: Revi
   await update($, team, t => ({ ...t, agents: t.agents.map(a => (a.id === id && a.warn === undefined ? { ...a, warn } : a)) }))
 }
 
-/** Keeps this project's picks in the store, for its next sessions; nothing before the session knows its project. */
-export async function saveArmed($: EngineInterface): Promise<void> {
+/** One project's picks: the loose skills and the pack ids. */
+type Picks = { skills: string[]; packs: string[] }
+
+/**
+ * Changes this project's picks and keeps them in the store, for its next
+ * sessions. The change applies over what the store holds for the project now,
+ * not over this session's copy: another window in the same project, or a
+ * split's carry, may have changed it meanwhile, and that is kept. A store that
+ * cannot be read keeps the change in this session alone; before the session
+ * knows its project, nothing is stored.
+ */
+export function changePicks($: EngineInterface, change: (picks: Picks) => Picks): Promise<void> {
+  const done = pickQueue.then(() => applyPicks($, change))
+  pickQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
+}
+
+async function applyPicks($: EngineInterface, change: (picks: Picks) => Picks): Promise<void> {
+  const where = await read($, project)
+  const mine = { skills: await read($, armed), packs: await read($, armedPacks) }
+  // A read that fails would turn every other project's picks into nothing: then nothing is written.
+  const book = where === '' ? undefined : await $.store.get(ARMED_KEY).then(armedBookFrom, () => undefined)
+  const stored = book?.[where]
+  const base = book === undefined ? mine : { skills: stored?.skills ?? [], packs: stored?.packs ?? [] }
+  // A pick of a pack the store no longer holds goes: another window deleted it.
+  const held = await readPacks($).catch(() => undefined)
+  const changed = change(base)
+  const next = held === undefined ? changed : { ...changed, packs: changed.packs.filter(id => held.some(one => one?.id === id)) }
+  if (book !== undefined && JSON.stringify(next) !== JSON.stringify(base)) {
+    await quietly($.store.set(ARMED_KEY, withArmed(book, where, { ...next, at: await $.clock.now() })))
+  }
+  await showPicks($, next)
+}
+
+/** The session's copy of the picks: those its slots and packs hold, as the pane draws and the prompts offer them. */
+async function showPicks($: EngineInterface, picks: Picks): Promise<void> {
+  const heldSkills = await read($, slots)
+  const heldPacks = (await read($, packs)).flatMap(p => (p === null ? [] : [p.id]))
+  await update($, armed, () => picks.skills.filter(n => heldSkills.includes(n)))
+  await update($, armedPacks, () => picks.packs.filter(id => heldPacks.includes(id)))
+}
+
+/**
+ * Reads the packs and this project's picks again from the store, before a
+ * prompt: another window may have changed them (a split carried a pick here).
+ * A store that cannot be read leaves the session's copies.
+ */
+export async function refreshPicks($: EngineInterface): Promise<void> {
   const where = await read($, project)
   if (where === '') return
-  const entry = { skills: await read($, armed), packs: await read($, armedPacks), at: await $.clock.now() }
-  // A read that fails would turn every other project's picks into nothing: then nothing is written.
+  const held = await readPacks($).catch(() => undefined)
+  if (held !== undefined) await update($, packs, () => held)
   const book = await $.store.get(ARMED_KEY).then(armedBookFrom, () => undefined)
-  if (book === undefined) return
-  await $.store.set(ARMED_KEY, withArmed(book, where, entry))
+  if (book !== undefined) await showPicks($, { skills: book[where]?.skills ?? [], packs: book[where]?.packs ?? [] })
 }
 
 /** Enters or leaves edit mode, where a press on a slot opens its picker; leaving closes any picker. */

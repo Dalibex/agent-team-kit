@@ -46,7 +46,7 @@ test('the pack tool is registered at session start with a short description and 
   const tool = world.tools.find(one => one.name === 'skill_packs')
   expect(tool).toBeDefined()
   expect((tool?.description ?? '').length).toBeLessThan(450)
-  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","delete","enable","zone","about","group","move"]')
+  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","split","delete","enable","zone","about","group","move"]')
 })
 
 test('the pack tool creates, lists, adds, removes, sets, renames and deletes packs in the store the pane reads', async ($, on) => {

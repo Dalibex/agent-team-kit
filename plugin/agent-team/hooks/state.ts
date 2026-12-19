@@ -1709,17 +1709,16 @@ export const SKILL_NAME = /^[\w.:-]{1,100}$/
 
 /** The tool the model manages the packs with, as it calls it: `mcp__agent-team__skill_packs`. */
 export const PACK_TOOL = 'skill_packs'
-export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'delete', 'enable', 'zone', 'about', 'group', 'move'] as const
+export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'split', 'delete', 'enable', 'zone', 'about', 'group', 'move'] as const
 
 /** The pack tool's description and schema: short, the model reads them. */
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
     'Skill packs: list {pack?|group?|skills?: search words}; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
+    "split {pack, skills, into}: moves them, every project's picks and zones follow; " +
     'delete {pack}: asks in the pane; enable {plugin, scope?}: asks to turn it on; ' +
-    'zone {pack, globs}: root globs (*, ? in a segment, ** across); [] clears. ' +
-    `about {pack, text}: one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
-    'group {pack, group}; move {pack, position}. ' +
+    'zone {pack, globs}; about {pack, text}; group {pack, group}; move {pack, position}. ' +
     `Pack: id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
   inputSchema: {
     type: 'object',
@@ -1740,8 +1739,9 @@ export const PACK_TOOL_SPEC = {
       },
       plugin: { type: 'string', description: "For enable, and for list to give its skills: the plugin as name@marketplace, as list shows the ones that are off." },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
+      into: { type: 'string', description: "For split: the pack the skills go to, its id or exact name; a new name makes it, in the source's group unless group names another. Use split, not remove and add, so no project loses the skills." },
       text: { type: 'string', description: `For about: one line, up to ${PACK_ABOUT_MAX} characters; an empty text clears it.` },
-      globs: { type: 'array', items: { type: 'string' }, description: 'For zone: globs relative to the project root; an empty list clears it.' },
+      globs: { type: 'array', items: { type: 'string' }, description: 'For zone: globs relative to the project root (*, ? in a segment, ** across); an empty list clears it.' },
     },
     required: ['action'],
   },
@@ -1911,7 +1911,15 @@ export const skillSearchText = (search: {
 }
 
 /** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
-export type PackToolOutcome = { list: (Pack | null)[]; groups: PackGroup[]; text: string; isError?: true; deleted?: string }
+/** `emptied`: the pack a remove took skills out of, so the caller can say who picks it. */
+export type PackToolOutcome = { list: (Pack | null)[]; groups: PackGroup[]; text: string; isError?: true; deleted?: string; carry?: PackCarry; emptied?: string }
+
+/**
+ * A split's carry: the projects that pick `from` pick `to` too, and `to` takes
+ * `from`'s zone in each. `extra` counts the skills `to` held before, which a
+ * project that did not pick it gets with the carry.
+ */
+export type PackCarry = { from: string; to: string; extra: number }
 
 /**
  * A pack as the tool lists it: id, name, count and, unless `brief`, its skills;
@@ -2117,6 +2125,47 @@ export const packToolOn = (
 
     return done(next, pack, `Moved to ${at} of ${order.length} in ${where}`, [])
   }
+  if (action === 'split') {
+    if (!Array.isArray(input.skills) || names.length === 0) return fail('Give the skills to move as a list of names.')
+    const moving = names.filter(n => pack.skills.includes(n))
+    const absent = names.filter(n => !pack.skills.includes(n))
+    if (moving.length === 0) return fail(`None of them is in "${pack.name}": ${names.join(', ')}.`)
+    const typed = typeof input.into === 'string' ? input.into.trim() : ''
+    if (typed === '') return fail('Give into: the pack the skills go to, its id or exact name, or a new name.')
+    const intoByName = held.filter(p => p.name === typed)
+    if (intoByName.length > 1) return fail(`Several packs are named "${typed}": use its id.`)
+    const found = held.find(p => p.id === typed) ?? intoByName[0]
+    if (found?.id === pack.id) return fail('into is the same pack.')
+    const notes = [...(absent.length > 0 ? [`Not in the pack, left out: ${absent.join(', ')}.`] : [])]
+    if (found === undefined) {
+      const name = nameOk(typed)
+      if (typeof name !== 'string') return name
+      const free = list.indexOf(null)
+      if (free < 0) return fail(`All ${PACK_COUNT} pack slots are taken: split into an existing pack, or delete one first.`)
+      const placed = typeof input.group === 'string' ? groupFor(input.group) : { group: groups.find(g => g.id === pack.groupId), groups: [...groups], notes: [] }
+      if (!('notes' in placed)) return placed
+      const made: Pack = { id: newId, name, skills: moving, ...(placed.group === undefined ? {} : { groupId: placed.group.id }) }
+      const source: Pack = { ...pack, skills: pack.skills.filter(n => !moving.includes(n)) }
+      const next = list.map((p, i) => (p?.id === pack.id ? source : i === free ? made : p))
+
+      return {
+        ...done(next, made, `Split ${moving.length} skill${moving.length === 1 ? '' : 's'} from "${pack.name}" into "${name}"`, [...notes, ...placed.notes], { groups: placed.groups }),
+        carry: { from: pack.id, to: made.id, extra: 0 },
+      }
+    }
+    const { skills, extra } = filled(found.skills, moving)
+    // A skill the target could not take stays where it was: nothing is lost.
+    const taken = moving.filter(n => skills.includes(n))
+    const target: Pack = { ...found, skills }
+    const source: Pack = { ...pack, skills: pack.skills.filter(n => !taken.includes(n)) }
+    const next = list.map(p => (p?.id === pack.id ? source : p?.id === found.id ? target : p))
+    const named = found.name === '' ? found.id : found.name
+
+    return {
+      ...done(next, target, `Split ${taken.length} skill${taken.length === 1 ? '' : 's'} from "${pack.name}" into "${named}"`, [...notes, ...extra]),
+      carry: { from: pack.id, to: found.id, extra: found.skills.filter(n => !taken.includes(n)).length },
+    }
+  }
   if (action === 'rename') {
     const name = nameOk(input.name, pack.id)
     if (typeof name !== 'string') return name
@@ -2143,7 +2192,7 @@ export const packToolOn = (
       ...(missing.length > 0 ? [`Not in the pack: ${missing.join(', ')}.`] : []),
     ]
 
-    return done(replaced(changed), changed, 'Removed', notes)
+    return { ...done(replaced(changed), changed, 'Removed', notes), ...(changed.skills.length < pack.skills.length ? { emptied: pack.id } : {}) }
   }
   if (given.length > 0 && installed.length === 0) return unlisted()
   const { skills, extra } = filled(action === 'set' ? [] : pack.skills, usable)
@@ -2199,6 +2248,20 @@ export const withArmed = (book: Record<string, ArmedEntry>, project: string, ent
   return Object.fromEntries(kept.sort((a, b) => b[1].at - a[1].at).slice(0, ARMED_PROJECTS))
 }
 
+/**
+ * The book after a split's carry: every project that picks `from` picks `to`
+ * too, right after its picks, at its own time, so no project moves up the list.
+ * `projects` counts those that did not pick `to` before.
+ */
+export const carriedPicks = (book: Record<string, ArmedEntry>, carry: PackCarry): { book: Record<string, ArmedEntry>; projects: string[] } => {
+  const projects = Object.keys(book).filter(key => book[key]?.packs.includes(carry.from) === true && book[key]?.packs.includes(carry.to) !== true)
+  const next = Object.fromEntries(
+    Object.entries(book).map(([key, entry]) => [key, projects.includes(key) ? { ...entry, packs: [...entry.packs, carry.to] } : entry] as const),
+  )
+
+  return { book: next, projects }
+}
+
 // ------------------------------------------------------------ pack zones
 
 /**
@@ -2250,6 +2313,24 @@ export const zoneBookFrom = (value: unknown): ZoneBook => {
   }
 
   return book
+}
+
+/**
+ * The zone book after a split's carry: in every project where `from` has a
+ * zone, `to` takes it, after its own globs, once each, at most ZONE_GLOBS_MAX.
+ */
+export const carriedZones = (book: ZoneBook, carry: PackCarry): { book: ZoneBook; projects: string[] } => {
+  const projects = Object.keys(book).filter(key => (book[key]?.[carry.from]?.length ?? 0) > 0)
+  const next = Object.fromEntries(
+    Object.entries(book).map(([key, zones]) => {
+      if (!projects.includes(key)) return [key, zones] as const
+      const globs = [...new Set([...(zones[carry.to] ?? []), ...(zones[carry.from] ?? [])])].slice(0, ZONE_GLOBS_MAX)
+
+      return [key, { ...zones, [carry.to]: globs }] as const
+    }),
+  )
+
+  return { book: next, projects }
 }
 
 /** The zone book without a deleted pack's zones, in every project; a project left with none goes. */
