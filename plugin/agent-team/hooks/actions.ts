@@ -18,7 +18,7 @@ import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
 import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
-import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText } from './state'
+import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves } from './state'
 import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
@@ -905,6 +905,105 @@ export async function loadPackGroups($: EngineInterface): Promise<void> {
   if (stored !== undefined && stored.length > 0) await update($, expanded, list => [...list.filter(one => !stored.includes(one)), ...stored])
 }
 
+// ------------------------------------------------------------ pack groups in the pane
+
+/** The `expanded` id that opens the new-group field of the pack `id`. */
+export const groupNewField = (id: string): string => `group-new-${id}`
+/** The `expanded` id that opens the rename field of the group `id`. */
+export const groupRenameField = (id: string): string => `group-rename-${id}`
+/** The `expanded` id that asks a group's ungrouping to be pressed again. */
+export const groupUngroupAsk = (id: string): string => `group-ungroup-${id}`
+
+/**
+ * One group change from the pane, through the pack tool's own rules (`group`,
+ * `move`, `rename`), queued with every pack change and applied over what the
+ * store holds now. A refusal (a name another group holds, all groups taken)
+ * is said in a toast and changes nothing.
+ */
+async function shelfByTool($: EngineInterface, input: Record<string, unknown>): Promise<boolean> {
+  const at = await $.clock.now()
+  const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  const made: { outcome?: PackToolOutcome } = {}
+  const isSaved = await changeShelf($, shelf => {
+    made.outcome = packToolOn(shelf.list, input, [], id, NO_ZONES, shelf.groups)
+
+    return made.outcome.isError === true ? shelf : { list: made.outcome.list, groups: made.outcome.groups }
+  })
+  if (made.outcome?.isError === true) {
+    await quietly($.ui.toast(groupRefusal(made.outcome.text)))
+
+    return false
+  }
+
+  return isSaved && made.outcome !== undefined
+}
+
+/** The tool's refusal in the pane's words: the name taken, the groups full, or the tool's own text. */
+const groupRefusal = (text: string): string => {
+  const taken = /^A group is already named "(.*)"\.$/.exec(text)
+  if (taken !== null) return t('group.taken', { name: taken[1] ?? '' })
+  if (text.startsWith('All ')) return t('group.full')
+
+  return text
+}
+
+/** Puts a pack in a group by its id, out of any with '', or in a new group by its name, made last. */
+export async function setPackGroup($: EngineInterface, pack: string, group: string): Promise<void> {
+  if (await shelfByTool($, { action: 'group', pack, group })) await update($, expanded, list => list.filter(one => one !== groupNewField(pack)))
+}
+
+/** Shows or hides an open pack's new-group field. */
+export async function toggleGroupNew($: EngineInterface, pack: string, isOpen: boolean): Promise<void> {
+  await update($, expanded, list => [...list.filter(one => one !== groupNewField(pack)), ...(isOpen ? [groupNewField(pack)] : [])])
+}
+
+/** Moves a pack one place earlier (-1) or later (1) among its group's packs; at an end it stays. */
+export async function movePackBy($: EngineInterface, pack: string, by: -1 | 1): Promise<void> {
+  const shelf = packShelves(await read($, packs), await read($, packGroups)).find(one => one.packs.some(held => held.pack.id === pack))
+  const at = shelf?.packs.findIndex(held => held.pack.id === pack) ?? -1
+  if (shelf === undefined || at + by < 0 || at + by >= shelf.packs.length) return
+  await shelfByTool($, { action: 'move', pack, position: at + by + 1 })
+}
+
+/** Moves a group one place up (-1) or down (1) among the groups shown; at an end it stays. */
+export async function moveGroupBy($: EngineInterface, group: string, by: -1 | 1): Promise<void> {
+  const shown = groupsInUse(await read($, packs), await read($, packGroups))
+  const at = shown.findIndex(one => one.id === group)
+  if (at < 0 || at + by < 0 || at + by >= shown.length) return
+  await shelfByTool($, { action: 'move', group, position: at + by + 1 })
+}
+
+/** Opens or closes a group's rename field; one field at a time. */
+export async function toggleGroupRename($: EngineInterface, group: string): Promise<void> {
+  const field = groupRenameField(group)
+  await update($, expanded, list => (list.includes(field) ? list.filter(one => one !== field) : [...list.filter(one => !one.startsWith(groupRenameField(''))), field]))
+}
+
+/** Renames a group from its field; a blank name or a refused one keeps the field open. */
+export async function renameGroup($: EngineInterface, group: string, typed: string): Promise<void> {
+  if (cleanPackName(typed) === '') return
+  if (await shelfByTool($, { action: 'rename', group, name: typed })) await update($, expanded, list => list.filter(one => one !== groupRenameField(group)))
+}
+
+/** Ungroups on the second press: the first one only asks. The group's packs go under Other, and the group with them. */
+export async function ungroup($: EngineInterface, group: string): Promise<void> {
+  const ask = groupUngroupAsk(group)
+  if (!(await read($, expanded)).includes(ask)) {
+    await update($, expanded, list => [...list, ask])
+
+    return
+  }
+  await update($, expanded, list => list.filter(one => one !== ask))
+  await changePacks($, list =>
+    list.map(one => {
+      if (one?.groupId !== group) return one
+      const { groupId: _gone, ...bare } = one
+
+      return bare
+    }),
+  )
+}
+
 /** Deletes a pack on the second press: the first one only asks. Its pick goes with it. */
 export async function deletePack($: EngineInterface, id: string): Promise<void> {
   const ask = packDeleteAsk(id)
@@ -1226,7 +1325,9 @@ export async function refreshPicks($: EngineInterface): Promise<void> {
 export async function toggleSkillEdit($: EngineInterface): Promise<void> {
   const isEditing = (await read($, expanded)).includes(SKILLS_EDIT)
   if (isEditing) await update($, picker, () => null)
-  await update($, expanded, list => (isEditing ? list.filter(one => one !== SKILLS_EDIT) : [...list, SKILLS_EDIT]))
+  // Leaving edit mode drops a rename field left open and an ungrouping waiting for its second press.
+  const isGroupEdit = (one: string): boolean => one.startsWith(groupRenameField('')) || one.startsWith(groupUngroupAsk(''))
+  await update($, expanded, list => (isEditing ? list.filter(one => one !== SKILLS_EDIT && !isGroupEdit(one)) : [...list, SKILLS_EDIT]))
 }
 
 /**

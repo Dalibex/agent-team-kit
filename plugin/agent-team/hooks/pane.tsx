@@ -31,6 +31,7 @@ import { DEFAULT_REST_MIN, restMsOf } from './state'
 import { NO_PACK_GROUPS, packGroupFold, packShelves } from './state'
 import type { PackShelf } from './state'
 import { toggleGroupFold, toggleGroupPicks } from './actions'
+import { groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
 import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
@@ -112,7 +113,7 @@ const fileFold = (path: string): string => `file-${path}`
  * while something works.
  */
 export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isAutoCompact = true) {
-  const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
+  const { Box, Text, Button, Link, Input, Select } = $.ui.resolve(e)
   // The surfaces that draw images (all but the terminal) get the cards' pixel titles.
   const SvgImage = e.surface === 'terminal' ? undefined : ($.ui.resolve(e) as Elements['desktop']).Svg
   const squad = await read($, team)
@@ -1070,6 +1071,40 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   }
 
   /**
+   * A group heading's tools in edit mode, at the row's right edge: up and down
+   * among the groups shown (none at an end), rename, and ungroup, which asks
+   * for a second press and leaves the group's packs under Other.
+   */
+  const groupTools = (id: string, named: readonly string[]): RenderChildren => {
+    const at = named.indexOf(id)
+    const isAsking = open.includes(groupUngroupAsk(id))
+
+    return (
+      <Box key={`group-tools-${id}`} flexDirection="row" columnGap={1} flexGrow={1} justifyContent="flex-end">
+        {at > 0 && (
+          <Button key={`group-up-${id}`} plain label={t('group.up')} onPress={() => void moveGroupBy($, id, -1)}>
+            ▲
+          </Button>
+        )}
+        {at >= 0 && at < named.length - 1 && (
+          <Button key={`group-down-${id}`} plain label={t('group.down')} onPress={() => void moveGroupBy($, id, 1)}>
+            ▼
+          </Button>
+        )}
+        <Button key={`group-rename-${id}`} plain label={t('group.rename')} onPress={() => void toggleGroupRename($, id)}>
+          ✎
+        </Button>
+        <Button
+          key={`group-ungroup-${id}`}
+          {...(isAsking ? {} : { plain: true as const, dimColor: true })}
+          label={isAsking ? t('group.confirmUngroup') : t('group.ungroup')}
+          onPress={() => void ungroup($, id)}
+        />
+      </Box>
+    )
+  }
+
+  /**
    * The packs under their group headings, Other last with one ＋ for a new pack.
    * A heading folds its packs (kept across sessions) and, but in edit mode,
    * its box picks them all, or unpicks them all once all are picked; it shows
@@ -1083,6 +1118,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     const empties = packList.flatMap((pack, i) => (pack === null ? [i] : []))
     const shown = shelves.some(shelf => shelf.group === null) || empties.length === 0 ? shelves : [...shelves, { group: null, packs: [] }]
     let keyed = 0
+    // In edit mode a group's heading orders, renames and ungroups it; the order counts among the groups shown.
+    const named = shown.flatMap(one => (one.group === null ? [] : [one.group.id]))
 
     return shown.map(({ group, packs: held }) => {
       const id = group?.id ?? 'other'
@@ -1104,7 +1141,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
       return (
         <Box key={`pack-shelf-${id}`} flexDirection="column" rowGap="xs">
-          <Box flexDirection="row" columnGap={1}>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">
             {!isEditingSkills && ids.length > 0 && (
               <Button
                 key={`pack-group-pick-${id}`}
@@ -1117,7 +1154,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
               {isFolded ? '▸ ' : '▾ '}
               <Text bold>{title}</Text>
             </Button>
+            {isEditingSkills && group !== null && groupTools(group.id, named)}
           </Box>
+          {isEditingSkills && group !== null && open.includes(groupRenameField(group.id)) && (
+            <Box>
+              <Input
+                key={`group-name-${group.id}`}
+                label={t('group.nameLabel')}
+                placeholder={t('pack.groupNamePlaceholder', { max: PACK_NAME_MAX })}
+                value={group.name}
+                submitLabel={t('group.save')}
+                autoFocus
+                onSubmit={typed => void renameGroup($, group.id, typed)}
+              />
+            </Box>
+          )}
           {!isFolded && grid(`packs-${id}`, cells, '50%')}
         </Box>
       )
@@ -1268,6 +1319,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           />
         </Box>
       </Box>,
+      packPlace(pack),
       grid('pack-slots', cells, '50%'),
       ...offRows(pack.skills, 'pack'),
       ...(pages > 1
@@ -1294,6 +1346,49 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         />
       </Box>,
     ]
+  }
+
+  /**
+   * Where an open pack sits: its group, picked from Other, the groups and a
+   * new one (named in a field that then makes it), and its place among its
+   * group's packs, earlier or later, with no button at an end.
+   */
+  const packPlace = (pack: Pack): RenderChildren => {
+    const NEW = '+new'
+    const shelf = packShelves(packList, groupList).find(one => one.packs.some(held => held.pack.id === pack.id))
+    const at = shelf?.packs.findIndex(held => held.pack.id === pack.id) ?? -1
+    const count = shelf?.packs.length ?? 0
+    const isNaming = open.includes(groupNewField(pack.id))
+    const current = groupList.some(g => g.id === pack.groupId) ? (pack.groupId ?? '') : ''
+
+    return (
+      <Box key="pack-place" flexDirection="column" rowGap="xs">
+        <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap="xs" alignItems="center">
+          <Select
+            key="pack-group"
+            label={t('pack.groupLabel')}
+            value={isNaming ? NEW : current}
+            options={[{ value: '', label: t('packs.other') }, ...groupList.map(g => ({ value: g.id, label: g.name })), { value: NEW, label: t('pack.groupNew') }]}
+            onSelect={value => void (value === NEW ? toggleGroupNew($, pack.id, true) : setPackGroup($, pack.id, value))}
+          />
+          {at > 0 && <Button key="pack-earlier" plain label={t('pack.earlier')} onPress={() => void movePackBy($, pack.id, -1)} />}
+          {at >= 0 && at < count - 1 && <Button key="pack-later" plain label={t('pack.later')} onPress={() => void movePackBy($, pack.id, 1)} />}
+        </Box>
+        {isNaming && (
+          <Box>
+            <Input
+              key="pack-group-name"
+              label={t('pack.groupNameLabel')}
+              placeholder={t('pack.groupNamePlaceholder', { max: PACK_NAME_MAX })}
+              value=""
+              submitLabel={t('pack.groupCreate')}
+              autoFocus
+              onSubmit={typed => void (typed.trim() === '' ? toggleGroupNew($, pack.id, false) : setPackGroup($, pack.id, typed))}
+            />
+          </Box>
+        )}
+      </Box>
+    )
   }
 
   /** One row per plugin off here that holds one of `skills`: its id and Enable, two lines so a narrow pane cuts nothing. */
