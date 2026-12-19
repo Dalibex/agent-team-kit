@@ -4037,6 +4037,36 @@ export const isProjectRoot = (found: readonly { name: string }[], rootNames: rea
   rootNames.includes('.git') ||
   rootNames.some(name => markers.some(marker => matchesMarker(name, marker, isCaseless)))
 
+/**
+ * Kept in `$.store`: the projects a split carried picks or zones to, by
+ * `projectKeyOf`, with the names of the packs that came, so each one's next
+ * session offers to review its packs. At most ARMED_PROJECTS, newest kept.
+ */
+export const PACK_REVIEW_KEY = 'packReview'
+export type ReviewMark = { packs: string[]; at: number }
+
+/** The review marks read back from the store, whatever it held. */
+export const reviewBookFrom = (value: unknown): Record<string, ReviewMark> => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+  const book: Record<string, ReviewMark> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry === null || typeof entry !== 'object') continue
+    const { packs, at } = entry as Record<string, unknown>
+    const names = Array.isArray(packs) ? packs.filter((n): n is string => typeof n === 'string' && n !== '') : []
+    if (names.length > 0) book[key] = { packs: names, at: typeof at === 'number' && Number.isFinite(at) ? at : 0 }
+  }
+
+  return book
+}
+
+/** The marks with `projects` marked for the pack `name`, after the packs already named, once each. */
+export const withReviews = (book: Record<string, ReviewMark>, projects: readonly string[], name: string, at: number): Record<string, ReviewMark> => {
+  const next = { ...book }
+  for (const key of projects) next[key] = { packs: [...new Set([...(book[key]?.packs ?? []), name])], at }
+
+  return Object.fromEntries(Object.entries(next).sort((a, b) => b[1].at - a[1].at).slice(0, ARMED_PROJECTS))
+}
+
 /** Kept in `$.store`: each project's setup, by `projectKeyOf`. */
 export const SETUP_KEY = 'projectSetup'
 export type SetupRecord = { fingerprint: string; at: number; dismissedFingerprint?: string; never?: true; steps?: SetupStep[] }
@@ -4126,11 +4156,12 @@ const SETUP_TEXT = {
     map: 'Send the explorer to map the project: stack, engines, tools and test commands.',
     docs:
       "Docs: have the explorer also read the project's docs: CLAUDE.md, CLAUDE.local.md, AGENTS.md, README and CONTRIBUTING in full; from docs/ only the index and the ADR titles, opening only what covers the stack, the layout or decisions. Check them against the code instead of taking them as given: tell me where they disagree with the project (commands that no longer exist, folders that moved, a decision the code does not follow, a stack that changed), and use only what holds to pick packs, zones and skills.",
-    compare: 'Compare it with my skill packs and the installed skills, the Inactive ones included (use skill_packs list).',
+    compare: 'Compare it with my skill packs and the installed skills, the Inactive ones included (use skill_packs list and skill_packs audit).',
     packs:
       "Packs: propose which pack(s) to pick for this project, each suggested pack's zone in this project (the folders its skills cover, as globs from the root, web/src/**, " +
       'to set with skill_packs zone) and what it is for (skill_packs about, one line up to 80 characters). ' +
-      'Packs are reusable task groups shared by every project: pick existing packs first, and create a pack only for a reusable task no pack covers.',
+      'Packs are reusable task groups shared by every project: pick existing packs first, and create a pack only for a reusable task no pack covers. ' +
+      `If the audit shows messy packs (many skills in no pack, packs over ${PACK_AUDIT_MAX} skills or without an about), say so and suggest Organize packs in the pane (or /agent-team packs); do not reorganize the packs here.`,
     plugins:
       'Plugins: propose which disabled plugins to enable at local scope (enabledPlugins in .claude/settings.local.json, the option for a whole plugin installed from a marketplace), ' +
       'and which missing skills or plugins are worth installing (search with SearchSkills and SearchPlugins).',
@@ -4147,11 +4178,12 @@ const SETUP_TEXT = {
     map: 'Manda al explorer a mapear el proyecto: stack, motores, herramientas y comandos de test.',
     docs:
       'Documentación: que el explorer lea también la documentación del proyecto: CLAUDE.md, CLAUDE.local.md, AGENTS.md, README y CONTRIBUTING enteros; de docs/ solo el índice y los títulos de los ADR, abriendo solo lo que trate de stack, estructura o decisiones. Contrástala con el código en vez de darla por buena: avísame de dónde no cuadra con el proyecto (comandos que ya no existen, carpetas que se movieron, una decisión que el código no sigue, un stack que cambió), y usa solo lo que se sostenga para elegir packs, zonas y skills.',
-    compare: 'Compáralo con mis packs de skills y las skills instaladas, también las del pack Inactivas (usa skill_packs list).',
+    compare: 'Compáralo con mis packs de skills y las skills instaladas, también las del pack Inactivas (usa skill_packs list y skill_packs audit).',
     packs:
       'Packs: propón qué pack(s) elegir para este proyecto, la zona de cada pack que propongas en este proyecto (las carpetas que cubren sus skills, como globs desde la raíz, web/src/**, ' +
       'que fijarás con skill_packs zone) y para qué sirve (skill_packs about, una línea de hasta 80 caracteres). ' +
-      'Los packs son grupos de tareas reutilizables que comparten todos los proyectos: elige primero packs existentes, y crea un pack solo para una tarea reutilizable que ningún pack cubra.',
+      'Los packs son grupos de tareas reutilizables que comparten todos los proyectos: elige primero packs existentes, y crea un pack solo para una tarea reutilizable que ningún pack cubra. ' +
+      `Si el audit muestra packs desordenados (muchas skills sin pack, packs de más de ${PACK_AUDIT_MAX} skills o sin about), dilo y sugiere Organizar packs en el panel (o /agent-team packs); no reorganices los packs aquí.`,
     plugins:
       'Plugins: propón qué plugins apagados activar con scope local (enabledPlugins en .claude/settings.local.json, la opción para un plugin entero instalado desde un marketplace), ' +
       'y qué skills o plugins que faltan merece la pena instalar (búscalos con SearchSkills y SearchPlugins).',

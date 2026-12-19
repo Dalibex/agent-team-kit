@@ -386,6 +386,8 @@ declare module 'claude-code' {
       setup: SetupState
       /** Whether the pane's setup card shows: the start found the project new or changed. */
       setupCard: boolean
+      /** The packs a split carried to this project since its last review, by name; empty when there is nothing to review. */
+      packReview: string[]
       /** Why the last "Set up" prompt was refused, shown on the card; '' when it was not. */
       setupError: string
       /** Whether "Set up" put the setup prompt in the box and it has not reached the conversation yet: an edited send still counts then. */

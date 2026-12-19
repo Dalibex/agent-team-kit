@@ -31,7 +31,7 @@ import { DEFAULT_REST_MIN, restMsOf } from './state'
 import { NO_PACK_GROUPS, packGroupFold, packShelves } from './state'
 import type { PackShelf } from './state'
 import { toggleGroupFold, toggleGroupPicks } from './actions'
-import { organizePacks } from './actions'
+import { dismissReview, organizePacks, reviewPacks } from './actions'
 import { groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
 import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
@@ -73,6 +73,7 @@ const localPluginErrors = atom({ plugin: 'agent-team', key: 'localPluginErrors' 
 const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as const, NO_PACK_DELETES)
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
+const packReview = atom({ plugin: 'agent-team', key: 'packReview' } as const, NO_IDS)
 const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
 const projectLocal = atom({ plugin: 'agent-team', key: 'projectLocal' } as const, NO_LOCAL)
@@ -128,6 +129,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const pluginErrors = await read($, localPluginErrors)
   const setupState = await read($, setup)
   const isSetupOffered = await read($, setupCard)
+  const reviewNames = await read($, packReview)
   const stepsAt = await read($, setupStepsAt)
   const stepsChosen = await read($, setupSteps)
   // A fill not sent yet: the step list offers Fill again rather than Fill.
@@ -2429,6 +2431,19 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                 <Button key="setup-never" label={t('setup.never')} onPress={() => void neverSetup($)} />
               </Box>
             )}
+          </Box>,
+        ]
+      : []),
+    // After a reorganization made elsewhere: this project's packs to review. The setup card, when it shows, covers it.
+    ...(reviewNames.length > 0 && !(isSetupOffered && isSetupDue)
+      ? [
+          <Box key="review-offer" flexDirection="column" borderStyle="round" borderColor={BRAND[3]} paddingX={1}>
+            <Text bold wrap="wrap">{t('review.card', { packs: reviewNames.join(', ') })}</Text>
+            <Text dimColor wrap="wrap">{t('review.hint')}</Text>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+              <Button key="review-run" variant="primary" label={t('review.button')} onPress={() => void reviewPacks($)} />
+              <Button key="review-later" label={t('setup.notNow')} onPress={() => void dismissReview($)} />
+            </Box>
           </Box>,
         ]
       : []),

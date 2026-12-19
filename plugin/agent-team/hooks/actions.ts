@@ -18,7 +18,8 @@ import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
 import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
-import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt } from './state'
+import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt, PACK_REVIEW_KEY, reviewBookFrom, withReviews } from './state'
+import type { ReviewMark } from './state'
 import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
@@ -73,6 +74,7 @@ const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, 
 const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as const, NO_PACK_DELETES)
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
+const packReview = atom({ plugin: 'agent-team', key: 'packReview' } as const, NO_IDS)
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
 const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
 const paneClosed = atom({ plugin: 'agent-team', key: 'paneClosed' } as const, false)
@@ -611,6 +613,9 @@ export async function loadProject($: EngineInterface, folder: string): Promise<v
   await update($, cwd, () => folder)
   const kept = await $.store.get(ARMED_KEY).then(book => armedBookFrom(book)[key], () => undefined)
   await showPicks($, { skills: kept?.skills ?? [], packs: kept?.packs ?? [] })
+  // A split made elsewhere carried packs here: the review card names them.
+  const marks = await $.store.get(PACK_REVIEW_KEY).then(reviewBookFrom, () => ({}) as Record<string, ReviewMark>)
+  await update($, packReview, () => marks[key]?.packs ?? [])
   const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
   await update($, zones, () => book?.[key] ?? NO_ZONES)
 }
@@ -1202,8 +1207,62 @@ async function carryPack($: EngineInterface, carry: PackCarry): Promise<string[]
   if (carry.extra > 0 && picked !== undefined && picked.length > 0) {
     said.push(`Those ${count(picked.length)} now also get the ${carry.extra} other skill${carry.extra === 1 ? '' : 's'} of the target pack.`)
   }
+  // The other projects carried to offer, in their next session, to review their packs; this one's person is here.
+  const here = await read($, project)
+  const others = [...new Set([...(picked ?? []), ...(zoned ?? [])])].filter(key => key !== here)
+  const target = (await read($, packs)).find(p => p?.id === carry.to)
+  if (others.length > 0 && target !== undefined && target !== null && (await markReview($, others, target.name === '' ? target.id : target.name))) {
+    said.push(`Those projects will offer to review their packs in their next session.`)
+  }
 
   return said
+}
+
+/** Marks projects for a review of their packs, naming the pack that came; false when the store failed. */
+async function markReview($: EngineInterface, projects: readonly string[], name: string): Promise<boolean> {
+  const book = await $.store.get(PACK_REVIEW_KEY).then(reviewBookFrom, () => undefined)
+  if (book === undefined) return false
+
+  return $.store.set(PACK_REVIEW_KEY, withReviews(book, projects, name, await $.clock.now())).then(
+    () => true,
+    () => false,
+  )
+}
+
+/** Takes this project's review mark away: in the store, and the card with it. */
+async function clearReview($: EngineInterface): Promise<void> {
+  await update($, packReview, () => [])
+  const key = await read($, project)
+  const book = await $.store.get(PACK_REVIEW_KEY).then(reviewBookFrom, () => undefined)
+  if (book === undefined || !(key in book)) return
+  const { [key]: _gone, ...rest } = book
+  await quietly($.store.set(PACK_REVIEW_KEY, rest))
+}
+
+/**
+ * The review card's Review: the setup prompt with only its Packs step goes in
+ * the box, to check this project's picks and zones after a reorganization;
+ * once it is there, the mark goes. A draft is never written over.
+ */
+export async function reviewPacks($: EngineInterface): Promise<void> {
+  const outcome = await fillPromptBox($, setupPrompt(lang, ['packs']))
+  if (outcome.kind === 'filled' || outcome.kind === 'sent') await clearReview($)
+  const said =
+    outcome.kind === 'filled'
+      ? t('review.filled')
+      : outcome.kind === 'sent'
+        ? t('organize.sent')
+        : outcome.kind === 'draft'
+          ? t('review.draft')
+          : outcome.kind === 'unanswered'
+            ? t('review.unanswered')
+            : t('review.failed', { reason: outcome.reason })
+  await quietly($.ui.toast(said, { timeoutMs: 6000 }))
+}
+
+/** The review card's Not now: the mark goes, nothing is filled. */
+export async function dismissReview($: EngineInterface): Promise<void> {
+  await clearReview($)
 }
 
 /** A change to every project's picks, queued with this window's pick changes; the projects it touched, or undefined when the store failed. */
