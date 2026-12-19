@@ -54,6 +54,7 @@ test('audit names what to tidy: skills in no pack by plugin, skills in two packs
       'Over 12 skills (1): "Big" (14; picked in 2 projects, zone in 1).',
       'Without an about (1): "Base".',
       'Not installed here (1): "Big": ghost.',
+      'Projects that pick each pack / give it a zone: "Base" 1/0, "Big" 2/1, "Testing" 0/0.',
     ].join('\n'),
   )
 })
@@ -63,7 +64,7 @@ test('audit of tidy packs says there is nothing to tidy', async ($, on) => {
   world.commands = [{ name: 'tdd', description: 'Test first', source: 'user' }] as never
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   expect(answered(await packTool($, { action: 'audit' }))).toBe(
-    "Pack audit: 1 pack, 1 skill installed (built-in ones and this project's own left out).\nNothing to tidy: every skill is in one pack, no pack is over 12 skills and each has an about.",
+    "Pack audit: 1 pack, 1 skill installed (built-in ones and this project's own left out).\nNothing to tidy: every skill is in one pack, no pack is over 12 skills and each has an about.\nProjects that pick each pack / give it a zone: \"Base\" 0/0.",
   )
 })
 

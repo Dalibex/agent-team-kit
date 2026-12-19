@@ -1975,9 +1975,18 @@ export const packAuditText = (audit: {
     ...(missing.length === 0 ? [] : [`Not installed here (${missing.reduce((sum, one) => sum + one.count, 0)}): ${missing.map(one => one.line).join('; ')}.`]),
   ]
 
+  // What a split of each pack would carry: the organizer weighs it without reading the store.
+  const reach = held.map(p => {
+    const picked = Object.values(audit.armed).filter(entry => entry.packs.includes(p.id)).length
+    const zoned = Object.values(audit.zoneBook).filter(zones => (zones[p.id]?.length ?? 0) > 0).length
+
+    return `${title(p)} ${picked}/${zoned}`
+  })
+
   return [
     `Pack audit: ${plural(held.length, 'pack')}, ${plural(counted.length, 'skill')} installed (built-in ones and this project's own left out).`,
     ...(lines.length > 0 ? lines : [`Nothing to tidy: every skill is in one pack, no pack is over ${PACK_AUDIT_MAX} skills and each has an about.`]),
+    ...(held.length === 0 ? [] : [`Projects that pick each pack / give it a zone: ${reach.join(', ')}.`]),
   ].join('\n')
 }
 
@@ -2415,18 +2424,21 @@ export const zoneBookFrom = (value: unknown): ZoneBook => {
  * The zone book after a split's carry: in every project where `from` has a
  * zone, `to` takes it, after its own globs, once each, at most ZONE_GLOBS_MAX.
  */
-export const carriedZones = (book: ZoneBook, carry: PackCarry): { book: ZoneBook; projects: string[] } => {
+export const carriedZones = (book: ZoneBook, carry: PackCarry): { book: ZoneBook; projects: string[]; cut: Record<string, string[]> } => {
   const projects = Object.keys(book).filter(key => (book[key]?.[carry.from]?.length ?? 0) > 0)
+  // The globs past ZONE_GLOBS_MAX, by project: said in the answer, never dropped unseen.
+  const cut: Record<string, string[]> = {}
   const next = Object.fromEntries(
     Object.entries(book).map(([key, zones]) => {
       if (!projects.includes(key)) return [key, zones] as const
-      const globs = [...new Set([...(zones[carry.to] ?? []), ...(zones[carry.from] ?? [])])].slice(0, ZONE_GLOBS_MAX)
+      const joined = [...new Set([...(zones[carry.to] ?? []), ...(zones[carry.from] ?? [])])]
+      if (joined.length > ZONE_GLOBS_MAX) cut[key] = joined.slice(ZONE_GLOBS_MAX)
 
-      return [key, { ...zones, [carry.to]: globs }] as const
+      return [key, { ...zones, [carry.to]: joined.slice(0, ZONE_GLOBS_MAX) }] as const
     }),
   )
 
-  return { book: next, projects }
+  return { book: next, projects, cut }
 }
 
 /** The zone book without a deleted pack's zones, in every project; a project left with none goes. */

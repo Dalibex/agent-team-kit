@@ -20,6 +20,7 @@ import { SETUP_STEPS, stepsOf } from './state'
 import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
 import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt, PACK_REVIEW_KEY, reviewBookFrom, withReviews } from './state'
 import type { ReviewMark } from './state'
+import { ZONE_GLOBS_MAX } from './state'
 import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
@@ -1238,8 +1239,8 @@ async function auditPacks($: EngineInterface, installed: readonly SkillChoice[])
   return packAuditText({ list, installed, local, armed: armedBook, zoneBook })
 }
 
-/** What a carry did: the projects that took the pick, and, by project, the target's zone before it. */
-type Carried = { picked: string[]; zoned: Record<string, string[] | undefined> }
+/** What a carry did: the projects that took the pick, by project the target's zone before it, and the globs its zone had no room for. */
+type Carried = { picked: string[]; zoned: Record<string, string[] | undefined>; cut: Record<string, string[]> }
 
 /**
  * A split's carry, in code, over every project the store keeps: the projects
@@ -1256,12 +1257,12 @@ async function carryLinks($: EngineInterface, carry: PackCarry): Promise<Carried
     return { ...changed, before: Object.fromEntries(changed.projects.map(key => [key, book[key]?.[carry.to]])) }
   })
   if (zoned === undefined) {
-    await uncarry($, carry, { picked: picked.projects, zoned: {} })
+    await uncarry($, carry, { picked: picked.projects, zoned: {}, cut: {} })
 
     return undefined
   }
 
-  return { picked: picked.projects, zoned: zoned.before }
+  return { picked: picked.projects, zoned: zoned.before, cut: zoned.cut }
 }
 
 /** Takes a carry back: the picks it added, and each project's zone for the target as it stood. False when the store failed. */
@@ -1303,6 +1304,10 @@ async function carryText($: EngineInterface, carry: PackCarry, carried: Carried 
   if (carry.extra > 0 && carried.picked.length > 0) {
     const who = carried.picked.length === 1 ? 'That project now also gets' : `Those ${count(carried.picked.length)} now also get`
     said.push(`${who} the ${carry.extra} other skill${carry.extra === 1 ? '' : 's'} of the target pack.`)
+  }
+  // A zone that had no room for every glob: the project and what was left out, so the model can widen it with zone.
+  for (const [key, globs] of Object.entries(carried.cut)) {
+    said.push(`The target's zone in ${key} is full (${ZONE_GLOBS_MAX} globs): ${globs.join(', ')} left out; set a wider one with zone there if those folders matter.`)
   }
   // The other projects carried to offer, in their next session, to review their packs; this one's person is here.
   const here = await read($, project)

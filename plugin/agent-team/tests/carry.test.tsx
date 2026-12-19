@@ -344,3 +344,15 @@ test('a carry to one project says so in the singular', async ($, on) => {
   await started($)
   expect(answered(await packTool($, { action: 'split', pack: 'java', skills: ['docker-compose'], into: 'Docker' }))).toContain('That project now also gets the 1 other skill of the target pack.')
 })
+
+test('a carried zone that has no room for every glob says which it left out, and where', async ($, on) => {
+  const store = structuredClone(BACKEND)
+  store.skillPacks2.push({ id: 'docker', name: 'Docker', skills: ['tdd'] } as never)
+  store.packZones['/urban'] = { java: ['api/**', 'ops/**'], docker: ['a/**', 'b/**', 'c/**', 'd/**', 'e/**', 'f/**', 'g/**'] } as never
+  const world = boot(on, { store })
+  world.commands = COMMANDS as never
+  await started($)
+  const said = answered(await packTool($, { action: 'split', pack: 'java', skills: ['docker-compose'], into: 'Docker' }))
+  expect(zoneBookFrom(world.stored.packZones)['/urban']?.docker).toHaveLength(8)
+  expect(said).toContain("The target's zone in /urban is full (8 globs): ops/** left out")
+})
