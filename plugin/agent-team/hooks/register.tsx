@@ -861,15 +861,15 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // The model's pack tool. Listing, enabling and deleting are served here, ahead of the permission check: the first changes
-  // nothing, the other two only raise the pane's card, whose press is the person's OK (the person's deny rules are still obeyed).
+  // The model's pack tool. Listing, auditing, enabling and deleting are served here, ahead of the permission check: the first two
+  // change nothing, the other two only raise the pane's card, whose press is the person's OK (the person's deny rules are still obeyed).
   // Every other change passes on to be served at `tool.run`, once Claude Code's own permission check has allowed it.
   on('tool.call', { tool: 'mcp__agent-team__skill_packs' }, async ($, e, next) => {
     await settleLanguage($, options.language)
     const { tool, tool_use_id: _id, agentId, requestMeta: _meta, ...input } = e as Record<string, unknown>
     // The packs are the person's: a subagent works from the brief it was given, not on them.
     if (agentId !== undefined) return { deny: 'Only the main session can use skill_packs; a subagent works with the skills its brief names.' }
-    if (input.action === 'list') {
+    if (input.action === 'list' || input.action === 'audit') {
       const done = await runPackTool($, input)
 
       return done.isError ? { deny: done.text } : { result: done.text }

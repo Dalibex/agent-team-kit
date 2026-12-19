@@ -460,6 +460,11 @@ test('a pack change is served at tool.run, after the permission check: a deny or
   expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Web')
   // listing is served at tool.call and needs no permission
   expect(answered(await packTool($, { action: 'list' }))).toContain('"Web"')
+  // so is the audit, which changes nothing either
+  expect(answered(await packTool($, { action: 'audit' }))).toContain('Pack audit: 1 pack')
+  // a split changes packs, picks and zones: it waits for the permission like any change
+  await packTool($, { action: 'split', pack: 'p1', skills: ['code-review'], into: 'Other' })
+  expect(packsFrom(world.stored.skillPacks2).filter(p => p !== null)).toHaveLength(1)
   world.packCheck = { decision: 'ask' }
   // an ask is Claude Code's to settle with a dialog; the test engine has nobody to answer it, so it holds the change, and the kit's own text is not what says so
   expect(answered(await packTool($, { action: 'rename', pack: 'p1', name: 'X' }))).not.toContain("they can make it in the agent-team pane's Skills tab")
