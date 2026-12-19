@@ -31,6 +31,7 @@ import { DEFAULT_REST_MIN, restMsOf } from './state'
 import { NO_PACK_GROUPS, packGroupFold, packShelves } from './state'
 import type { PackShelf } from './state'
 import { toggleGroupFold, toggleGroupPicks } from './actions'
+import { organizePacks } from './actions'
 import { groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
 import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
@@ -1251,6 +1252,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                   : t('packs.hintPick')}
           </Text>
         </Box>
+        {isEditingSkills && filledPacks > 0 && <Button key="packs-organize" label={t('packs.organize')} onPress={press => void organizePacks($, press)} />}
         <Button
           key="skills-edit"
           label={isEditingSkills ? t('back') : t('edit')}

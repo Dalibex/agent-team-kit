@@ -4178,6 +4178,41 @@ export const setupPrompt = (language: 'en' | 'es', steps: readonly SetupStep[] =
   return [text.head, ...lines.map((line, i) => `${i + 1}. ${line}`)].join('\n')
 }
 
+/** The organizer's prompt, by language: the global part of setup, over every pack, for every project. */
+const ORGANIZE_TEXT = {
+  en: {
+    head: 'Organize my skill packs for the agent team, changing nothing until I say yes:',
+    lines: [
+      "Run skill_packs audit and skill_packs list. Read each skill's description in your skill list; for a plugin that is off here, use skill_packs list with plugin.",
+      `Propose one whole plan, as a table with a row per change: create a pack, skill_packs split to move skills into another pack (new or existing), a pack's group, an about. Packs are reusable task groups shared by every project: one theme each, about ${PACK_AUDIT_MAX} skills at most, each skill in one pack.`,
+      `Give every pack an about (one line, up to ${PACK_ABOUT_MAX} characters) with the words an agent would search for, in English and in my language.`,
+      'A skill that serves only one project never goes in a pack: leave it out and say which.',
+      'For each pack you take skills from, say how many projects pick it: split carries their picks and zones to the target, so they keep those skills; say when a target brings them skills they did not have.',
+      'Wait for my OK on the whole plan, or on the rows I keep. Then apply it with skill_packs: always split to move skills, never remove and add; a pack left empty, delete asks me in the pane.',
+      'When it is done, run skill_packs audit again and tell me what is left.',
+    ],
+  },
+  es: {
+    head: 'Organiza mis packs de skills para el equipo de agentes, sin cambiar nada hasta que yo diga que sí:',
+    lines: [
+      'Ejecuta skill_packs audit y skill_packs list. Lee la descripción de cada skill en tu lista de skills; para un plugin apagado aquí, usa skill_packs list con plugin.',
+      `Propón un plan entero, como una tabla con una fila por cambio: crear un pack, skill_packs split para mover skills a otro pack (nuevo o existente), el grupo de un pack, un about. Los packs son grupos de tareas reutilizables que comparten todos los proyectos: un tema cada uno, unas ${PACK_AUDIT_MAX} skills como mucho, cada skill en un solo pack.`,
+      `Dale a cada pack un about (una línea de hasta ${PACK_ABOUT_MAX} caracteres) con las palabras que buscaría un agente, en inglés y en mi idioma.`,
+      'Una skill que solo sirve a un proyecto nunca va en un pack: déjala fuera y di cuál.',
+      'Para cada pack del que saques skills, di cuántos proyectos lo eligen: split lleva sus picks y sus zonas al pack de destino, así que conservan esas skills; avisa cuando un destino les traiga skills que no tenían.',
+      'Espera mi OK al plan entero, o a las filas que yo deje. Después aplícalo con skill_packs: mueve skills siempre con split, nunca con remove y add; un pack que quede vacío, delete me lo pregunta en el panel.',
+      'Al terminar, vuelve a ejecutar skill_packs audit y dime qué queda.',
+    ],
+  },
+} as const
+
+/** The prompt Organize packs fills, in the pane's language; its lines numbered in order. */
+export const organizePrompt = (language: 'en' | 'es'): string => {
+  const text = ORGANIZE_TEXT[language]
+
+  return [text.head, ...text.lines.map((line, i) => `${i + 1}. ${line}`)].join('\n')
+}
+
 // ------------------------------------------------------------ the lead's own context
 
 /**

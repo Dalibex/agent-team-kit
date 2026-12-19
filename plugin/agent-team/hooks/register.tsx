@@ -14,7 +14,7 @@ import { AGENT_PATHS_MAX, briefPaths, handoffLines, NO_KINDS, isAnswering, isOve
 import { NO_GIT } from './github'
 import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
 import { forgetLimit } from './actions'
-import { refreshPicks } from './actions'
+import { organizePacks, refreshPicks } from './actions'
 import { noteCompaction, noteCoordination, noteTeamRun, noteTool, noteTurnEnd, noteTurnStart, NO_USAGE, refreshContext, USAGE_TOOL_SPEC, usageToolText } from './usage'
 import { noteHandoverSaved } from './actions'
 import { rootNamesOf } from './actions'
@@ -219,7 +219,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: COMMAND,
       description: t('command.description'),
-      argumentHint: '[rules [off | slim [yes]] | update | ledger]',
+      argumentHint: '[rules [off | slim [yes]] | update | ledger | packs]',
     })
     await declareTools($)
     toolsRedeclared = false
@@ -550,6 +550,8 @@ export const register: Register = (on, options) => {
       return { text: done.text }
     }
     if (words.length === 1 && words[0] === 'ledger') return { text: ledgerSummary((await readLedger($)) ?? '') }
+    // The organizer only fills the prompt box: the person reads it and sends it, or not.
+    if (words.length === 1 && words[0] === 'packs') return { text: await organizePacks($) }
     if (words.length > 0) {
       const rest = words.slice(1).join(' ')
       const mode =

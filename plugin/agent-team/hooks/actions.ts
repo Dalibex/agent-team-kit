@@ -18,7 +18,7 @@ import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
 import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
-import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves } from './state'
+import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt } from './state'
 import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
@@ -2834,6 +2834,29 @@ export async function proposeSkillsTable($: EngineInterface, press?: UiPressArgu
             ? t('table.unanswered')
             : t('table.failed', { reason: outcome.reason })
   $.ui.toast(said, { timeoutMs: 6000 })
+}
+
+/**
+ * "Organize packs" (and `/agent-team packs`): the organizer prompt goes in the
+ * box, in the pane's language, to read and send with Enter; a draft is never
+ * written over. What happened is said in a toast, and returned for the command.
+ */
+export async function organizePacks($: EngineInterface, press?: UiPressArgument): Promise<string> {
+  void press
+  const outcome = await fillPromptBox($, organizePrompt(lang))
+  const said =
+    outcome.kind === 'filled'
+      ? t('organize.filled')
+      : outcome.kind === 'sent'
+        ? t('organize.sent')
+        : outcome.kind === 'draft'
+          ? t('organize.draft')
+          : outcome.kind === 'unanswered'
+            ? t('organize.unanswered')
+            : t('organize.failed', { reason: outcome.reason })
+  await quietly($.ui.toast(said, { timeoutMs: 6000 }))
+
+  return said
 }
 
 /** SHA-256 of a text, in hex. */
