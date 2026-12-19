@@ -146,6 +146,24 @@ test('a pack found by its about lends its words to the skills in it that match o
   )
 })
 
+test('once a skill of a pack found by its about is shown, the pack\'s other matching skills are shown with it', () => {
+  // the live recall check: security-review and differential-review stayed in "10 in pack Seguridad" behind claude-security
+  const list = slots(
+    { ...pack('sec', 'Seguridad', ['claude-security', 'security-review', 'differential-review', 'insecure-defaults']), about: 'Security reviews, seguridad' },
+    pack('o', 'Other', ['pr']),
+  )
+  const installed = [
+    choice('claude-security', 'Security review of a pull request diff'),
+    choice('security-review', 'Security review'),
+    choice('differential-review', 'Diff review'),
+    choice('insecure-defaults', 'Fallback secrets'),
+    choice('pr', 'Open a pull request'),
+  ]
+  expect(search({ asked: ['security', 'review', 'pull request', 'diff'], list, installed })).toBe(
+    'Packs holding security, review, pull request, diff:\n- id sec, "Seguridad": "claude-security", "differential-review", "security-review"\n(1 more in pack "Other".)',
+  )
+})
+
 test('the words of a sentence are searched one by one, short ones left out, and the best match comes first', () => {
   const list = slots(pack('g', 'Games', ['acme:unity-anim', 'acme:audio']), pack('m', 'Models', ['acme:rig']))
   const installed = [choice('acme:unity-anim', 'Animate characters in Unity'), choice('acme:audio', 'Sound for a game'), choice('acme:rig', 'Rig characters for Unity')]

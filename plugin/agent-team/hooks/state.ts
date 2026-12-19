@@ -1867,7 +1867,11 @@ export const skillSearchText = (search: {
   const most = ranked[0]?.cover ?? 0
   const best = ranked.filter(hit => hit.cover === most)
   const near = ranked.filter(hit => hit.cover >= most - 1)
-  const chosen = (best.length >= SEARCH_MIN ? best : near.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
+  const picked = (best.length >= SEARCH_MIN ? best : near.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
+  // A pack found by its name or about, once one of its skills is shown, shows the rest of its hits with it, in rank order:
+  // they fit the task as the pack does, and a pack holds a dozen skills at most. Its own hit goes with them.
+  const opened = new Set(picked.filter(hit => hit.where === 'pack' && hit.name !== '' && all.some(one => one.where === 'pack' && one.owner === hit.owner && one.name === '')).map(hit => hit.owner))
+  const chosen = ranked.filter(hit => picked.includes(hit) || (hit.where === 'pack' && opened.has(hit.owner)))
   const packName = new Map(search.list.flatMap(p => (p === null ? [] : [[p.id, p.name] as const])))
   /** Where a hit left out is: the model can list that pack or plugin to see it. */
   const placeOf = (hit: Hit): string => {
