@@ -334,3 +334,13 @@ test('a group moved is stored in its new order by the first groups write, before
   await packTool($, { action: 'move', group: 'Base', position: 1 })
   expect((world.stored.packGroups as { id: string }[]).map(g => g.id)).toEqual(['g2', 'g1'])
 })
+
+test('a carry to one project says so in the singular', async ($, on) => {
+  const store = structuredClone(BACKEND)
+  store.skillPacks2.push({ id: 'docker', name: 'Docker', skills: ['tdd'] } as never)
+  store.armedByProject = { '/jarvis': { skills: [], packs: ['java'], at: 2 } } as never
+  const world = boot(on, { store })
+  world.commands = COMMANDS as never
+  await started($)
+  expect(answered(await packTool($, { action: 'split', pack: 'java', skills: ['docker-compose'], into: 'Docker' }))).toContain('That project now also gets the 1 other skill of the target pack.')
+})

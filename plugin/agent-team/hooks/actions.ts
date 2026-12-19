@@ -1301,7 +1301,8 @@ async function carryText($: EngineInterface, carry: PackCarry, carried: Carried 
   const zoned = Object.keys(carried.zoned)
   const said = [`Carried: picked in ${count(carried.picked.length)}, zone in ${zoned.length}.`]
   if (carry.extra > 0 && carried.picked.length > 0) {
-    said.push(`Those ${count(carried.picked.length)} now also get the ${carry.extra} other skill${carry.extra === 1 ? '' : 's'} of the target pack.`)
+    const who = carried.picked.length === 1 ? 'That project now also gets' : `Those ${count(carried.picked.length)} now also get`
+    said.push(`${who} the ${carry.extra} other skill${carry.extra === 1 ? '' : 's'} of the target pack.`)
   }
   // The other projects carried to offer, in their next session, to review their packs; this one's person is here.
   const here = await read($, project)
