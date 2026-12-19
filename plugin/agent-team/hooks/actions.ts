@@ -935,7 +935,7 @@ async function shelfByTool($: EngineInterface, input: Record<string, unknown>): 
     return made.outcome.isError === true ? shelf : { list: made.outcome.list, groups: made.outcome.groups }
   })
   if (made.outcome?.isError === true) {
-    await quietly($.ui.toast(groupRefusal(made.outcome.text)))
+    $.ui.toast(groupRefusal(made.outcome.text))
 
     return false
   }
@@ -1257,7 +1257,7 @@ export async function reviewPacks($: EngineInterface): Promise<void> {
           : outcome.kind === 'unanswered'
             ? t('review.unanswered')
             : t('review.failed', { reason: outcome.reason })
-  await quietly($.ui.toast(said, { timeoutMs: 6000 }))
+  $.ui.toast(said, { timeoutMs: 6000 })
 }
 
 /** The review card's Not now: the mark goes, nothing is filled. */
@@ -2913,7 +2913,7 @@ export async function organizePacks($: EngineInterface, press?: UiPressArgument)
           : outcome.kind === 'unanswered'
             ? t('organize.unanswered')
             : t('organize.failed', { reason: outcome.reason })
-  await quietly($.ui.toast(said, { timeoutMs: 6000 }))
+  $.ui.toast(said, { timeoutMs: 6000 })
 
   return said
 }

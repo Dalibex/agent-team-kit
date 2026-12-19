@@ -18,9 +18,12 @@ const press = async ($: Engine, ...keys: string[]): Promise<void> => {
   }
 }
 
+const mount = ($: Engine) => $.ui.mount({ ...PANE, surface: 'desktop' })
+type Ui = Awaited<ReturnType<typeof mount>>
+
 /** Runs one thing on a fresh drawing of the pane. */
-const onPane = async <T,>($: Engine, act: (ui: Awaited<ReturnType<Engine['ui']['mount']>>) => Promise<T>): Promise<T> => {
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+const onPane = async <T,>($: Engine, act: (ui: Ui) => Promise<T>): Promise<T> => {
+  const ui = await mount($)
   const done = await act(ui)
   await ui.unmount()
 
