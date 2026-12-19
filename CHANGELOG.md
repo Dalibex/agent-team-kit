@@ -52,15 +52,16 @@ All notable changes to agent-team-kit. The format follows
   named and outside the cap. Then the hits, best first, one line per place
   (`pack`, `no pack`, `off`), with a piece of the description for the best
   three and for a skill found only by its description; the last line says
-  how many were left out in packs, in no pack and off here. A word that some
-  name has counts in descriptions only when five or fewer have it, so
-  "python" no longer brings every skill that scripts in Python. The skills
-  matching the most words come alone when there are five or more of them,
-  else topped up to five with hits missing one word at most; at most 15 are
-  named, whatever the packs. Words under three letters are left out unless
-  every word is that short (`pr` alone still searches). A word in a
-  description counts only where a word starts (`test` finds "testing", not
-  "latest"). The tool asks for each word in English and in the user's
+  how many were left out in packs, in no pack and off here. A skill whose
+  name holds a word asked for is always named, however many there are; only
+  the skills found by their description alone are capped at 15: those on
+  the most words, topped up to five with those missing one word at most. A
+  word that some name has counts in descriptions only when five or fewer
+  have it, so "python" no longer brings every skill that scripts in Python;
+  the others are counted. A word under three letters finds only a name it is
+  a whole part of (`pr` finds `acme:pr-tools`, not "prompts"), unless every
+  word is that short. A word in a description counts only where a word
+  starts (`test` finds "testing", not "latest"). The tool asks for each word in English and in the user's
   language, since pack names and abouts are in the user's.
 
 ### Fixed
