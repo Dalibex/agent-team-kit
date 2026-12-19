@@ -184,6 +184,18 @@ test('a pack whose name holds a word asked for shows its best matches, even when
   expect(text.indexOf('"Blender personajes"')).toBeLessThan(text.indexOf('"Unity"'))
 })
 
+test('a pack whose name holds a word asked for shows its best three when other packs fill the top places', () => {
+  // the live recall check: three packs named "Blender ..." showed five skills each beside the one holding the match
+  const list = slots(
+    { ...pack('m', 'Motion', ['m:one', 'm:two', 'm:three', 'm:four', 'm:five']), about: 'animation, character' },
+    pack('u', 'Unity', ['u:unity-a', 'u:unity-b', 'u:unity-c', 'u:unity-d', 'u:unity-e']),
+  )
+  const installed = ['m:one', 'm:two', 'm:three', 'm:four', 'm:five'].map(name => choice(name, 'Character animation'))
+  const text = search({ asked: ['unity', 'animation', 'character'], list, installed })
+  expect(text).toContain('- id u, "Unity": "u:unity-a", "u:unity-b", "u:unity-c"\n')
+  expect(text).toContain('(2 more in pack "Unity".)')
+})
+
 test('a pack shown with the rest of its matches shows its best five at most, the rest counted', () => {
   // the live recall check: "Unity" and "Expo móvil" showed 11 skills each, every one holding the pack's name
   const many = ['s:security-1', 's:security-2', 's:security-3', 's:security-4', 's:security-5', 's:security-6', 's:security-7']

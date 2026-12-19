@@ -1813,6 +1813,8 @@ export const holdsSkill = (name: string, asked: readonly string[]): boolean => s
 export const SEARCH_MAX = 15
 /** Fewest skills a search names when there are that many matches: the best ones are topped up with the next. */
 export const SEARCH_MIN = 5
+/** How many skills a pack named by a word asked for shows when other packs hold the best matches: enough to see it fits, then `list` with `pack`. */
+const SEARCH_NAMED = 3
 /** How much of a description a search shows next to a skill found by it. */
 const SEARCH_ABOUT_MAX = 60
 /** How many places the left-out note of a search names; the rest are summed as elsewhere. */
@@ -1875,12 +1877,12 @@ export const skillSearchText = (search: {
   // SEARCH_MIN in all: they fit the task as the pack does. A pack's name in every skill's name ("unity") would show them all.
   const opened = new Set(picked.filter(hit => hit.where === 'pack' && hit.name !== '' && all.some(one => one.where === 'pack' && one.owner === hit.owner && one.name === '')).map(hit => hit.owner))
   const openedTop = topOf(opened, SEARCH_MIN)
-  // A pack whose own name holds a word asked for (the person named its theme so) shows its best SEARCH_MIN hits even when
+  // A pack whose own name holds a word asked for (the person named its theme so) shows its best SEARCH_NAMED hits even when
   // packs matching more words fill the top places: "unity" outweighs "animation" and "character" that many packs share.
   const byName = new Set(
     search.list.flatMap(p => (p !== null && !opened.has(p.id) && words.some(word => startsIn(searchable(p.name), word)) ? [p.id] : [])),
   )
-  const namedTop = topOf(byName, SEARCH_MIN)
+  const namedTop = topOf(byName, SEARCH_NAMED)
   const skillsShown = [...picked, ...openedTop, ...namedTop]
   // A pack's own hit goes with its skills shown: it is not one more to look for.
   const chosen = ranked.filter(hit => skillsShown.includes(hit) || (hit.where === 'pack' && hit.name === '' && skillsShown.some(one => one.where === 'pack' && one.owner === hit.owner)))
