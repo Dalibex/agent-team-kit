@@ -1825,7 +1825,7 @@ const skillScore = (
 /** Whether a skill's name matches a search, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
 export const holdsSkill = (name: string, asked: readonly string[]): boolean => skillScore(name, '', searchTerms(asked)).byName
 
-/** Most skills a search names by their description alone; the rest are counted by place. */
+/** Most skills a search names; the rest are counted by place. */
 export const SEARCH_MAX = 15
 /** Fewest skills a search names when there are that many matches: the best ones are topped up with the next. */
 export const SEARCH_MIN = 5
@@ -1843,9 +1843,8 @@ const SEARCH_PLACES = 4
  * about matches, outside the cap; then the hits best first, one line per place
  * (a pack, no pack, a plugin off here), a piece of the description for the
  * best few and for a skill found only by it; then
- * how many were left out in each place, most first. A skill whose name holds
- * as many words asked for as the best such skill, or one fewer, is always
- * named; the skills found by their description alone are capped.
+ * how many were left out in each place, most first, so the model can list
+ * that pack or plugin. At most SEARCH_MIN packs and SEARCH_MAX skills.
  */
 export const skillSearchText = (search: {
   asked: readonly string[]
@@ -1888,8 +1887,8 @@ export const skillSearchText = (search: {
     ...hitsOf('loose', '', search.installed.filter(c => c.isBuiltin !== true && !inPacks.has(c.name)).map(c => c.name), aboutOf),
     ...search.off.flatMap(plugin => hitsOf('off', plugin.id, plugin.skills, name => plugin.about?.[name] ?? '')),
   ]
-  // The packs whose own name or about has a word asked for: where a skill would fit. Always named, outside the cap; a
-  // word in the name weighs 2, in the about 1, as for skills; a short word counts as a whole word of either.
+  // The packs whose own name or about has a word asked for: where a skill would fit. The best SEARCH_MIN are named, outside
+  // the skills' cap; a word in the name weighs 2, in the about 1, as for skills; a short word counts as a whole word of either.
   const packMatches = shelves
     .flatMap(shelf =>
       shelf.packs.map(({ pack }) => {
@@ -1907,21 +1906,13 @@ export const skillSearchText = (search: {
   const packTitle = (pack: Pack, group: PackGroup | null): string =>
     `id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${group === null ? '' : `, group "${group.name}"`}`
 
-  // A skill whose name holds a word asked for is named, however many, when it has as many words as the best of them or
-  // one fewer, and at least two unless the best has one: "blender facial" names blender-facial-shapekeys, not every
-  // blender-* skill, which the left-out note counts by place. The skills found by their description alone are ranked
-  // among themselves: those on the most words, topped up to SEARCH_MIN with the next best missing one word at most, at
-  // most SEARCH_MAX. All come best first.
+  // The hits with the most words, best first, a name before a description; fewer than SEARCH_MIN of them are topped up
+  // with the next best missing one word at most; at most SEARCH_MAX. The left-out note says where the rest are.
   const ranked = all.filter(hit => !hit.counted).sort((x, y) => y.cover - x.cover || y.score - x.score)
-  const strong = ranked.filter(hit => hit.byName)
-  const weak = ranked.filter(hit => !hit.byName)
-  const strongMost = strong[0]?.cover ?? 0
-  const strongFloor = strongMost <= 1 ? strongMost : Math.max(2, strongMost - 1)
-  const weakMost = weak[0]?.cover ?? 0
-  const weakBest = weak.filter(hit => hit.cover === weakMost)
-  const weakNear = weak.filter(hit => hit.cover === weakMost - 1).slice(0, Math.max(0, SEARCH_MIN - weakBest.length))
-  const taken = new Set([...strong.filter(hit => hit.cover >= strongFloor), ...[...weakBest, ...weakNear].slice(0, SEARCH_MAX)])
-  const chosen = ranked.filter(hit => taken.has(hit))
+  const most = ranked[0]?.cover ?? 0
+  const best = ranked.filter(hit => hit.cover === most)
+  const near = ranked.filter(hit => hit.cover >= most - 1)
+  const chosen = (best.length >= SEARCH_MIN ? best : near.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
   const named = (hit: Hit, rank: number): string =>
     `"${hit.name}"${hit.about === '' || (hit.byName && rank >= SEARCH_ABOUT_TOP) ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
   const shelfOf = new Map(shelves.flatMap(shelf => shelf.packs.map(({ pack }) => [pack.id, shelf.group] as const)))
@@ -1964,7 +1955,14 @@ export const skillSearchText = (search: {
         : [`(${left.length} more: ${[...shown, ...(elsewhere === 0 ? [] : [`${elsewhere} elsewhere`])].join(', ')}.)`]
 
   return [
-    ...(packMatches.length === 0 ? [] : [`Packs whose name or about matches: ${packMatches.map(m => packTitle(m.pack, m.group)).join('; ')}`]),
+    ...(packMatches.length === 0
+      ? []
+      : [
+          `Packs whose name or about matches: ${[
+            ...packMatches.slice(0, SEARCH_MIN).map(m => packTitle(m.pack, m.group)),
+            ...(packMatches.length > SEARCH_MIN ? [`${packMatches.length - SEARCH_MIN} more packs`] : []),
+          ].join('; ')}`,
+        ]),
     ...lines,
     ...more,
     ...(chosen.some(hit => hit.where === 'off') ? ['Off here: enable asks the person.'] : []),
