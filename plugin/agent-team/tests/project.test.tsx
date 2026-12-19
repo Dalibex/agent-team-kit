@@ -23,7 +23,7 @@ import {
   setupRootOf,
   setupStateIn,
   setupStateOf,
-  skillNameOf,
+  skillDescriptionOf, skillNameOf,
   worktreeSetupOf,
   TESTS_RULE,
 } from '../hooks/state'
@@ -129,6 +129,12 @@ test('the installed plugins are read for this project, with their skills from SK
   expect(installedFrom('not json', '/')).toEqual([])
   expect(skillNameOf('---\nname: "quoted"\n---\n')).toBe('quoted')
   expect(skillNameOf('# no frontmatter')).toBeUndefined()
+  // the description, for the pack tool's search: plain, quoted, or a folded block
+  expect(skillDescriptionOf('---\nname: a\ndescription: Runs cron jobs\n---\n')).toBe('Runs cron jobs')
+  expect(skillDescriptionOf('---\ndescription: "Quoted: yes"\nname: a\n---\n')).toBe('Quoted: yes')
+  expect(skillDescriptionOf('---\nname: a\ndescription: >\n  Folded over\n  two lines\nlicense: MIT\n---\n')).toBe('Folded over two lines')
+  expect(skillDescriptionOf('---\nname: a\n---\n')).toBe('')
+  expect(skillDescriptionOf('no frontmatter')).toBe('')
   // local over project over user
   expect(enabledFrom([{ enabledPlugins: { 'a@m': true, 'b@m': false } }, {}, { enabledPlugins: { 'a@m': false } }])).toEqual({ 'a@m': false, 'b@m': false })
   const seen = pluginsSeen(
@@ -200,7 +206,11 @@ test('the pack tool lists the plugins off here by name and count, and gives one 
   expect(answered(await packTool($, { action: 'list', plugin: 'nope@x' }))).toBe('No plugin "nope@x" is off here.')
   // a search by skill names the packs and the plugins off here that hold it, and nothing else
   expect(answered(await packTool($, { action: 'list', skills: ['blender-export'] }))).toBe(
-    'No pack holds blender-export.\nOff here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-export"',
+    'Off here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-export"',
+  )
+  // an off plugin's skill is found by the description its SKILL.md gives
+  expect(answered(await packTool($, { action: 'list', skills: ['basics'] }))).toBe(
+    'Off here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-core" (Blender basics)',
   )
   expect(answered(await packTool($, { action: 'list', skills: ['blender-core'] }))).toBe(
     'Packs holding blender-core:\n- id p1, "Art": "blender-skills:blender-core"\nOff here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-core"',

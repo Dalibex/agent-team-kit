@@ -14,6 +14,7 @@ import {
   packToolOn,
   roundNote,
   shortAbout,
+  skillSearchText,
   teamRowAddressed,
 } from '../hooks/state'
 
@@ -97,17 +98,64 @@ test('list says there are no packs, or lists each with its count', () => {
   )
 })
 
-test('list with skills names the packs holding any of them, by full or bare name and any case', () => {
+test('list with skills names the packs holding any of them, by bare name or a part of the name, any case', () => {
   const list = slots(pack('a', 'A', ['tdd', 'x:y']), pack('b', 'B', ['x:tdd']), pack('c', 'C', ['other']))
-  expect(run(list, { action: 'list', skills: [' TDD '] }).text).toBe('Packs holding TDD:\n- id a, "A": "tdd"\n- id b, "B": "x:tdd"')
-  expect(run(list, { action: 'list', skills: ['z:y', 'other'] }).text).toBe('Packs holding z:y, other:\n- id a, "A": "x:y"\n- id c, "C": "other"')
-  // a part of a name finds every skill that has it
+  expect(run(list, { action: 'list', skills: [' TDD '] }, []).text).toBe('Packs holding TDD:\n- id a, "A": "tdd"\n- id b, "B": "x:tdd"')
+  expect(run(list, { action: 'list', skills: ['z:y', 'other'] }, []).text).toBe('Packs holding z:y, other:\n- id a, "A": "x:y"\n- id c, "C": "other"')
   const parts = slots(pack('a', 'A', ['java-unit-testing', 'tdd']), pack('b', 'B', ['vercel:env-vars', 'webapp-testing']))
-  expect(run(parts, { action: 'list', skills: ['Test'] }).text).toBe('Packs holding Test:\n- id a, "A": "java-unit-testing"\n- id b, "B": "webapp-testing"')
-  expect(run(parts, { action: 'list', skills: ['vercel'] }).text).toBe('Packs holding vercel:\n- id b, "B": "vercel:env-vars"')
-  const none = run(list, { action: 'list', skills: ['nada'] })
-  expect(none.text).toBe('No pack holds nada.')
+  expect(run(parts, { action: 'list', skills: ['Test'] }, []).text).toBe('Packs holding Test:\n- id a, "A": "java-unit-testing"\n- id b, "B": "webapp-testing"')
+  expect(run(parts, { action: 'list', skills: ['vercel'] }, []).text).toBe('Packs holding vercel:\n- id b, "B": "vercel:env-vars"')
+  const none = run(list, { action: 'list', skills: ['nada'] }, [])
+  expect(none.text).toBe('Nothing matches nada.')
   expect(none.isError).toBeUndefined()
+})
+
+// ------------------------------------------------------------ skillSearchText: any setup, not one person's packs
+
+const choice = (name: string, description: string) => ({ name, description })
+const search = (over: Partial<Parameters<typeof skillSearchText>[0]>) =>
+  skillSearchText({ asked: [], list: slots(), groups: [], installed: [], off: [], ...over })
+
+test('a skill whose name says nothing is found by its description, with a snippet', () => {
+  const text = search({ asked: ['cron'], list: slots(pack('o', 'Ops', ['acme:timers'])), installed: [choice('acme:timers', 'Runs cron jobs and schedules on Acme.')] })
+  expect(text).toBe('Packs holding cron:\n- id o, "Ops": "acme:timers" (Runs cron jobs and schedules on Acme.)')
+})
+
+test('a match by name ranks before a match by description only, whatever the slot order', () => {
+  const list = slots(pack('b', 'B', ['y:shipper']), pack('a', 'A', ['x:deploy-tool']))
+  const text = search({ asked: ['deploy'], list, installed: [choice('y:shipper', 'Deploy apps to servers'), choice('x:deploy-tool', '')] })
+  expect(text).toBe('Packs holding deploy:\n- id a, "A": "x:deploy-tool"\n- id b, "B": "y:shipper" (Deploy apps to servers)')
+})
+
+test('a pack found by its name or about, without accents or case, is named even when no skill matches', () => {
+  const list = slots({ ...pack('p', 'Python', ['modern-python']), about: 'Python moderno, tests y depuración' })
+  expect(search({ asked: ['DEPURACION'], list })).toBe('Packs holding DEPURACION:\n- id p, "Python": its name or about matches')
+})
+
+test('the words of a sentence are searched one by one, short ones left out, and the best match comes first', () => {
+  const list = slots(pack('g', 'Games', ['acme:unity-anim', 'acme:audio']), pack('m', 'Models', ['acme:rig']))
+  const installed = [choice('acme:unity-anim', 'Animate characters in Unity'), choice('acme:audio', 'Sound for a game'), choice('acme:rig', 'Rig characters for animation')]
+  const text = search({ asked: ['animate characters in unity'], list, installed })
+  expect(text).toBe('Packs holding animate characters in unity:\n- id g, "Games": "acme:unity-anim"\n- id m, "Models": "acme:rig" (Rig characters for animation)')
+})
+
+test('installed skills in no pack and skills of plugins off here are found too, in their own sections', () => {
+  const text = search({
+    asked: ['facial', 'schedules'],
+    list: slots(pack('a', 'A', ['acme:body'])),
+    installed: [choice('acme:body', 'Body rigs'), choice('acme:faces', 'Facial shape keys for characters'), { ...choice('builtin-x', 'facial'), isBuiltin: true as const }],
+    off: [{ id: 'ops@m', name: 'ops', skills: ['ops:cron'], about: { 'ops:cron': 'Schedules jobs' } }],
+  })
+  expect(text).toBe(
+    'Installed, in no pack:\n- "acme:faces" (Facial shape keys for characters)\nOff here, enable asks the person:\n- ops@m: "ops:cron" (Schedules jobs)',
+  )
+})
+
+test('at most 30 skills are named, the rest counted', () => {
+  const many = Array.from({ length: 40 }, (_, i) => `acme:widget-${i}`)
+  const text = search({ asked: ['widget'], list: slots(pack('w', 'W', many)) })
+  expect(text.split('"acme:widget-').length - 1).toBe(30)
+  expect(text.endsWith('(10 more matches: use more exact words.)')).toBe(true)
 })
 
 test('create takes the first free slot, even after a gap, and refuses when all 48 are taken', () => {

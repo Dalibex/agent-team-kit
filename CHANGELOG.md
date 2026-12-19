@@ -45,9 +45,11 @@ All notable changes to agent-team-kit. The format follows
   plugins that are off here with how many skills each has, about a quarter
   of the text it was. `list` with `pack` or `group` gives those packs with
   their skills, and `list` with `plugin` gives an off plugin's skills.
-  `list` with `skills` finds the packs and the plugins off here that hold
-  any of them, by bare name or a part of the name (`tdd` finds `pstack:tdd`,
-  `test` finds `java-unit-testing`).
+  `list` with `skills` searches: each word in the skills' names and
+  descriptions, the packs' names and abouts, the installed skills in no pack
+  and the skills of the plugins off here (their description read from each
+  `SKILL.md`). Hits come best first, a skill found by its description with a
+  piece of it, and at most 30 skills, whatever the packs.
 
 ### Fixed
 

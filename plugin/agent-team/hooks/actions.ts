@@ -19,7 +19,7 @@ import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
 import type { RoleModelRow, SetupStep } from '../types'
 import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf } from './state'
-import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import type { HandoverReason, HandoverRecord } from '../types'
@@ -35,7 +35,7 @@ import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
 import { checkLightAfter, MEASURE_KEY, NO_CHECKS, reviewLines, roleModelRows } from './state'
-import { GROUP_FOLD_PREFIX, groupsKept, holdsSkill, NO_PACK_GROUPS, PACK_FOLDS_KEY, PACK_GROUPS_KEY, packGroupsFrom, skillsAsked } from './state'
+import { GROUP_FOLD_PREFIX, groupsKept, holdsSkill, NO_PACK_GROUPS, PACK_FOLDS_KEY, PACK_GROUPS_KEY, packGroupsFrom, skillsAsked, skillSearchText } from './state'
 import type { PackGroup } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
@@ -1005,9 +1005,11 @@ function pruneZones($: EngineInterface, id: string): Promise<void> {
  */
 export async function runPackTool($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   await noteUse($, 'skillPacks')
-  const named = Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string') : []
+  // A search's words are not skill names: it only needs the session's list read once.
+  const isSearch = input.action === 'list'
+  const named = !isSearch && Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string') : []
   // A list that could not be read counts as unknown: the tool then refuses to add rather than take any name.
-  const isListed = named.length === 0 || (await ensureChoices($, named).then(() => true, () => false))
+  const isListed = isSearch ? await ensureChoices($, []).then(() => true, () => false) : named.length === 0 || (await ensureChoices($, named).then(() => true, () => false))
   const installed = isListed ? await read($, choices) : []
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
@@ -1031,23 +1033,22 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
       value => (value === undefined ? undefined : packGroupsFrom(value)),
       () => undefined,
     )
-    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)), storedGroups ?? (await read($, packGroups)))
-    if (outcome.isError === true) return { text: outcome.text, isError: true }
-    // The plain list names the plugins that are off here, with how many skills each has; a search names those holding a skill asked for; one pack or group names none.
+    const list = stored ?? (await read($, packs))
+    const groupList = storedGroups ?? (await read($, packGroups))
+    // The plain list names the plugins that are off here, with how many skills each has; a search looks in them too; one pack or group names none.
     const isDetail = (typeof input.pack === 'string' && input.pack.trim() !== '') || (typeof input.group === 'string' && input.group.trim() !== '')
     const asked = isDetail ? [] : skillsAsked(input)
-    const offHits = off.flatMap(p => {
-      const found = p.skills.filter(name => holdsSkill(name, asked))
-
-      return found.length === 0 ? [] : [`- ${p.id}: ${found.map(n => `"${n}"`).join(', ')}`]
-    })
-    const offText = isDetail || off.length === 0
-      ? []
-      : asked.length > 0
-        ? offHits.length === 0 ? [] : ['Off here, enable asks the person:', ...offHits]
+    const outcome =
+      asked.length > 0
+        ? { text: skillSearchText({ asked, list, groups: groupList, installed, off }) }
+        : packToolOn(list, input, installed, id, await zonesFor($, await read($, cwd)), groupList)
+    if ('isError' in outcome && outcome.isError === true) return { text: outcome.text, isError: true }
+    const offText =
+      isDetail || asked.length > 0 || off.length === 0
+        ? []
         : ['Skill plugins off here (enable asks the person; list with plugin gives their skills):', ...off.map(p => `- ${p.id} (${p.skills.length})`)]
     // The packs' skills skillOverrides hides: listed in a pack, yet never loadable; in a search, only those it found.
-    const inPacks = new Set((stored ?? (await read($, packs))).flatMap(p => p?.skills ?? []))
+    const inPacks = new Set(list.flatMap(p => p?.skills ?? []))
     const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n) && (asked.length === 0 || holdsSkill(n, asked)))
     const hiddenText = hidden.length === 0 ? [] : [`Skills off in skillOverrides (cannot be loaded): ${hidden.join(', ')}.`]
 
@@ -2356,16 +2357,21 @@ function entriesOf($: EngineInterface, path: string) {
   return $.fs.list(path).catch(() => [])
 }
 
-/** The skills a plugin's files hold: each `skills/<folder>/SKILL.md`, by its frontmatter name, else the folder's. */
-async function skillsOnDisk($: EngineInterface, path: string): Promise<string[]> {
+/** The skills a plugin's files hold: each `skills/<folder>/SKILL.md`, by its frontmatter name, else the folder's, with its description. */
+async function skillsOnDisk($: EngineInterface, path: string): Promise<{ skills: string[]; about: Record<string, string> }> {
   const folders = (await entriesOf($, `${path}/skills`)).filter(entry => entry.kind === 'dir')
-  const names: string[] = []
+  const skills: string[] = []
+  const about: Record<string, string> = {}
   for (const folder of folders) {
     const text = await $.fs.read(`${path}/skills/${folder.name}/SKILL.md`).catch(() => undefined)
-    if (text !== undefined) names.push(skillNameOf(text) ?? folder.name)
+    if (text === undefined) continue
+    const name = skillNameOf(text) ?? folder.name
+    skills.push(name)
+    const said = skillDescriptionOf(text)
+    if (said !== '') about[name] = said
   }
 
-  return names
+  return { skills, about }
 }
 
 /** The plugins synced from the person's account: one folder per plugin in each bucket, named in its manifest, `name@synced`. */
@@ -2401,8 +2407,8 @@ export async function readPlugins($: EngineInterface): Promise<void> {
     () => [],
   )
   const all = [...listed, ...(await syncedPlugins($, config)).filter(p => !listed.some(l => l.id === p.id))]
-  const withSkills: (InstalledPlugin & { skills: string[] })[] = []
-  for (const plugin of all) withSkills.push({ ...plugin, skills: await skillsOnDisk($, plugin.path) })
+  const withSkills: (InstalledPlugin & { skills: string[]; about: Record<string, string> })[] = []
+  for (const plugin of all) withSkills.push({ ...plugin, ...(await skillsOnDisk($, plugin.path)) })
   const layers: unknown[] = []
   for (const source of ['user', 'project', 'local'] as const) layers.push(await $.settings.read({ source }).catch(() => ({})))
   // skillOverrides as the engine merged it over every source (flag and policy included).

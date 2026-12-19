@@ -1735,7 +1735,8 @@ export const PACK_TOOL_SPEC = {
       skills: {
         type: 'array',
         items: { type: 'string' },
-        description: 'Skill names, exactly as the Skill tool takes them. For list: finds the packs, and plugins off here, holding any of them, by bare name or a part of the name.',
+        description:
+          'Skill names, exactly as the Skill tool takes them. For list: words to search in skill names and descriptions, pack names and abouts, skills in no pack and plugins off here; English words, plus the user\'s own.',
       },
       plugin: { type: 'string', description: "For enable, and for list to give its skills: the plugin as name@marketplace, as list shows the ones that are off." },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
@@ -1753,9 +1754,124 @@ export const skillsAsked = (input: Record<string, unknown>): string[] =>
 /** The part of a skill name after its plugin prefix, in lower case: `x:tdd` and `tdd` are both `tdd`. */
 const bareSkill = (name: string): string => name.toLowerCase().split(':').at(-1) ?? ''
 
-/** Whether a skill is one of those asked for, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
-export const holdsSkill = (name: string, asked: readonly string[]): boolean =>
-  asked.some(one => name.toLowerCase().includes(one.toLowerCase()) || bareSkill(one) === bareSkill(name))
+/** Text as a search compares it: lower case, without accents. */
+const searchable = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+/** The words of each search: one word whole; a sentence's words of three letters or more. */
+const searchWords = (asked: readonly string[]): string[][] =>
+  asked.map(one => {
+    const words = searchable(one).split(/\s+/).filter(w => w !== '')
+
+    return words.length > 1 ? words.filter(w => w.length >= 3) : words
+  })
+
+/**
+ * How well a skill matches a search: 2 for each word in its name (or its bare
+ * name equal to the word's), 1 for each word only in its description; 0 is
+ * no match. `byName` says whether any word was in the name.
+ */
+const skillScore = (name: string, description: string, words: readonly string[][]): { score: number; byName: boolean } => {
+  const full = searchable(name)
+  const about = searchable(description)
+  let score = 0
+  let byName = false
+  for (const word of words.flat()) {
+    if (full.includes(word) || bareSkill(word) === bareSkill(full)) {
+      score += 2
+      byName = true
+    } else if (about.includes(word)) score += 1
+  }
+
+  return { score, byName }
+}
+
+/** Whether a skill's name matches a search, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
+export const holdsSkill = (name: string, asked: readonly string[]): boolean => skillScore(name, '', searchWords(asked)).byName
+
+/** Most skills a search names; the rest are counted. */
+export const SEARCH_MAX = 30
+/** How much of a description a search shows next to a skill found by it. */
+const SEARCH_ABOUT_MAX = 60
+
+/**
+ * The pack tool's search: the words asked for, in the skills' names and
+ * descriptions, the packs' names and abouts, the installed skills in no pack
+ * and the skills of the plugins off here. Hits come best first, a skill found
+ * only by its description with a piece of it, and at most SEARCH_MAX skills;
+ * whatever the packs, the answer stays short.
+ */
+export const skillSearchText = (search: {
+  asked: readonly string[]
+  list: readonly (Pack | null)[]
+  groups: readonly PackGroup[]
+  installed: readonly SkillChoice[]
+  off: readonly OffPlugin[]
+}): string => {
+  const words = searchWords(search.asked)
+  const aboutOf = (name: string): string => search.installed.find(c => c.name === name)?.description ?? ''
+  type Hit = { name: string; score: number; byName: boolean; about: string }
+  const hitsOf = (names: readonly string[], about: (name: string) => string): Hit[] =>
+    names
+      .map(name => ({ name, ...skillScore(name, about(name), words), about: about(name) }))
+      .filter(hit => hit.score > 0)
+      .sort((a, b) => b.score - a.score)
+  const packWords = (p: Pack): boolean => {
+    const text = searchable(`${p.name} ${p.about ?? ''}`)
+
+    return words.flat().some(word => text.includes(word))
+  }
+  const inPacks = new Set(search.list.flatMap(p => p?.skills ?? []))
+  const packRows = packShelves(search.list, search.groups).flatMap(shelf =>
+    shelf.packs.flatMap(({ pack }) => {
+      const hits = hitsOf(pack.skills, aboutOf)
+      const isNamed = packWords(pack)
+
+      return hits.length === 0 && !isNamed ? [] : [{ pack, group: shelf.group, hits, best: hits[0]?.score ?? 0 }]
+    }),
+  )
+  // Stable: packs that match equally keep the pane's order.
+  packRows.sort((a, b) => b.best - a.best)
+  const loose = hitsOf(
+    search.installed.filter(c => c.isBuiltin !== true && !inPacks.has(c.name)).map(c => c.name),
+    aboutOf,
+  )
+  const offRows = search.off.flatMap(plugin => {
+    const hits = hitsOf(plugin.skills, name => plugin.about?.[name] ?? '')
+
+    return hits.length === 0 ? [] : [{ plugin, hits }]
+  })
+
+  let left = SEARCH_MAX
+  let dropped = 0
+  const take = (hits: readonly Hit[]): Hit[] => {
+    const kept = hits.slice(0, Math.max(left, 0))
+    dropped += hits.length - kept.length
+    left -= kept.length
+
+    return kept
+  }
+  const named = (hit: Hit): string => `"${hit.name}"${hit.byName || hit.about === '' ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
+  const packLines = packRows.map(({ pack, group, hits }) => {
+    const kept = take(hits)
+    const title = `- id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${group === null ? '' : `, group "${group.name}"`}`
+
+    return `${title}: ${kept.length === 0 ? 'its name or about matches' : kept.map(named).join(', ')}`
+  })
+  const looseLines = take(loose).map(hit => `- ${named(hit)}`)
+  const offLines = offRows.flatMap(({ plugin, hits }) => {
+    const kept = take(hits)
+
+    return kept.length === 0 ? [] : [`- ${plugin.id}: ${kept.map(named).join(', ')}`]
+  })
+  const lines = [
+    ...(packLines.length === 0 ? [] : [`Packs holding ${search.asked.join(', ')}:`, ...packLines]),
+    ...(looseLines.length === 0 ? [] : ['Installed, in no pack:', ...looseLines]),
+    ...(offLines.length === 0 ? [] : ['Off here, enable asks the person:', ...offLines]),
+  ]
+  if (lines.length === 0) return `Nothing matches ${search.asked.join(', ')}.`
+
+  return [...lines, ...(dropped === 0 ? [] : [`(${dropped} more matches: use more exact words.)`])].join('\n')
+}
 
 /** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
 export type PackToolOutcome = { list: (Pack | null)[]; groups: PackGroup[]; text: string; isError?: true; deleted?: string }
@@ -1815,20 +1931,9 @@ export const packToolOn = (
 
       return answer([`Group "${group.name}":`, ...(shelf?.packs ?? []).map(({ pack }) => packLine(pack, zones[pack.id]))].join('\n'))
     }
-    // The packs holding any skill asked for, with only those skills, in the pane's order.
+    // A search: the packs, the installed skills in no pack and, from the caller, the plugins off here.
     const asked = skillsAsked(input)
-    if (asked.length > 0) {
-      const hits = shelves.flatMap(shelf =>
-        shelf.packs.flatMap(({ pack }) => {
-          const found = pack.skills.filter(name => holdsSkill(name, asked))
-          const name = pack.name === '' ? 'unnamed' : `"${pack.name}"`
-
-          return found.length === 0 ? [] : [`- id ${pack.id}, ${name}${shelf.group === null ? '' : `, group "${shelf.group.name}"`}: ${found.map(n => `"${n}"`).join(', ')}`]
-        }),
-      )
-
-      return answer(hits.length === 0 ? `No pack holds ${asked.join(', ')}.` : [`Packs holding ${asked.join(', ')}:`, ...hits].join('\n'))
-    }
+    if (asked.length > 0) return answer(skillSearchText({ asked, list, groups, installed, off: [] }))
     // Every pack, without its skills, in the pane's order: the groups, then Other; with no group at all, the plain list.
     const isGrouped = shelves.some(shelf => shelf.group !== null)
     const lines = shelves.flatMap(shelf => [
@@ -3382,6 +3487,32 @@ export const pluginNameOf = (text: string): string | undefined => {
   }
 }
 
+/** Longest skill description kept for a plugin that is off: enough for the pack tool's search. */
+export const OFF_ABOUT_MAX = 300
+
+/**
+ * A SKILL.md's `description` from its frontmatter, on one line and cut to
+ * OFF_ABOUT_MAX; '' without one. A folded or literal block (`>`, `|`) is read
+ * from its indented lines.
+ */
+export const skillDescriptionOf = (text: string): string => {
+  const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
+  if (head === undefined) return ''
+  const lines = head.split(/\r?\n/)
+  const at = lines.findIndex(line => /^description:/.test(line))
+  if (at < 0) return ''
+  const first = (lines[at] ?? '').replace(/^description:[ \t]*/, '').trim()
+  const block: string[] = []
+  for (const line of lines.slice(at + 1)) {
+    if (!/^\s+\S|^\s*$/.test(line)) break
+    block.push(line.trim())
+  }
+  const said = first === '' || /^[>|][+-]?$/.test(first) ? block.join(' ') : first
+  const plain = said.replace(/^(['"])(.*)\1$/, '$2')
+
+  return shortAbout(plain, OFF_ABOUT_MAX)
+}
+
 /** A SKILL.md's `name` from its frontmatter; undefined without one. */
 export const skillNameOf = (text: string): string | undefined => {
   const head = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
@@ -3434,7 +3565,7 @@ export const NO_PLUGINS: PluginsSeen = { isRead: false, on: [], off: [], hidden:
  * plugin by that name (a copy from another marketplace may be the one on).
  */
 export const pluginsSeen = (
-  installed: readonly (InstalledPlugin & { skills: string[] })[],
+  installed: readonly (InstalledPlugin & { skills: string[]; about?: Record<string, string> })[],
   enabled: Record<string, boolean>,
   sessionSkills: readonly string[],
   hidden: readonly string[] = [],
@@ -3449,7 +3580,11 @@ export const pluginsSeen = (
     on: withSkills.filter(p => !isOff(p)).map(p => p.id).sort(),
     off: withSkills
       .filter(isOff)
-      .map(p => ({ id: p.id, name: p.name, skills: [...new Set(p.skills)].sort().map(s => `${p.name}:${s}`) }))
+      .map(p => {
+        const about = Object.fromEntries(Object.entries(p.about ?? {}).flatMap(([skill, text]) => (text === '' ? [] : [[`${p.name}:${skill}`, text]])))
+
+        return { id: p.id, name: p.name, skills: [...new Set(p.skills)].sort().map(s => `${p.name}:${s}`), ...(Object.keys(about).length === 0 ? {} : { about }) }
+      })
       .sort(byId),
     // Only skills the session lists (when it lists any) and none an off plugin already accounts for: a leftover key counts nothing.
     hidden: hidden.filter(n => !n.includes(':') && (sessionSkills.length === 0 || sessionSkills.includes(n))),

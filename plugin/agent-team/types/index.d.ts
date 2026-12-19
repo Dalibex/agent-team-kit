@@ -499,8 +499,12 @@ export type SlotPicker = { slot: number; pack?: string; name?: string; group?: s
 /** The skills tab's view; an open pack's `page` is the page of its slots shown, from 0. */
 export type SkillView = { kind: 'packs' } | { kind: 'loose' } | { kind: 'inactive' } | { kind: 'pack'; id: string; page?: number }
 
-/** A plugin off for this session, with the skills its files hold, each as the Skill tool would name it (`plugin:skill`). */
-export type OffPlugin = { id: string; name: string; skills: string[] }
+/**
+ * A plugin off for this session, with the skills its files hold, each as the
+ * Skill tool would name it (`plugin:skill`), and the description each one's
+ * SKILL.md gives, by that name, for the pack tool's search.
+ */
+export type OffPlugin = { id: string; name: string; skills: string[]; about?: Record<string, string> }
 
 /**
  * What the pane knows of the installed plugins that carry skills, on and off
