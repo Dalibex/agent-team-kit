@@ -1982,8 +1982,24 @@ export const packAuditText = (audit: {
 }
 
 /** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
-/** `emptied`: the pack a remove took skills out of, so the caller can say who picks it. */
-export type PackToolOutcome = { list: (Pack | null)[]; groups: PackGroup[]; text: string; isError?: true; deleted?: string; carry?: PackCarry; emptied?: string }
+/**
+ * `emptied`: the pack a remove or a set took skills out of, and which, so the
+ * caller can say who picks it. `refusal`: why a group change was refused, for
+ * the pane to say in its own words.
+ */
+export type PackToolOutcome = {
+  list: (Pack | null)[]
+  groups: PackGroup[]
+  text: string
+  isError?: true
+  deleted?: string
+  carry?: PackCarry
+  emptied?: { pack: string; skills: string[] }
+  refusal?: PackRefusal
+}
+
+/** A group change the pane refuses with its own text. */
+export type PackRefusal = { kind: 'groupTaken'; name: string } | { kind: 'groupsFull' }
 
 /**
  * A split's carry: the projects that pick `from` pick `to` too, and `to` takes
@@ -2018,7 +2034,7 @@ export const packToolOn = (
   zones: PackZones = NO_ZONES,
   groups: readonly PackGroup[] = NO_PACK_GROUPS,
 ): PackToolOutcome => {
-  const fail = (text: string): PackToolOutcome => ({ list: [...list], groups: [...groups], text, isError: true })
+  const fail = (text: string, refusal?: PackRefusal): PackToolOutcome => ({ list: [...list], groups: [...groups], text, isError: true, ...(refusal === undefined ? {} : { refusal }) })
   const action = input.action
   const held = list.filter((p): p is Pack => p !== null)
   /** A group by id or by name, whatever its case. */
@@ -2069,7 +2085,7 @@ export const packToolOn = (
     if (name === '') return { groups: [...groups], notes: [] }
     const found = findGroup(typed)
     if (found !== undefined) return { group: found, groups: [...groups], notes: [] }
-    if (groups.length >= PACK_GROUP_COUNT) return fail(`All ${PACK_GROUP_COUNT} groups are taken: put the pack in one of them.`)
+    if (groups.length >= PACK_GROUP_COUNT) return fail(`All ${PACK_GROUP_COUNT} groups are taken: put the pack in one of them.`, { kind: 'groupsFull' })
     const made = { id: newId.replace(/^pack-/, 'group-'), name }
 
     return { group: made, groups: [...groups, made], notes: [`Group "${name}" made, last.`] }
@@ -2088,7 +2104,7 @@ export const packToolOn = (
     if (action === 'rename') {
       const name = typeof input.name === 'string' ? cleanPackName(input.name) : ''
       if (name === '') return fail('Give the group a name.')
-      if (groups.some(g => g.id !== group.id && g.name.toLowerCase() === name.toLowerCase())) return fail(`A group is already named "${name}".`)
+      if (groups.some(g => g.id !== group.id && g.name.toLowerCase() === name.toLowerCase())) return fail(`A group is already named "${name}".`, { kind: 'groupTaken', name })
 
       // Every stored group stays, those with no pack too (see groupsKept).
       return { list: [...list], groups: groups.map(g => (g.id === group.id ? { ...g, name } : g)), text: `Renamed group "${group.name}" to "${name}".` }
@@ -2207,7 +2223,10 @@ export const packToolOn = (
     if (intoByName.length > 1) return fail(`Several packs are named "${typed}": use its id.`)
     const found = held.find(p => p.id === typed) ?? intoByName[0]
     if (found?.id === pack.id) return fail('into is the same pack.')
-    const notes = [...(absent.length > 0 ? [`Not in the pack, left out: ${absent.join(', ')}.`] : [])]
+    const notes = [
+      ...(badNames.length > 0 ? [`Not skill names, left out: ${badNames.map(n => JSON.stringify(n.slice(0, 40))).join(', ')}.`] : []),
+      ...(absent.length > 0 ? [`Not in the pack, left out: ${absent.join(', ')}.`] : []),
+    ]
     if (found === undefined) {
       const name = nameOk(typed)
       if (typeof name !== 'string') return name
@@ -2225,8 +2244,10 @@ export const packToolOn = (
       }
     }
     const { skills, extra } = filled(found.skills, moving)
-    // A skill the target could not take stays where it was: nothing is lost.
+    // A skill the target could not take stays where it was: nothing is lost. With none taken nothing moves, and nothing is carried.
     const taken = moving.filter(n => skills.includes(n))
+    if (taken.length === 0) return fail([`Nothing moved into "${found.name === '' ? found.id : found.name}".`, ...notes, ...extra].join('\n'))
+    if (typeof input.group === 'string' && input.group.trim() !== '') notes.push(`group is for a new pack: "${found.name === '' ? found.id : found.name}" stays where it is.`)
     const target: Pack = { ...found, skills }
     const source: Pack = { ...pack, skills: pack.skills.filter(n => !taken.includes(n)) }
     const next = list.map(p => (p?.id === pack.id ? source : p?.id === found.id ? target : p))
@@ -2263,13 +2284,17 @@ export const packToolOn = (
       ...(missing.length > 0 ? [`Not in the pack: ${missing.join(', ')}.`] : []),
     ]
 
-    return { ...done(replaced(changed), changed, 'Removed', notes), ...(changed.skills.length < pack.skills.length ? { emptied: pack.id } : {}) }
+    const gone = pack.skills.filter(n => !changed.skills.includes(n))
+
+    return { ...done(replaced(changed), changed, 'Removed', notes), ...(gone.length > 0 ? { emptied: { pack: pack.id, skills: gone } } : {}) }
   }
   if (given.length > 0 && installed.length === 0) return unlisted()
   const { skills, extra } = filled(action === 'set' ? [] : pack.skills, usable)
   const changed = { ...pack, skills }
+  // A set may drop skills the pack held: the caller says who picks it.
+  const gone = pack.skills.filter(n => !skills.includes(n))
 
-  return done(replaced(changed), changed, action === 'set' ? 'Set' : 'Added', leftOut(extra))
+  return { ...done(replaced(changed), changed, action === 'set' ? 'Set' : 'Added', leftOut(extra)), ...(gone.length > 0 ? { emptied: { pack: pack.id, skills: gone } } : {}) }
 }
 
 /** A pack's purpose as it is kept: one line, trimmed, cut to fit. */

@@ -165,7 +165,116 @@ test('remove from a pack other projects pick says they lose those skills and nam
   world.commands = COMMANDS as never
   await started($, '/web')
   const said = answered(await packTool($, { action: 'remove', pack: 'java', skills: ['docker-compose'] }))
-  expect(said).toContain('Picked in 2 projects: they lose these skills; to keep them in another pack, use split.')
+  expect(said).toContain('Picked in 2 projects: they lose docker-compose; to keep them in another pack, use split.')
   // a pack no project picks says nothing of it
   expect(answered(await packTool($, { action: 'remove', pack: 'solo', skills: ['tdd'] }))).not.toContain('Picked in')
+})
+
+// ------------------------------------------------------------ what a review of the first build found
+
+test('a split into a full pack moves nothing, so it is refused and carries nothing', async ($, on) => {
+  const store = structuredClone(BACKEND)
+  store.skillPacks2.push({ id: 'full', name: 'Full', skills: Array.from({ length: 99 }, (_, i) => `f-${i}`) } as never)
+  const world = boot(on, { store })
+  world.commands = COMMANDS as never
+  await started($)
+  const said = answered(await packTool($, { action: 'split', pack: 'java', skills: ['java-build'], into: 'Full' }))
+  expect(said).toContain('Over the 99-skill limit')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toContain('java-build')
+  expect(armedBookFrom(world.stored.armedByProject)['/jarvis']?.packs).toEqual(['java'])
+})
+
+test('a split whose picks cannot be carried changes no pack and says so', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($)
+  world.failStoreSet = key => key === 'armedByProject'
+  const ran = (await packTool($, { action: 'split', pack: 'java', skills: ['java-build'], into: 'Java' })) as { isError?: boolean }
+  expect(answered(ran)).toContain('nothing moved')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toContain('java-build')
+  // so the same split can be made again once the store takes writes
+  world.failStoreSet = undefined
+  expect(answered(await packTool($, { action: 'split', pack: 'java', skills: ['java-build'], into: 'Java' }))).toContain('Carried: picked in 2 projects')
+})
+
+test('a split whose groups cannot be written leaves the packs as they were', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($)
+  world.failStoreSet = key => key === 'packGroups'
+  expect(answered(await packTool($, { action: 'split', pack: 'java', skills: ['java-build'], into: 'Java', group: 'Ops' }))).toContain('could not be saved')
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toContain('java-build')
+  expect(packsFrom(world.stored.skillPacks2).some(p => p?.name === 'Java')).toBe(false)
+})
+
+test('a carry and a pick made at once in two windows both stay', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($, '/jarvis')
+  // while this window reads the picks to add Base, another window's split writes a carry to /urban
+  let isRaced = false
+  world.onStoreGet = async key => {
+    if (key !== 'armedByProject' || isRaced) return
+    isRaced = true
+    const book = world.stored.armedByProject as Record<string, { skills: string[]; packs: string[]; at: number }>
+    world.stored.armedByProject = { ...book, '/urban': { ...book['/urban'], packs: [...(book['/urban']?.packs ?? []), 'docker'] } }
+    world.versions.armedByProject = (world.versions.armedByProject ?? 0) + 1
+  }
+  await press($, 'pack-btn-1')
+  const book = armedBookFrom(world.stored.armedByProject)
+  expect(book['/jarvis']?.packs).toEqual(['java', 'base'])
+  expect(book['/urban']?.packs).toEqual(['java', 'base', 'docker'])
+})
+
+test('a press acts on what the pane shows: unpicking a pack another window already unpicked does not pick it again', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($, '/jarvis')
+  // another window in /jarvis unpicked Backend Java; this pane still shows it picked
+  world.stored.armedByProject = { ...(world.stored.armedByProject as object), '/jarvis': { skills: [], packs: [], at: 9 } }
+  await press($, 'pack-btn-0')
+  expect(armedBookFrom(world.stored.armedByProject)['/jarvis']?.packs ?? []).toEqual([])
+})
+
+test('a pick the store cannot save is said, and not shown as picked', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($, '/jarvis')
+  world.failStoreSet = key => key === 'armedByProject'
+  await press($, 'pack-btn-1')
+  expect(world.toasts.at(-1)).toContain('no se pudo guardar')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(String((await ui.find({ type: 'Button', key: 'pack-btn-1' }))?.props.label)).not.toContain('●')
+  await ui.unmount()
+})
+
+test('a prompt reads the groups again too: a pack another window put in a new group shows there', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($, '/jarvis')
+  world.stored.packGroups = [{ id: 'g1', name: 'Backend' }, { id: 'g2', name: 'Ops' }]
+  world.stored.skillPacks2 = [...(world.stored.skillPacks2 as object[]), { id: 'docker', name: 'Docker', skills: [], groupId: 'g2' }]
+  await ask($, 'hola')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'pack-group-fold-g2' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('set that drops skills from a pack other projects pick says so, naming them', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($, '/web')
+  const said = answered(await packTool($, { action: 'set', pack: 'java', skills: ['java-build', 'spring-boot'] }))
+  expect(said).toContain('Picked in 2 projects: they lose java-testing, docker-compose; to keep them in another pack, use split.')
+})
+
+test('a split names bad skill names and a group it cannot use on an existing pack', async ($, on) => {
+  const store = structuredClone(BACKEND)
+  store.skillPacks2.push({ id: 'docker', name: 'Docker', skills: [] } as never)
+  const world = boot(on, { store })
+  world.commands = COMMANDS as never
+  await started($)
+  const said = answered(await packTool($, { action: 'split', pack: 'java', skills: ['docker-compose', 'rm -rf /'], into: 'Docker', group: 'Ops' }))
+  expect(said).toContain('Not skill names, left out: "rm -rf /".')
+  expect(said).toContain('group is for a new pack: "Docker" stays where it is.')
 })

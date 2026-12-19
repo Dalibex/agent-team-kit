@@ -133,6 +133,8 @@ export type World = {
   failWrite: ((path: string) => boolean) | undefined
   /** Makes a `$.store.set` of this key fail, once the test says. */
   failStoreSet: ((key: string) => boolean) | undefined
+  /** Each store key's version, as a versioned read answers it; a write bumps it. A test that writes `stored` itself, as another window would, bumps it too. */
+  versions: Record<string, number>
   /** Makes a `$.fs.read` of this path fail, once the test says. */
   failRead: ((path: string) => boolean) | undefined
   /** Makes a `$.fs.list` of this folder fail, once the test says. */
@@ -227,6 +229,7 @@ export const boot = (
     refusedLooks: [],
     failWrite: undefined,
     failStoreSet: undefined,
+    versions: {},
     failRead: undefined,
     failList: undefined,
     removed: [],
@@ -253,18 +256,24 @@ export const boot = (
   // The store as a plain record the test can read back after the plugin writes.
   on('store.get', async (_, e) => {
     const value = world.stored[e.key]
+    const version = world.versions[e.key] ?? 0
     await world.onStoreGet?.(e.key)
 
-    return { value }
+    // A versioned read answers its version beside the value, what stood when it was read: a write after it moves the version on.
+    return (e.isVersioned === true ? { value, version } : { value }) as never
   })
   on('store.set', (_, e) => {
     if (world.failStoreSet?.(e.key) === true) throw new Error('store is full')
+    const version = world.versions[e.key] ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } } as never
     world.stored[e.key] = e.value
+    world.versions[e.key] = version + 1
 
-    return { value: undefined }
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } } as never
   })
   on('store.delete', (_, e) => {
     delete world.stored[e.key]
+    world.versions[e.key] = (world.versions[e.key] ?? 0) + 1
 
     return { value: undefined }
   })
