@@ -184,6 +184,18 @@ test('a pack whose name holds a word asked for shows its best matches, even when
   expect(text.indexOf('"Blender personajes"')).toBeLessThan(text.indexOf('"Unity"'))
 })
 
+test('a pack shown with the rest of its matches shows its best five at most, the rest counted', () => {
+  // the live recall check: "Unity" and "Expo móvil" showed 11 skills each, every one holding the pack's name
+  const many = ['s:security-1', 's:security-2', 's:security-3', 's:security-4', 's:security-5', 's:security-6', 's:security-7']
+  const list = slots(pack('s', 'Security', ['s:security-review', ...many]), pack('o', 'Other', ['o:review-diff-1', 'o:review-diff-2', 'o:review-diff-3', 'o:review-diff-4']))
+  expect(search({ asked: ['security', 'review', 'diff'], list })).toBe(
+    'Packs holding security, review, diff:\n' +
+      '- id s, "Security": "s:security-review", "s:security-1", "s:security-2", "s:security-3", "s:security-4"\n' +
+      '- id o, "Other": "o:review-diff-1", "o:review-diff-2", "o:review-diff-3", "o:review-diff-4"\n' +
+      '(3 more in pack "Security".)',
+  )
+})
+
 test('the words of a sentence are searched one by one, short ones left out, and the best match comes first', () => {
   const list = slots(pack('g', 'Games', ['acme:unity-anim', 'acme:audio']), pack('m', 'Models', ['acme:rig']))
   const installed = [choice('acme:unity-anim', 'Animate characters in Unity'), choice('acme:audio', 'Sound for a game'), choice('acme:rig', 'Rig characters for Unity')]

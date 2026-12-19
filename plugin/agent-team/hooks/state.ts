@@ -1868,16 +1868,22 @@ export const skillSearchText = (search: {
   const best = ranked.filter(hit => hit.cover === most)
   const near = ranked.filter(hit => hit.cover >= most - 1)
   const picked = (best.length >= SEARCH_MIN ? best : near.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
-  // A pack found by its name or about, once one of its skills is shown, shows the rest of its hits with it, in rank order:
-  // they fit the task as the pack does, and a pack holds a dozen skills at most. Its own hit goes with them.
+  /** The best `n` skill hits of each pack in `ids`, in rank order. */
+  const topOf = (ids: ReadonlySet<string>, n: number): Hit[] =>
+    [...ids].flatMap(id => ranked.filter(hit => hit.where === 'pack' && hit.owner === id && hit.name !== '').slice(0, n))
+  // A pack found by its name or about, once one of its skills is shown, shows its next hits with it, in rank order, up to
+  // SEARCH_MIN in all: they fit the task as the pack does. A pack's name in every skill's name ("unity") would show them all.
   const opened = new Set(picked.filter(hit => hit.where === 'pack' && hit.name !== '' && all.some(one => one.where === 'pack' && one.owner === hit.owner && one.name === '')).map(hit => hit.owner))
+  const openedTop = topOf(opened, SEARCH_MIN)
   // A pack whose own name holds a word asked for (the person named its theme so) shows its best SEARCH_MIN hits even when
   // packs matching more words fill the top places: "unity" outweighs "animation" and "character" that many packs share.
   const byName = new Set(
     search.list.flatMap(p => (p !== null && !opened.has(p.id) && words.some(word => startsIn(searchable(p.name), word)) ? [p.id] : [])),
   )
-  const namedTop = [...byName].flatMap(id => ranked.filter(hit => hit.where === 'pack' && hit.owner === id && hit.name !== '').slice(0, SEARCH_MIN))
-  const chosen = ranked.filter(hit => picked.includes(hit) || (hit.where === 'pack' && opened.has(hit.owner)) || namedTop.includes(hit))
+  const namedTop = topOf(byName, SEARCH_MIN)
+  const skillsShown = [...picked, ...openedTop, ...namedTop]
+  // A pack's own hit goes with its skills shown: it is not one more to look for.
+  const chosen = ranked.filter(hit => skillsShown.includes(hit) || (hit.where === 'pack' && hit.name === '' && skillsShown.some(one => one.where === 'pack' && one.owner === hit.owner)))
   const packName = new Map(search.list.flatMap(p => (p === null ? [] : [[p.id, p.name] as const])))
   /** Where a hit left out is: the model can list that pack or plugin to see it. */
   const placeOf = (hit: Hit): string => {
