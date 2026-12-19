@@ -138,11 +138,11 @@ test('a pack matched by its name or about is always named first, even when its s
   const fired = Array.from({ length: 20 }, (_, i) => `acme:oven-${i}`)
   const list = slots({ ...pack('s', 'Studio', []), about: 'Glaze and kiln notes', groupId: 'g' }, pack('k', 'Kilns', fired))
   const byName = search({ asked: ['kiln'], list, groups, installed: fired.map(n => choice(n, 'Fires the kiln')) })
-  expect(byName).toBe('Packs whose name or about matches: id k, "Kilns"; id s, "Studio", group "Craft"\n(20 more in packs.)')
+  expect(byName).toBe('Packs whose name or about matches: id k, "Kilns"; id s, "Studio", group "Craft"\n(20 more in pack "Kilns".)')
   const byAbout = search({ asked: ['glaze'], list, groups, installed: fired.map(n => choice(n, 'Glaze pots')) })
   expect(byAbout.split('\n')[0]).toBe('Packs whose name or about matches: id s, "Studio", group "Craft"')
   expect(byAbout.split('"acme:oven-').length - 1).toBe(15)
-  expect(byAbout.endsWith('(5 more in packs.)')).toBe(true)
+  expect(byAbout.endsWith('(5 more in pack "Kilns".)')).toBe(true)
 })
 
 test('the words of a sentence are searched one by one, short ones left out, and the best match comes first', () => {
@@ -197,8 +197,8 @@ test('a skill whose name holds a word asked for is always named, however many de
   const weak = Array.from({ length: 40 }, (_, i) => choice(`acme:part-${i}`, `Glaze and kiln part ${i}`))
   const text = search({ asked: ['glaze', 'kiln', 'recipes'], installed: [...weak, choice('acme:recipes-box', '')] })
   expect(text).toContain('"acme:recipes-box"')
-  expect(text.split('"acme:part-').length - 1).toBe(14)
-  expect(text.endsWith('(26 more in no pack.)')).toBe(true)
+  expect(text.split('"acme:part-').length - 1).toBe(15)
+  expect(text.endsWith('(25 more in no pack.)')).toBe(true)
 })
 
 test('the description matches on the most words come alone when there are five or more of them', () => {
@@ -213,13 +213,14 @@ test('fewer than five best description matches are topped up with the next best,
   const about = { ...Object.fromEntries(skills.map(n => [n, 'Deploys to Vercel'])), 'ops:timer': 'Cron jobs on Vercel' }
   const text = search({ asked: ['cron', 'vercel'], off: [{ id: 'ops@m', name: 'ops', skills, about }] })
   const deploys = ['a', 'b', 'c', 'd'].map(x => `"ops:${x}" (Deploys to Vercel)`).join(', ')
-  expect(text).toBe(`- off ops@m: "ops:timer" (Cron jobs on Vercel), ${deploys}\n(1 more off here.)\nOff here: enable asks the person.`)
+  expect(text).toBe(`- off ops@m: "ops:timer" (Cron jobs on Vercel), ${deploys}\n(1 more in ops@m (off).)\nOff here: enable asks the person.`)
 })
 
 test('hits come best first across sections: a skill in no pack matching more words comes before pack skills matching fewer', () => {
   const kilns = ['acme:kiln-a', 'acme:kiln-b', 'acme:kiln-c', 'acme:kiln-d']
-  const text = search({ asked: ['kiln', 'glaze'], list: slots(pack('p', 'Pottery', kilns)), installed: [choice('acme:kiln-glaze', '')] })
-  expect(text).toBe(`- no pack: "acme:kiln-glaze"\n- pack id p, "Pottery": ${kilns.map(n => `"${n}"`).join(', ')}`)
+  const installed = [choice('acme:kiln-glaze', ''), ...kilns.map(n => choice(n, 'Glaze'))]
+  const text = search({ asked: ['kiln', 'glaze'], list: slots(pack('p', 'Pottery', kilns)), installed })
+  expect(text).toBe('- no pack: "acme:kiln-glaze"\n- pack id p, "Pottery": "acme:kiln-a" (Glaze), "acme:kiln-b" (Glaze), "acme:kiln-c", "acme:kiln-d"')
 })
 
 test('a line takes the place of its best hit and names where it is, so places mix in quality order', () => {
@@ -260,6 +261,27 @@ test('the three best hits show a piece of their description even when their name
   expect(search({ asked: ['kiln'], installed: kilns })).toBe(
     '- no pack: "acme:kiln-0" (Fires pots, way 0), "acme:kiln-1" (Fires pots, way 1), "acme:kiln-2" (Fires pots, way 2), "acme:kiln-3", "acme:kiln-4"',
   )
+})
+
+test('name matches on fewer words than the best name match are counted by place, past a one-word tolerance', () => {
+  const ones = Array.from({ length: 30 }, (_, i) => `acme:kiln-${i}`)
+  expect(search({ asked: ['kiln', 'glaze'], list: slots(pack('s', 'Studio', ['acme:kiln-glaze', ...ones])) })).toBe('- pack id s, "Studio": "acme:kiln-glaze"\n(30 more in pack "Studio".)')
+  const tiers = slots(pack('s', 'Studio', ['acme:kiln-glaze-recipes', 'acme:kiln-glaze', 'acme:kiln-x']))
+  expect(search({ asked: ['kiln glaze recipes'], list: tiers })).toBe('- pack id s, "Studio": "acme:kiln-glaze-recipes", "acme:kiln-glaze"\n(1 more in pack "Studio".)')
+})
+
+test('a skill found only by its description is named however many skills are named by their name', () => {
+  const named = Array.from({ length: 6 }, (_, i) => choice(`acme:kiln-glaze-${i}`, ''))
+  const text = search({ asked: ['kiln', 'glaze'], installed: [...named, choice('acme:pots', 'Glaze pots')] })
+  expect(text).toContain('"acme:pots" (Glaze pots)')
+})
+
+test('the left-out note names each place, most first, four at most', () => {
+  const off = [{ id: 'ops@m', name: 'ops', skills: ['ops:vercel-cron', ...Array.from({ length: 20 }, (_, i) => `ops:vercel-${i}`)] }]
+  const list = slots(pack('p', 'P', ['acme:vercel-a', 'acme:vercel-b', 'acme:vercel-c']))
+  expect(search({ asked: ['vercel', 'cron'], list, off }).split('\n').at(-2)).toBe('(23 more: 20 in ops@m (off), 3 in pack "P".)')
+  const six = slots(...['A', 'B', 'C', 'D', 'E', 'F'].map(n => pack(n.toLowerCase(), n, [`acme:${n.toLowerCase()}-kiln`])), pack('g', '', ['acme:kiln-glaze']))
+  expect(search({ asked: ['kiln', 'glaze'], list: six }).split('\n').at(-1)).toBe('(6 more: 1 in pack "A", 1 in pack "B", 1 in pack "C", 1 in pack "D", 2 elsewhere.)')
 })
 
 test('a description matches a word only where a word starts: test finds testing and stress-test, not latest', () => {

@@ -52,10 +52,14 @@ All notable changes to agent-team-kit. The format follows
   named and outside the cap. Then the hits, best first, one line per place
   (`pack`, `no pack`, `off`), with a piece of the description for the best
   three and for a skill found only by its description; the last line says
-  how many were left out in packs, in no pack and off here. A skill whose
-  name holds a word asked for is always named, however many there are; only
-  the skills found by their description alone are capped at 15: those on
-  the most words, topped up to five with those missing one word at most. A
+  how many were left out in each place (a pack by name, no pack, an off
+  plugin), four places at most. A skill whose name holds a word asked for is
+  named, however many there are, when it holds as many words as the best
+  such skill or one fewer, and two at least unless the best holds one: so
+  "blender facial" names `blender-facial-shapekeys`, not every `blender-*`.
+  The skills found by their description alone are ranked among themselves
+  and capped at 15: those on the most words, topped up to five with those
+  missing one word at most. A
   word that some name has counts in descriptions only when five or fewer
   have it, so "python" no longer brings every skill that scripts in Python;
   the others are counted. A word under three letters finds only a name it is

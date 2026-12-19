@@ -1825,7 +1825,7 @@ const skillScore = (
 /** Whether a skill's name matches a search, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
 export const holdsSkill = (name: string, asked: readonly string[]): boolean => skillScore(name, '', searchTerms(asked)).byName
 
-/** Most skills a search names by their description alone; the rest are counted. A skill found by its name is always named. */
+/** Most skills a search names by their description alone; the rest are counted by place. */
 export const SEARCH_MAX = 15
 /** Fewest skills a search names when there are that many matches: the best ones are topped up with the next. */
 export const SEARCH_MIN = 5
@@ -1833,6 +1833,8 @@ export const SEARCH_MIN = 5
 const SEARCH_ABOUT_MAX = 60
 /** How many of the best hits show a piece of their description even when their name matched. */
 const SEARCH_ABOUT_TOP = 3
+/** How many places the left-out note names; the rest are summed as elsewhere. */
+const SEARCH_PLACES = 4
 
 /**
  * The pack tool's search: the words asked for, in the skills' names and
@@ -1841,9 +1843,9 @@ const SEARCH_ABOUT_TOP = 3
  * about matches, outside the cap; then the hits best first, one line per place
  * (a pack, no pack, a plugin off here), a piece of the description for the
  * best few and for a skill found only by it; then
- * how many were left out in each place. A skill whose name holds a word
- * asked for is always named; only skills found by their description alone
- * are capped.
+ * how many were left out in each place, most first. A skill whose name holds
+ * as many words asked for as the best such skill, or one fewer, is always
+ * named; the skills found by their description alone are capped.
  */
 export const skillSearchText = (search: {
   asked: readonly string[]
@@ -1905,16 +1907,20 @@ export const skillSearchText = (search: {
   const packTitle = (pack: Pack, group: PackGroup | null): string =>
     `id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${group === null ? '' : `, group "${group.name}"`}`
 
-  // Every skill whose name holds a word asked for is named, however many: the search must not hide one. The skills found
-  // by their description alone fill the rest up to SEARCH_MAX: those on the most words, and, when fewer than SEARCH_MIN
-  // skills are named, the next best missing one word at most. All come best first.
+  // A skill whose name holds a word asked for is named, however many, when it has as many words as the best of them or
+  // one fewer, and at least two unless the best has one: "blender facial" names blender-facial-shapekeys, not every
+  // blender-* skill, which the left-out note counts by place. The skills found by their description alone are ranked
+  // among themselves: those on the most words, topped up to SEARCH_MIN with the next best missing one word at most, at
+  // most SEARCH_MAX. All come best first.
   const ranked = all.filter(hit => !hit.counted).sort((x, y) => y.cover - x.cover || y.score - x.score)
-  const most = ranked[0]?.cover ?? 0
   const strong = ranked.filter(hit => hit.byName)
   const weak = ranked.filter(hit => !hit.byName)
-  const weakBest = weak.filter(hit => hit.cover === most)
-  const weakNear = weak.filter(hit => hit.cover === most - 1).slice(0, Math.max(0, SEARCH_MIN - strong.length - weakBest.length))
-  const taken = new Set([...strong, ...[...weakBest, ...weakNear].slice(0, Math.max(0, SEARCH_MAX - strong.length))])
+  const strongMost = strong[0]?.cover ?? 0
+  const strongFloor = strongMost <= 1 ? strongMost : Math.max(2, strongMost - 1)
+  const weakMost = weak[0]?.cover ?? 0
+  const weakBest = weak.filter(hit => hit.cover === weakMost)
+  const weakNear = weak.filter(hit => hit.cover === weakMost - 1).slice(0, Math.max(0, SEARCH_MIN - weakBest.length))
+  const taken = new Set([...strong.filter(hit => hit.cover >= strongFloor), ...[...weakBest, ...weakNear].slice(0, SEARCH_MAX)])
   const chosen = ranked.filter(hit => taken.has(hit))
   const named = (hit: Hit, rank: number): string =>
     `"${hit.name}"${hit.about === '' || (hit.byName && rank >= SEARCH_ABOUT_TOP) ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
@@ -1935,22 +1941,27 @@ export const skillSearchText = (search: {
     if (prior !== undefined && place(prior) === place(hit)) lines[lines.length - 1] += `, ${named(hit, i)}`
     else lines.push(`- ${place(hit)}: ${named(hit, i)}`)
   })
-  // What the cap left out, by place, so the model knows where to look closer.
+  // What was left out, by place, most first: the model can list that pack or plugin to see them.
   const kept = new Set(chosen)
   const left = all.filter(hit => !kept.has(hit))
-  const counts = (
-    [
-      ['pack', 'in packs'],
-      ['loose', 'in no pack'],
-      ['off', 'off here'],
-    ] as const
-  ).flatMap(([where, label]) => {
-    const n = left.filter(hit => hit.where === where).length
+  const where = (hit: Hit): string => {
+    if (hit.where === 'loose') return 'in no pack'
+    if (hit.where === 'off') return `in ${hit.owner} (off)`
+    const pack = packOf.get(hit.owner)
 
-    return n === 0 ? [] : [{ n, label }]
-  })
+    return pack === undefined || pack.name === '' ? `in pack id ${hit.owner}` : `in pack "${pack.name}"`
+  }
+  const tally = new Map<string, number>()
+  for (const hit of left) tally.set(where(hit), (tally.get(where(hit)) ?? 0) + 1)
+  const places = [...tally].sort((x, y) => y[1] - x[1])
+  const shown = places.slice(0, SEARCH_PLACES).map(([label, n]) => `${n} ${label}`)
+  const elsewhere = places.slice(SEARCH_PLACES).reduce((sum, [, n]) => sum + n, 0)
   const more =
-    counts.length === 0 ? [] : [`(${left.length} more${counts.length === 1 ? ` ${counts[0]?.label}` : `: ${counts.map(c => `${c.n} ${c.label}`).join(', ')}`}.)`]
+    places.length === 0
+      ? []
+      : places.length === 1
+        ? [`(${left.length} more ${places[0]?.[0]}.)`]
+        : [`(${left.length} more: ${[...shown, ...(elsewhere === 0 ? [] : [`${elsewhere} elsewhere`])].join(', ')}.)`]
 
   return [
     ...(packMatches.length === 0 ? [] : [`Packs whose name or about matches: ${packMatches.map(m => packTitle(m.pack, m.group)).join('; ')}`]),
