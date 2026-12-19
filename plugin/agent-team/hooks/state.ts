@@ -1715,9 +1715,9 @@ export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', '
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
-    'Skill packs. Actions: list {pack?|group?}; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
-    'delete {pack}: asks the person in the pane; enable {plugin, scope?}: asks to turn on a plugin; ' +
-    'zone {pack, globs}: root globs (* and ? in a segment, ** across); [] clears. ' +
+    'Skill packs: list {pack?|group?|skills?: search words}; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
+    'delete {pack}: asks in the pane; enable {plugin, scope?}: asks to turn it on; ' +
+    'zone {pack, globs}: root globs (*, ? in a segment, ** across); [] clears. ' +
     `about {pack, text}: one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
     'group {pack, group}; move {pack, position}. ' +
     `Pack: id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
@@ -1736,7 +1736,7 @@ export const PACK_TOOL_SPEC = {
         type: 'array',
         items: { type: 'string' },
         description:
-          'Skill names, exactly as the Skill tool takes them. For list: words to search in skill names and descriptions, pack names and abouts, skills in no pack and plugins off here; English words, plus the user\'s own.',
+          "Skill names, exactly as the Skill tool takes them. For list: words to search in skill names and descriptions, pack names and abouts, skills in no pack and plugins off here. Give each word in English and in the user's language: pack names and abouts are in the user's language.",
       },
       plugin: { type: 'string', description: "For enable, and for list to give its skills: the plugin as name@marketplace, as list shows the ones that are off." },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
@@ -1757,13 +1757,13 @@ const bareSkill = (name: string): string => name.toLowerCase().split(':').at(-1)
 /** Text as a search compares it: lower case, without accents. */
 const searchable = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
-/** The words of each search: one word whole; a sentence's words of three letters or more. */
-const searchWords = (asked: readonly string[]): string[][] =>
-  asked.map(one => {
-    const words = searchable(one).split(/\s+/).filter(w => w !== '')
+/** The words searched for, once each: those of three letters or more, even an entry's only word (`pr` finds too much); all of them when every one is shorter. */
+const searchWords = (asked: readonly string[]): string[] => {
+  const words = [...new Set(asked.flatMap(one => searchable(one).split(/\s+/)).filter(w => w !== ''))]
+  const long = words.filter(w => w.length >= 3)
 
-    return words.length > 1 ? words.filter(w => w.length >= 3) : words
-  })
+  return long.length > 0 ? long : words
+}
 
 /** Whether a word starts somewhere in a text: `test` is in "testing" and "stress-test", not in "latest". */
 const startsIn = (text: string, word: string): boolean => {
@@ -1778,13 +1778,13 @@ const startsIn = (text: string, word: string): boolean => {
  * and 1 for each word only where a word of its description starts; `byName`,
  * whether any word was in the name. A cover of 0 is no match.
  */
-const skillScore = (name: string, description: string, words: readonly string[][]): { cover: number; score: number; byName: boolean } => {
+const skillScore = (name: string, description: string, words: readonly string[]): { cover: number; score: number; byName: boolean } => {
   const full = searchable(name)
   const about = searchable(description)
   let cover = 0
   let score = 0
   let byName = false
-  for (const word of new Set(words.flat())) {
+  for (const word of words) {
     if (full.includes(word) || bareSkill(word) === bareSkill(full)) {
       score += 2
       cover += 1
@@ -1834,7 +1834,7 @@ export const skillSearchText = (search: {
     ...shelves.flatMap(shelf =>
       shelf.packs.flatMap(({ pack }) => {
         const own = searchable(`${pack.name} ${pack.about ?? ''}`)
-        const cover = new Set(words.flat().filter(word => startsIn(own, word))).size
+        const cover = words.filter(word => startsIn(own, word)).length
 
         return [...hitsOf('pack', pack.id, pack.skills, aboutOf), ...(cover === 0 ? [] : [{ where: 'pack' as const, owner: pack.id, name: '', about: '', cover, score: cover, byName: false }])]
       }),
@@ -1844,36 +1844,46 @@ export const skillSearchText = (search: {
   ]
   if (all.length === 0) return `Nothing matches ${search.asked.join(', ')}.`
 
-  // The matches with the most words, best first; fewer than SEARCH_MIN of them are topped up with the next best; at most SEARCH_MAX.
+  // The matches with the most words, best first. Fewer than SEARCH_MIN of them are topped up with the next best that miss
+  // one word at most, so a hit on several words is not buried under hits on one; at most SEARCH_MAX.
   const ranked = [...all].sort((x, y) => y.cover - x.cover || y.score - x.score)
   const most = ranked[0]?.cover ?? 0
   const best = ranked.filter(hit => hit.cover === most)
-  const chosen = (best.length >= SEARCH_MIN ? best : ranked.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
+  const near = ranked.filter(hit => hit.cover >= most - 1)
+  const chosen = (best.length >= SEARCH_MIN ? best : near.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
   const dropped = all.length - chosen.length
   const named = (hit: Hit): string => `"${hit.name}"${hit.byName || hit.about === '' ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
   const order = (owner: string, where: Hit['where']): Hit[] => chosen.filter(hit => hit.where === where && hit.owner === owner)
+  /** A line of the answer: a pack, a skill in no pack or a plugin off here, at the place of its best hit. */
+  type Row = { where: Hit['where']; line: string; at: number }
+  const rowOf = (where: Hit['where'], hits: readonly Hit[], line: string): Row[] => (hits.length === 0 ? [] : [{ where, line, at: chosen.indexOf(hits[0] as Hit) }])
 
-  const packLines = shelves
-    .flatMap(shelf => shelf.packs.map(({ pack }) => ({ pack, group: shelf.group, hits: order(pack.id, 'pack') })))
-    .filter(row => row.hits.length > 0)
-    .sort((x, y) => chosen.indexOf(x.hits[0] as Hit) - chosen.indexOf(y.hits[0] as Hit))
-    .map(({ pack, group, hits }) => {
-      const skills = hits.filter(hit => hit.name !== '')
-      const title = `- id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${group === null ? '' : `, group "${group.name}"`}`
+  const rows: Row[] = [
+    ...shelves.flatMap(shelf =>
+      shelf.packs.flatMap(({ pack }) => {
+        const hits = order(pack.id, 'pack')
+        const skills = hits.filter(hit => hit.name !== '')
+        const title = `- id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${shelf.group === null ? '' : `, group "${shelf.group.name}"`}`
 
-      return `${title}: ${skills.length === 0 ? 'its name or about matches' : skills.map(named).join(', ')}`
-    })
-  const looseLines = order('', 'loose').map(hit => `- ${named(hit)}`)
-  const offLines = search.off.flatMap(plugin => {
-    const hits = order(plugin.id, 'off')
+        return rowOf('pack', hits, `${title}: ${skills.length === 0 ? 'its name or about matches' : skills.map(named).join(', ')}`)
+      }),
+    ),
+    ...order('', 'loose').flatMap(hit => rowOf('loose', [hit], `- ${named(hit)}`)),
+    ...search.off.flatMap(plugin => {
+      const hits = order(plugin.id, 'off')
 
-    return hits.length === 0 ? [] : [`- ${plugin.id}: ${hits.map(named).join(', ')}`]
-  })
+      return rowOf('off', hits, `- ${plugin.id}: ${hits.map(named).join(', ')}`)
+    }),
+  ].sort((x, y) => x.at - y.at)
+  const heading: Record<Hit['where'], string> = {
+    pack: `Packs holding ${search.asked.join(', ')}:`,
+    loose: 'Installed, in no pack:',
+    off: 'Off here, enable asks the person:',
+  }
 
+  // Best first whatever the section: a section's heading comes again when a better hit of another sits between its rows.
   return [
-    ...(packLines.length === 0 ? [] : [`Packs holding ${search.asked.join(', ')}:`, ...packLines]),
-    ...(looseLines.length === 0 ? [] : ['Installed, in no pack:', ...looseLines]),
-    ...(offLines.length === 0 ? [] : ['Off here, enable asks the person:', ...offLines]),
+    ...rows.flatMap((row, i) => (rows[i - 1]?.where === row.where ? [row.line] : [heading[row.where], row.line])),
     ...(dropped === 0 ? [] : [`(${dropped} more matches: use more exact words.)`]),
   ].join('\n')
 }

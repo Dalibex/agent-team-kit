@@ -48,11 +48,15 @@ All notable changes to agent-team-kit. The format follows
   `list` with `skills` searches: each word in the skills' names and
   descriptions, the packs' names and abouts, the installed skills in no pack
   and the skills of the plugins off here (their description read from each
-  `SKILL.md`). Hits come best first, a skill found by its description with a
-  piece of it. The skills matching the most words come alone when there
-  are five or more of them, else topped up to five; at most 15 are named,
-  whatever the packs. A word in a description counts only where a word
-  starts (`test` finds "testing", not "latest").
+  `SKILL.md`). Hits come best first across packs, skills in no pack and off
+  plugins, a skill found by its description with a piece of it. The skills
+  matching the most words come alone when there are five or more of them,
+  else topped up to five with hits missing one word at most; at most 15 are
+  named, whatever the packs. Words under three letters are left out unless
+  every word is that short (`pr` alone still searches). A word in a
+  description counts only where a word starts (`test` finds "testing", not
+  "latest"). The tool asks for each word in English and in the user's
+  language, since pack names and abouts are in the user's.
 
 ### Fixed
 
