@@ -164,6 +164,26 @@ test('once a skill of a pack found by its about is shown, the pack\'s other matc
   )
 })
 
+test('a pack whose name holds a word asked for shows its best matches, even when other packs match more words', () => {
+  // the live recall check: packs that matched animation and character filled the top places and hid unity-animation under "12 in pack Unity"
+  const list = slots(
+    { ...pack('b', 'Blender personajes', ['b:rigging', 'b:anim']), about: 'Blender rigging, animation, animación' },
+    { ...pack('m', 'Motion', ['m:one', 'm:two', 'm:three']), about: 'animation, animación' },
+    { ...pack('u', 'Unity', ['u:unity-physics', 'u:unity-animation']), about: 'Unity C# scripts' },
+  )
+  const installed = [
+    choice('b:rigging', 'Rig a character'),
+    choice('b:anim', 'Animate a character'),
+    ...['m:one', 'm:two', 'm:three'].map(name => choice(name, 'Character motion')),
+    choice('u:unity-physics', 'Rigidbodies'),
+    choice('u:unity-animation', 'Animator controllers'),
+  ]
+  const text = search({ asked: ['unity', 'animation', 'animación', 'character'], list, installed })
+  expect(text).toContain('- id u, "Unity": "u:unity-animation", "u:unity-physics"')
+  // the packs that match more words still come first
+  expect(text.indexOf('"Blender personajes"')).toBeLessThan(text.indexOf('"Unity"'))
+})
+
 test('the words of a sentence are searched one by one, short ones left out, and the best match comes first', () => {
   const list = slots(pack('g', 'Games', ['acme:unity-anim', 'acme:audio']), pack('m', 'Models', ['acme:rig']))
   const installed = [choice('acme:unity-anim', 'Animate characters in Unity'), choice('acme:audio', 'Sound for a game'), choice('acme:rig', 'Rig characters for Unity')]

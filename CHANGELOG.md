@@ -51,6 +51,8 @@ All notable changes to agent-team-kit. The format follows
   about, when they match a word themselves, instead of the pack alone. With
   abouts full of search words, a pack outranked its own skills and hid them.
   Once one skill of such a pack is shown, its other matching skills are too.
+  A pack whose name holds a word asked for always shows its five best
+  matches, so "unity" is not buried under packs that share "animation".
 - The team rules close two gaps that led Claude to hand a single change to
   an implementer: a piece counts as parallel only while another part of the
   change is built at the same time, and a short context calls for a handover,
