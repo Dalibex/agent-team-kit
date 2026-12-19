@@ -1775,10 +1775,16 @@ const startsIn = (text: string, word: string): boolean => {
 /**
  * How well a skill matches a search: `cover`, how many of the words it has;
  * `score`, 2 for each word in its name (or its bare name equal to the word's)
- * and 1 for each word only where a word of its description starts; `byName`,
- * whether any word was in the name. A cover of 0 is no match.
+ * and 1 for each word only where a word of its description starts (of those
+ * `inDescriptions` keeps); `byName`, whether any word was in the name. A cover
+ * of 0 is no match.
  */
-const skillScore = (name: string, description: string, words: readonly string[]): { cover: number; score: number; byName: boolean } => {
+const skillScore = (
+  name: string,
+  description: string,
+  words: readonly string[],
+  inDescriptions: readonly string[] = words,
+): { cover: number; score: number; byName: boolean } => {
   const full = searchable(name)
   const about = searchable(description)
   let cover = 0
@@ -1789,7 +1795,7 @@ const skillScore = (name: string, description: string, words: readonly string[])
       score += 2
       cover += 1
       byName = true
-    } else if (startsIn(about, word)) {
+    } else if (inDescriptions.includes(word) && startsIn(about, word)) {
       score += 1
       cover += 1
     }
@@ -1807,13 +1813,17 @@ export const SEARCH_MAX = 15
 export const SEARCH_MIN = 5
 /** How much of a description a search shows next to a skill found by it. */
 const SEARCH_ABOUT_MAX = 60
+/** How many of the best hits show a piece of their description even when their name matched. */
+const SEARCH_ABOUT_TOP = 3
 
 /**
  * The pack tool's search: the words asked for, in the skills' names and
  * descriptions, the packs' names and abouts, the installed skills in no pack
- * and the skills of the plugins off here. Hits come best first, a skill found
- * only by its description with a piece of it, and at most SEARCH_MAX skills;
- * whatever the packs, the answer stays short.
+ * and the skills of the plugins off here. First the packs whose own name or
+ * about matches, outside the cap; then the hits best first, one line per place
+ * (a pack, no pack, a plugin off here), a piece of the description for the
+ * best few and for a skill found only by it, at most SEARCH_MAX skills; then
+ * how many were left out in each place. Whatever the packs, it stays short.
  */
 export const skillSearchText = (search: {
   asked: readonly string[]
@@ -1824,25 +1834,49 @@ export const skillSearchText = (search: {
 }): string => {
   const words = searchWords(search.asked)
   const aboutOf = (name: string): string => search.installed.find(c => c.name === name)?.description ?? ''
-  /** A match: a skill (`name`) in a pack, in no pack or in a plugin off here, or a pack by its own name and about (`name` ''). */
+  // A word some name has counts in descriptions and abouts only when few of them have it: past SEARCH_MIN it is a
+  // common word there ("python" in scripts of every kind), and the names already say where it lives.
+  const skillNames = [...search.installed.map(c => c.name), ...search.list.flatMap(p => p?.skills ?? []), ...search.off.flatMap(plugin => plugin.skills)].map(searchable)
+  const packNames = search.list.flatMap(p => (p === null ? [] : [searchable(p.name)]))
+  const descriptions = [
+    ...search.installed.map(c => c.description),
+    ...search.off.flatMap(plugin => Object.values(plugin.about ?? {})),
+    ...search.list.flatMap(p => (p?.about === undefined ? [] : [p.about])),
+  ].map(searchable)
+  const inDescriptions = words.filter(
+    word =>
+      !(skillNames.some(n => n.includes(word) || bareSkill(n) === bareSkill(word)) || packNames.some(n => startsIn(n, word))) ||
+      descriptions.filter(d => startsIn(d, word)).length <= SEARCH_MIN,
+  )
+  /** A match: a skill in a pack, in no pack or in a plugin off here. */
   type Hit = { where: 'pack' | 'loose' | 'off'; owner: string; name: string; about: string; cover: number; score: number; byName: boolean }
   const hitsOf = (where: Hit['where'], owner: string, names: readonly string[], about: (name: string) => string): Hit[] =>
-    names.map(name => ({ where, owner, name, about: about(name), ...skillScore(name, about(name), words) })).filter(hit => hit.cover > 0)
+    names.map(name => ({ where, owner, name, about: about(name), ...skillScore(name, about(name), words, inDescriptions) })).filter(hit => hit.cover > 0)
   const shelves = packShelves(search.list, search.groups)
   const inPacks = new Set(search.list.flatMap(p => p?.skills ?? []))
   const all: Hit[] = [
-    ...shelves.flatMap(shelf =>
-      shelf.packs.flatMap(({ pack }) => {
-        const own = searchable(`${pack.name} ${pack.about ?? ''}`)
-        const cover = words.filter(word => startsIn(own, word)).length
-
-        return [...hitsOf('pack', pack.id, pack.skills, aboutOf), ...(cover === 0 ? [] : [{ where: 'pack' as const, owner: pack.id, name: '', about: '', cover, score: cover, byName: false }])]
-      }),
-    ),
+    ...shelves.flatMap(shelf => shelf.packs.flatMap(({ pack }) => hitsOf('pack', pack.id, pack.skills, aboutOf))),
     ...hitsOf('loose', '', search.installed.filter(c => c.isBuiltin !== true && !inPacks.has(c.name)).map(c => c.name), aboutOf),
     ...search.off.flatMap(plugin => hitsOf('off', plugin.id, plugin.skills, name => plugin.about?.[name] ?? '')),
   ]
-  if (all.length === 0) return `Nothing matches ${search.asked.join(', ')}.`
+  // The packs whose own name or about has the words: where a skill would fit. Always named, outside the cap; a word
+  // in the name weighs 2, in the about 1, as for skills.
+  const packMatches = shelves
+    .flatMap(shelf =>
+      shelf.packs.map(({ pack }) => {
+        const name = searchable(pack.name)
+        const about = searchable(pack.about ?? '')
+        const inName = words.filter(word => startsIn(name, word)).length
+        const inAbout = inDescriptions.filter(word => !startsIn(name, word) && startsIn(about, word)).length
+
+        return { pack, group: shelf.group, cover: inName + inAbout, score: 2 * inName + inAbout }
+      }),
+    )
+    .filter(match => match.cover > 0)
+    .sort((x, y) => y.cover - x.cover || y.score - x.score)
+  if (all.length === 0 && packMatches.length === 0) return `Nothing matches ${search.asked.join(', ')}.`
+  const packTitle = (pack: Pack, group: PackGroup | null): string =>
+    `id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${group === null ? '' : `, group "${group.name}"`}`
 
   // The matches with the most words, best first. Fewer than SEARCH_MIN of them are topped up with the next best that miss
   // one word at most, so a hit on several words is not buried under hits on one; at most SEARCH_MAX.
@@ -1851,40 +1885,47 @@ export const skillSearchText = (search: {
   const best = ranked.filter(hit => hit.cover === most)
   const near = ranked.filter(hit => hit.cover >= most - 1)
   const chosen = (best.length >= SEARCH_MIN ? best : near.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
-  const dropped = all.length - chosen.length
-  const named = (hit: Hit): string => `"${hit.name}"${hit.byName || hit.about === '' ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
-  const order = (owner: string, where: Hit['where']): Hit[] => chosen.filter(hit => hit.where === where && hit.owner === owner)
-  /** A line of the answer: a pack, a skill in no pack or a plugin off here, at the place of its best hit. */
-  type Row = { where: Hit['where']; line: string; at: number }
-  const rowOf = (where: Hit['where'], hits: readonly Hit[], line: string): Row[] => (hits.length === 0 ? [] : [{ where, line, at: chosen.indexOf(hits[0] as Hit) }])
+  const named = (hit: Hit, rank: number): string =>
+    `"${hit.name}"${hit.about === '' || (hit.byName && rank >= SEARCH_ABOUT_TOP) ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
+  const shelfOf = new Map(shelves.flatMap(shelf => shelf.packs.map(({ pack }) => [pack.id, shelf.group] as const)))
+  const packOf = new Map(shelves.flatMap(shelf => shelf.packs.map(({ pack }) => [pack.id, pack] as const)))
+  /** Where a hit is, at the start of its line: a pack, no pack, or a plugin off here. */
+  const place = (hit: Hit): string => {
+    if (hit.where === 'loose') return 'no pack'
+    if (hit.where === 'off') return `off ${hit.owner}`
+    const pack = packOf.get(hit.owner)
 
-  const rows: Row[] = [
-    ...shelves.flatMap(shelf =>
-      shelf.packs.flatMap(({ pack }) => {
-        const hits = order(pack.id, 'pack')
-        const skills = hits.filter(hit => hit.name !== '')
-        const title = `- id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${shelf.group === null ? '' : `, group "${shelf.group.name}"`}`
-
-        return rowOf('pack', hits, `${title}: ${skills.length === 0 ? 'its name or about matches' : skills.map(named).join(', ')}`)
-      }),
-    ),
-    ...order('', 'loose').flatMap(hit => rowOf('loose', [hit], `- ${named(hit)}`)),
-    ...search.off.flatMap(plugin => {
-      const hits = order(plugin.id, 'off')
-
-      return rowOf('off', hits, `- ${plugin.id}: ${hits.map(named).join(', ')}`)
-    }),
-  ].sort((x, y) => x.at - y.at)
-  const heading: Record<Hit['where'], string> = {
-    pack: `Packs holding ${search.asked.join(', ')}:`,
-    loose: 'Installed, in no pack:',
-    off: 'Off here, enable asks the person:',
+    return pack === undefined ? `pack id ${hit.owner}` : `pack ${packTitle(pack, shelfOf.get(hit.owner) ?? null)}`
   }
+  // Best first whatever the place: hits one after another in the same place share its line.
+  const lines: string[] = []
+  chosen.forEach((hit, i) => {
+    const prior = chosen[i - 1]
+    if (prior !== undefined && place(prior) === place(hit)) lines[lines.length - 1] += `, ${named(hit, i)}`
+    else lines.push(`- ${place(hit)}: ${named(hit, i)}`)
+  })
+  // What the cap left out, by place, so the model knows where to look closer.
+  const kept = new Set(chosen)
+  const left = all.filter(hit => !kept.has(hit))
+  const counts = (
+    [
+      ['pack', 'in packs'],
+      ['loose', 'in no pack'],
+      ['off', 'off here'],
+    ] as const
+  ).flatMap(([where, label]) => {
+    const n = left.filter(hit => hit.where === where).length
 
-  // Best first whatever the section: a section's heading comes again when a better hit of another sits between its rows.
+    return n === 0 ? [] : [{ n, label }]
+  })
+  const more =
+    counts.length === 0 ? [] : [`(${left.length} more${counts.length === 1 ? ` ${counts[0]?.label}` : `: ${counts.map(c => `${c.n} ${c.label}`).join(', ')}`}.)`]
+
   return [
-    ...rows.flatMap((row, i) => (rows[i - 1]?.where === row.where ? [row.line] : [heading[row.where], row.line])),
-    ...(dropped === 0 ? [] : [`(${dropped} more matches: use more exact words.)`]),
+    ...(packMatches.length === 0 ? [] : [`Packs whose name or about matches: ${packMatches.map(m => packTitle(m.pack, m.group)).join('; ')}`]),
+    ...lines,
+    ...more,
+    ...(chosen.some(hit => hit.where === 'off') ? ['Off here: enable asks the person.'] : []),
   ].join('\n')
 }
 

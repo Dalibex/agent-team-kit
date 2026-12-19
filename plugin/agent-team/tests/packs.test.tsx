@@ -739,7 +739,7 @@ test('list with a group gives that group\'s packs with their skills; an unknown 
 test('list with skills names each hit\'s group', async ($, on) => {
   boot(on, { store: { skillPacks2: [{ ...pk('a', 'A', 'g1'), skills: ['tdd'] }, { ...pk('b', 'B'), skills: ['tdd'] }], packGroups: [{ id: 'g1', name: 'Juegos' }] } })
   await startOnPacks($)
-  expect(answered(await packTool($, { action: 'list', skills: ['tdd'] }))).toBe('Packs holding tdd:\n- id a, "A", group "Juegos": "tdd"\n- id b, "B": "tdd"')
+  expect(answered(await packTool($, { action: 'list', skills: ['tdd'] }))).toBe('- pack id a, "A", group "Juegos": "tdd"\n- pack id b, "B": "tdd"')
 })
 
 test('a 25th group is refused, by group and by create; an existing group still takes packs', async ($, on) => {

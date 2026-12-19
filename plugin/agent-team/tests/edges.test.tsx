@@ -101,11 +101,11 @@ test('list says there are no packs, or lists each with its count', () => {
 
 test('list with skills names the packs holding any of them, by bare name or a part of the name, any case', () => {
   const list = slots(pack('a', 'A', ['tdd', 'x:y']), pack('b', 'B', ['x:tdd']), pack('c', 'C', ['other']))
-  expect(run(list, { action: 'list', skills: [' TDD '] }, []).text).toBe('Packs holding TDD:\n- id a, "A": "tdd"\n- id b, "B": "x:tdd"')
-  expect(run(list, { action: 'list', skills: ['z:y', 'other'] }, []).text).toBe('Packs holding z:y, other:\n- id a, "A": "x:y"\n- id c, "C": "other"')
+  expect(run(list, { action: 'list', skills: [' TDD '] }, []).text).toBe('- pack id a, "A": "tdd"\n- pack id b, "B": "x:tdd"')
+  expect(run(list, { action: 'list', skills: ['z:y', 'other'] }, []).text).toBe('- pack id a, "A": "x:y"\n- pack id c, "C": "other"')
   const parts = slots(pack('a', 'A', ['java-unit-testing', 'tdd']), pack('b', 'B', ['vercel:env-vars', 'webapp-testing']))
-  expect(run(parts, { action: 'list', skills: ['Test'] }, []).text).toBe('Packs holding Test:\n- id a, "A": "java-unit-testing"\n- id b, "B": "webapp-testing"')
-  expect(run(parts, { action: 'list', skills: ['vercel'] }, []).text).toBe('Packs holding vercel:\n- id b, "B": "vercel:env-vars"')
+  expect(run(parts, { action: 'list', skills: ['Test'] }, []).text).toBe('- pack id a, "A": "java-unit-testing"\n- pack id b, "B": "webapp-testing"')
+  expect(run(parts, { action: 'list', skills: ['vercel'] }, []).text).toBe('- pack id b, "B": "vercel:env-vars"')
   const none = run(list, { action: 'list', skills: ['nada'] }, [])
   expect(none.text).toBe('Nothing matches nada.')
   expect(none.isError).toBeUndefined()
@@ -119,25 +119,35 @@ const search = (over: Partial<Parameters<typeof skillSearchText>[0]>) =>
 
 test('a skill whose name says nothing is found by its description, with a snippet', () => {
   const text = search({ asked: ['cron'], list: slots(pack('o', 'Ops', ['acme:timers'])), installed: [choice('acme:timers', 'Runs cron jobs and schedules on Acme.')] })
-  expect(text).toBe('Packs holding cron:\n- id o, "Ops": "acme:timers" (Runs cron jobs and schedules on Acme.)')
+  expect(text).toBe('- pack id o, "Ops": "acme:timers" (Runs cron jobs and schedules on Acme.)')
 })
 
 test('a match by name ranks before a match by description only, whatever the slot order', () => {
   const list = slots(pack('b', 'B', ['y:shipper']), pack('a', 'A', ['x:deploy-tool']))
   const text = search({ asked: ['deploy'], list, installed: [choice('y:shipper', 'Deploy apps to servers'), choice('x:deploy-tool', '')] })
-  expect(text).toBe('Packs holding deploy:\n- id a, "A": "x:deploy-tool"\n- id b, "B": "y:shipper" (Deploy apps to servers)')
+  expect(text).toBe('- pack id a, "A": "x:deploy-tool"\n- pack id b, "B": "y:shipper" (Deploy apps to servers)')
 })
 
 test('a pack found by its name or about, without accents or case, is named even when no skill matches', () => {
   const list = slots({ ...pack('p', 'Python', ['modern-python']), about: 'Python moderno, tests y depuración' })
-  expect(search({ asked: ['DEPURACION'], list })).toBe('Packs holding DEPURACION:\n- id p, "Python": its name or about matches')
+  expect(search({ asked: ['DEPURACION'], list })).toBe('Packs whose name or about matches: id p, "Python"')
+})
+
+test('packs matching by name or about are always named first, best first, and do not use up the 15', () => {
+  const many = Array.from({ length: 20 }, (_, i) => `acme:kiln-${i}`)
+  const groups = [{ id: 'g', name: 'Craft' }]
+  const list = slots({ ...pack('s', 'Studio', []), about: 'Glaze and kiln notes', groupId: 'g' }, pack('k', 'Kilns', many))
+  const text = search({ asked: ['kiln', 'glaze'], list, groups })
+  expect(text.split('\n')[0]).toBe('Packs whose name or about matches: id s, "Studio", group "Craft"; id k, "Kilns"')
+  expect(text.split('"acme:kiln-').length - 1).toBe(15)
+  expect(text.endsWith('(5 more in packs.)')).toBe(true)
 })
 
 test('the words of a sentence are searched one by one, short ones left out, and the best match comes first', () => {
   const list = slots(pack('g', 'Games', ['acme:unity-anim', 'acme:audio']), pack('m', 'Models', ['acme:rig']))
   const installed = [choice('acme:unity-anim', 'Animate characters in Unity'), choice('acme:audio', 'Sound for a game'), choice('acme:rig', 'Rig characters for Unity')]
   const text = search({ asked: ['animate characters in unity'], list, installed })
-  expect(text).toBe('Packs holding animate characters in unity:\n- id g, "Games": "acme:unity-anim"\n- id m, "Models": "acme:rig" (Rig characters for Unity)')
+  expect(text).toBe('- pack id g, "Games": "acme:unity-anim" (Animate characters in Unity)\n- pack id m, "Models": "acme:rig" (Rig characters for Unity)')
 })
 
 test('the tool description names the search, and the skills parameter asks for words in English and in the user\'s language', () => {
@@ -151,11 +161,11 @@ test('the tool description names the search, and the skills parameter asks for w
 
 test('a word of one or two letters is left out even alone in its entry, unless every word is that short', () => {
   const installed = [choice('acme:prices', 'Price lists'), choice('acme:prompts', 'Prompt library'), choice('acme:critic', 'Review a change'), choice('acme:pr', '')]
-  expect(search({ asked: ['pr', 'review'], installed })).toBe('Installed, in no pack:\n- "acme:critic" (Review a change)')
-  expect(search({ asked: ['PR'], installed: [choice('acme:pr', ''), choice('acme:critic', 'Review a change')] })).toBe('Installed, in no pack:\n- "acme:pr"')
+  expect(search({ asked: ['pr', 'review'], installed })).toBe('- no pack: "acme:critic" (Review a change)')
+  expect(search({ asked: ['PR'], installed: [choice('acme:pr', ''), choice('acme:critic', 'Review a change')] })).toBe('- no pack: "acme:pr"')
 })
 
-test('installed skills in no pack and skills of plugins off here are found too, in their own sections', () => {
+test('installed skills in no pack and skills of plugins off here are found too, each line naming its place', () => {
   const text = search({
     asked: ['facial', 'schedules'],
     list: slots(pack('a', 'A', ['acme:body'])),
@@ -163,7 +173,7 @@ test('installed skills in no pack and skills of plugins off here are found too, 
     off: [{ id: 'ops@m', name: 'ops', skills: ['ops:cron'], about: { 'ops:cron': 'Schedules jobs' } }],
   })
   expect(text).toBe(
-    'Installed, in no pack:\n- "acme:faces" (Facial shape keys for characters)\nOff here, enable asks the person:\n- ops@m: "ops:cron" (Schedules jobs)',
+    '- no pack: "acme:faces" (Facial shape keys for characters)\n- off ops@m: "ops:cron" (Schedules jobs)\nOff here: enable asks the person.',
   )
 })
 
@@ -171,14 +181,14 @@ test('at most 15 skills are named, the rest counted', () => {
   const many = Array.from({ length: 40 }, (_, i) => `acme:widget-${i}`)
   const text = search({ asked: ['widget'], list: slots(pack('w', 'W', many)) })
   expect(text.split('"acme:widget-').length - 1).toBe(15)
-  expect(text.endsWith('(25 more matches: use more exact words.)')).toBe(true)
+  expect(text.endsWith('(25 more in packs.)')).toBe(true)
 })
 
 test('the skills matching the most words come alone when there are five or more of them', () => {
   const both = Array.from({ length: 6 }, (_, i) => `acme:cron-vercel-${i}`)
   const one = ['acme:vercel-env', 'acme:vercel-domains', 'acme:cron-tab']
   const text = search({ asked: ['cron', 'vercel'], list: slots(pack('v', 'V', [...one, ...both])) })
-  expect(text).toBe(`Packs holding cron, vercel:\n- id v, "V": ${both.map(n => `"${n}"`).join(', ')}\n(3 more matches: use more exact words.)`)
+  expect(text).toBe(`- pack id v, "V": ${both.map(n => `"${n}"`).join(', ')}\n(3 more in packs.)`)
 })
 
 test('fewer than five best matches are topped up with the next best, up to five', () => {
@@ -191,25 +201,23 @@ test('fewer than five best matches are topped up with the next best, up to five'
     },
   ]
   const text = search({ asked: ['cron', 'vercel'], off })
-  expect(text).toBe('Off here, enable asks the person:\n- vercel@m: "vercel:schedules", "vercel:a", "vercel:b", "vercel:c", "vercel:d"\n(1 more matches: use more exact words.)')
+  expect(text).toBe('- off vercel@m: "vercel:schedules" (Cron jobs on Vercel), "vercel:a", "vercel:b", "vercel:c", "vercel:d"\n(1 more off here.)\nOff here: enable asks the person.')
 })
 
 test('hits come best first across sections: a skill in no pack matching more words comes before pack skills matching fewer', () => {
   const kilns = ['acme:kiln-a', 'acme:kiln-b', 'acme:kiln-c', 'acme:kiln-d']
   const text = search({ asked: ['kiln', 'glaze'], list: slots(pack('p', 'Pottery', kilns)), installed: [choice('acme:kiln-glaze', '')] })
-  expect(text).toBe(`Installed, in no pack:\n- "acme:kiln-glaze"\nPacks holding kiln, glaze:\n- id p, "Pottery": ${kilns.map(n => `"${n}"`).join(', ')}`)
+  expect(text).toBe(`- no pack: "acme:kiln-glaze"\n- pack id p, "Pottery": ${kilns.map(n => `"${n}"`).join(', ')}`)
 })
 
-test('a pack row takes the place of its best hit, and a section comes again when a better hit sits between its rows', () => {
+test('a line takes the place of its best hit and names where it is, so places mix in quality order', () => {
   const off = [{ id: 'clay@m', name: 'clay', skills: ['clay:kiln-glaze-recipes'] }]
   const list = slots(pack('p', 'Pottery', ['acme:kiln-glaze']), pack('q', 'Studio', ['acme:kiln-y']))
   const installed = [choice('acme:kiln-glaze', ''), choice('acme:kiln-y', 'Glaze it'), choice('acme:glaze-kiln', '')]
   const text = search({ asked: ['kiln glaze recipes'], list, off, installed })
   expect(text).toBe(
-    'Off here, enable asks the person:\n- clay@m: "clay:kiln-glaze-recipes"\n' +
-      'Packs holding kiln glaze recipes:\n- id p, "Pottery": "acme:kiln-glaze"\n' +
-      'Installed, in no pack:\n- "acme:glaze-kiln"\n' +
-      'Packs holding kiln glaze recipes:\n- id q, "Studio": "acme:kiln-y"',
+    '- off clay@m: "clay:kiln-glaze-recipes"\n- pack id p, "Pottery": "acme:kiln-glaze"\n- no pack: "acme:glaze-kiln"\n- pack id q, "Studio": "acme:kiln-y"\n' +
+      'Off here: enable asks the person.',
   )
 })
 
@@ -217,12 +225,35 @@ test('when the best hits match several words, the top-up takes only hits missing
   const ones = ['acme:kiln-a', 'acme:kiln-b', 'acme:kiln-c', 'acme:kiln-d']
   const list = slots(pack('p', 'Pottery', ['acme:kiln-glaze-recipes', 'acme:kiln-glaze', ...ones]))
   const text = search({ asked: ['kiln glaze recipes'], list })
-  expect(text).toBe('Packs holding kiln glaze recipes:\n- id p, "Pottery": "acme:kiln-glaze-recipes", "acme:kiln-glaze"\n(4 more matches: use more exact words.)')
+  expect(text).toBe('- pack id p, "Pottery": "acme:kiln-glaze-recipes", "acme:kiln-glaze"\n(4 more in packs.)')
+})
+
+test('a word some name has counts in descriptions only when five descriptions or fewer have it', () => {
+  const scripted = Array.from({ length: 6 }, (_, i) => choice(`acme:tool-${i}`, `Scripts in Python for tool ${i}`))
+  expect(search({ asked: ['python'], installed: [choice('acme:modern-python', ''), ...scripted] })).toBe('- no pack: "acme:modern-python"')
+  const few = scripted.slice(0, 2)
+  expect(search({ asked: ['python'], installed: [choice('acme:modern-python', ''), ...few] })).toBe(
+    '- no pack: "acme:modern-python", "acme:tool-0" (Scripts in Python for tool 0), "acme:tool-1" (Scripts in Python for tool 1)',
+  )
+  const list = slots({ ...pack('p', 'Python', []), about: 'Python tools' }, { ...pack('q', 'Code', []), about: 'Python and more' })
+  expect(search({ asked: ['python'], list, installed: scripted }).split('\n')[0]).toBe('Packs whose name or about matches: id p, "Python"')
+})
+
+test('a word no name has counts in every description that has it', () => {
+  const scripted = Array.from({ length: 6 }, (_, i) => choice(`acme:tool-${i}`, `Scripts in Python for tool ${i}`))
+  expect(search({ asked: ['python'], installed: scripted }).split('"acme:tool-').length - 1).toBe(6)
+})
+
+test('the three best hits show a piece of their description even when their name matched', () => {
+  const kilns = Array.from({ length: 5 }, (_, i) => choice(`acme:kiln-${i}`, `Fires pots, way ${i}`))
+  expect(search({ asked: ['kiln'], installed: kilns })).toBe(
+    '- no pack: "acme:kiln-0" (Fires pots, way 0), "acme:kiln-1" (Fires pots, way 1), "acme:kiln-2" (Fires pots, way 2), "acme:kiln-3", "acme:kiln-4"',
+  )
 })
 
 test('a description matches a word only where a word starts: test finds testing and stress-test, not latest', () => {
   const installed = [choice('x:news', 'Shows the latest news'), choice('x:plan', 'Stress-test a plan'), choice('x:qa', 'Testing tools')]
-  expect(search({ asked: ['test'], installed })).toBe('Installed, in no pack:\n- "x:plan" (Stress-test a plan)\n- "x:qa" (Testing tools)')
+  expect(search({ asked: ['test'], installed })).toBe('- no pack: "x:plan" (Stress-test a plan), "x:qa" (Testing tools)')
 })
 
 test('create takes the first free slot, even after a gap, and refuses when all 48 are taken', () => {
