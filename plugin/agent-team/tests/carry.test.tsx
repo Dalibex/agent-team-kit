@@ -320,3 +320,17 @@ test('a zone set in one window keeps a carry another window wrote meanwhile', as
   expect(book['/web']?.base).toEqual(['web/**'])
   expect(book['/urban']?.docker).toEqual(['api/**'])
 })
+
+test('a group moved is stored in its new order by the first groups write, before the packs', async ($, on) => {
+  const store = structuredClone(BACKEND)
+  store.skillPacks2[1] = { ...store.skillPacks2[1], groupId: 'g2' } as never
+  store.packGroups.push({ id: 'g2', name: 'Base' })
+  const world = boot(on, { store })
+  world.commands = COMMANDS as never
+  await started($)
+  // only the first groups write lands: a later one would fail
+  let writes = 0
+  world.failStoreSet = key => key === 'packGroups' && (writes += 1) > 1
+  await packTool($, { action: 'move', group: 'Base', position: 1 })
+  expect((world.stored.packGroups as { id: string }[]).map(g => g.id)).toEqual(['g2', 'g1'])
+})

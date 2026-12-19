@@ -833,7 +833,8 @@ async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): 
   // stored, and should the packs then fail, no group they still use is gone. Once the packs are in, the emptied groups go,
   // best effort: one left with no pack is harmless, the pane hides it.
   const isGroupsChanged = JSON.stringify(nextGroups) !== JSON.stringify(before)
-  const both = [...before, ...nextGroups.filter(g => !before.some(one => one.id === g.id))].map(g => nextGroups.find(one => one.id === g.id) ?? g)
+  // In the new order, renames and new groups in, the emptied ones after: only their removal is left to the last write.
+  const both = [...nextGroups, ...before.filter(g => !nextGroups.some(one => one.id === g.id))]
   if (stored.isRead && isGroupsChanged && !(await $.store.set(PACK_GROUPS_KEY, both).then(() => true, () => false))) return false
   if (stored.isRead && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
   if (stored.isRead && isGroupsChanged && JSON.stringify(both) !== JSON.stringify(nextGroups)) await quietly($.store.set(PACK_GROUPS_KEY, nextGroups))
