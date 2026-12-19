@@ -694,8 +694,9 @@ summary and failures from it.
 
 Pack tool: the pane registers a tool, `mcp__agent-team__skill_packs`, with
 which Claude lists and edits the same packs as the Skills tab: `list`,
-`create` (a name and, optionally, skills), `rename`, `add`, `remove` and
-`set` (a list of skills) and `delete` (which asks you on a pane card). A pack is named by its id or exact
+`audit`, `create` (a name and, optionally, skills), `rename`, `add`, `remove`
+and `set` (a list of skills), `split` and `delete` (which asks you on a pane
+card). A pack is named by its id or exact
 name, and two packs may not share a name. Skills the session does not have,
 already in the pack or past 99 are left out and named in the answer, and so
 are names that are not skill names (letters, digits, `_`, `.`, `:` and `-`,
@@ -703,9 +704,9 @@ up to 100 characters); the rest of the call goes through. When the session's
 skill list cannot be read, a call that adds skills (`add`, `set` with
 skills, `create` with skills) is refused and says so. Only the main session may use the
 tool: a subagent's call is refused. Every other change (`create`, `rename`, `add`,
-`remove`, `set`, `zone`, `about`, `group`, `move`) goes through Claude Code's own permission prompt
+`remove`, `set`, `split`, `zone`, `about`, `group`, `move`) goes through Claude Code's own permission prompt
 and is applied only once it is allowed (the pane serves it at `tool.run`); a
-rule that denies refuses it. `list`, `enable` and `delete` need no prompt: the pane
+rule that denies refuses it. `list`, `audit`, `enable` and `delete` need no prompt: the pane
 serves them before the permission check, and `enable` and `delete` still obey a deny
 rule. Packs are shared by every project, so `delete` deletes nothing itself,
 even in auto or bypass mode: it checks the pack exists (an unknown id or name
@@ -715,6 +716,36 @@ Delete and Keep. Delete runs the pane's own delete (the pack, its pick and its
 zones go); Keep drops the card. Either way your next prompt tells Claude
 which.
 
+Split: `split` takes `pack`, `skills` and `into`, and moves those skills from
+the pack to `into`, an existing pack by id or exact name, or a new pack by a
+new name (in the source's group, or in `group` when given). Picks and zones
+are per project, so the pane carries them in code: every project that picks
+the source pack picks `into` too, and in every project where the source has a
+zone, `into` gets those globs after its own, up to 8. The answer says how many
+projects were carried, and when `into` already held other skills, that those
+projects now get them too. Each carried project other than the one you are in
+is marked under `packReview` in the store; its next session shows a card,
+"Your packs were reorganized: this project now also picks X. Review its
+packs?", with Review, which puts the setup prompt with only its Packs step in
+the prompt box, and Not now. Either one clears the mark. A `remove` from a
+pack other projects pick says how many and points to `split`. A pick change,
+from the pane or a carry, applies over what the store holds for the project,
+and each prompt reads the packs and the picks again, so a window open in
+another project does not write its old picks over a carry.
+
+Audit: `audit` changes nothing and lists what to tidy: the installed skills
+in no pack, by plugin (built-in skills and those in the project's own
+`.claude/skills` are left out, since they never go in a pack), skills in more
+than one pack, packs over 12 skills with how many projects pick them or give
+them a zone, packs without an about, and pack skills the session does not
+have. Organize packs, at the foot of the Skills tab in edit mode, and
+`/agent-team packs` put a prompt in your prompt box (never over a draft): with
+it Claude runs the audit, reads the skill descriptions, proposes one plan as a
+table (packs to create or split, groups, abouts with search words in English
+and your language), waits for your OK, applies it with `split` and audits
+again. The setup prompt runs the audit too, and when the packs are messy it
+suggests Organize packs instead of reorganizing them.
+
 Pack groups: once a pack is in a group, the Skills tab shows the packs under
 a heading per group, in the groups' order, and the packs with no group under
 "Other" last, with the empty slots. Inside a group the packs keep the order
@@ -722,7 +753,12 @@ of their slots. A heading folds its packs, and the pane remembers the folded
 groups across sessions (`packGroupsFolded`). Its box picks every pack of the
 group for this project, or unpicks them all once all are picked; it shows ☑
 for all, ☐ for none and ⊟ for some. Keys 1 to 9 press the first nine packs
-shown. Groups are set with the pack tool: `group` puts a pack in a group by
+shown. In the pane, an open pack has a Group picker (Other, the groups, or a
+new group named in a field) and Earlier and Later buttons that order it among
+its group's packs. In edit mode each group heading has ▲ and ▼ to order the
+groups, ✎ to rename the group in place, and Ungroup, which takes a second
+press and leaves the group's packs under Other. Claude sets groups with the
+pack tool: `group` puts a pack in a group by
 name, in any case, and makes the group at the end of the list when none has
 that name (`''` takes the pack out); `create` takes the same `group`;
 `move` puts a pack at a position among its group's packs, or a group at a

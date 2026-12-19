@@ -24,6 +24,23 @@ All notable changes to agent-team-kit. The format follows
 - The reviewer agent reads a `REVIEW.md` at the project root when there is
   one and reviews against its severities, checks and skips. Style and naming
   findings are capped at 5 nits. This repository has its own `REVIEW.md`.
+- Pack reorganizing that keeps every project's skills. The pack tool's new
+  `split` action moves skills to another pack, new or existing, and every
+  project that picks the source pack then picks the target too, with the
+  source's zone. A project carried this way shows "Your packs were
+  reorganized" in its next session, with Review, which fills the setup
+  prompt with its Packs step only. `remove` on a pack other projects pick
+  says they lose those skills and points to `split`.
+- A read-only `audit` action in the pack tool: installed skills in no pack,
+  skills in more than one pack, packs over 12 skills, packs without an
+  about, and pack skills not installed. The setup prompt runs it too.
+- Organize packs, in the Skills tab's edit mode, and `/agent-team packs`
+  put a prompt in the prompt box. With it Claude runs the audit, proposes
+  one plan with packs to create or split and abouts in English and your
+  language, and waits for your OK before applying it with `split`.
+- Pack groups are edited in the pane. An open pack picks its group, or a
+  new one, and moves earlier or later in it; in edit mode a group heading
+  moves up or down, renames in place and ungroups with a second press.
 - While measuring, the trial ledger counts `packs.offered` (the picked
   packs' text sent to Claude) and `packs.editNote` (an edit made before any
   picked skill was loaded), to judge whether the edit note is still needed.
@@ -62,6 +79,9 @@ All notable changes to agent-team-kit. The format follows
 
 ### Fixed
 
+- A window open in a project no longer writes its own copy of the
+  project's picks over a change another window made: a pick change applies
+  over what the store holds, and each prompt reads the picks again.
 - A `cd` into a subfolder of the project no longer makes the pane treat it
   as another project with no picks: the project is the nearest folder with
   a `.git` at or above the session's folder.
