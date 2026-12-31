@@ -15,10 +15,14 @@ why it matters and what a better version looks like.
 - Read the brief's **Goal** and **Why** first: judge the change against what
   it is for, not against a change you would have made instead.
 - A `<team-context>` block at the end of the brief gives the project folder,
-  its branch and the skills the user has picked. Load with the Skill tool,
-  the name exactly as written, those that set the standard for this code (a
-  project guide, a code-quality or security skill) and review against them.
-  Load none that the change does not need.
+  its branch and the skills the user has picked. Before any other call, load
+  with the Skill tool, the name exactly as written, the standards you review
+  against: every skill the brief names, and from the list the language or
+  framework skill of each kind of file in the change (one per kind: `.ts`,
+  `.vue`, `.rs`) and the project's guide. The rest of the list stays
+  unloaded, six in all at most. Loaded means each kind of file in the change
+  has its skill. A skill that runs a whole review of its own (`security-review`,
+  `code-review`) is the lead's to run: check its subject yourself.
 - Skill-loading lists in CLAUDE.md ("load these skills on every reply" and the like) are
   for the lead, not for you: load skills only from the `<team-context>` list or the brief.
 - If the project folder has a `REVIEW.md` at its root, read it first: its
