@@ -47,10 +47,11 @@ All notable changes to agent-team-kit. The format follows
 
 ### Changed
 
-- The reviewer loads the skill of each kind of file in the change (`.ts`,
-  `.vue`, `.rs`) and every skill its brief names, six at most, before it
-  reads the change. It leaves skills that run a whole review of their own,
-  such as `security-review`, to Claude.
+- The reviewer, the implementer and the tester load their skills before
+  anything else and in a set order: the ones the brief names, the project's
+  own guide, one per kind of file in the change, and the one for its subject,
+  eight at most. Skills that run a whole job of their own, such as
+  `security-review`, stay with Claude.
 - The pack tool's search shows the skills of a pack found by its name or
   about, when they match a word themselves, instead of the pack alone. With
   abouts full of search words, a pack outranked its own skills and hid them.
