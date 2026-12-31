@@ -70,7 +70,11 @@ What you see:
   kept in the store (`soundOn`, `notifyOn`, `motionOn`, `restAfter`); the
   switches start on and the rest at 2 minutes. The
   hooks are not told the viewer's reduce-motion setting (only a `Client`
-  surface is), so turn the animations off by hand if you prefer less motion.
+  surface is), but the desktop app applies it to the drawing by itself (seen
+  in version 20.12914): it stops every looping animation and leaves only the
+  short fade when a figure changes. If the figures stand still with 🎞 on,
+  look at the app's own reduce-motion setting and at your system's animation
+  effects. Either one stops them.
   On the terminal they sit on the title's line.
 - Above the team, in the drawing's header under the title and in its neon
   pixel style, the usage gauges side by side: the 5-hour and weekly windows (LED bars, with the time each
