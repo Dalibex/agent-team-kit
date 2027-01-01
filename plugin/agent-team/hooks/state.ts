@@ -2594,10 +2594,18 @@ const isFolderToken = (token: string, roots: readonly string[] | undefined): boo
  * URL, are left out. `roots`: the names at the project root, undefined when
  * it could not be listed.
  */
-export const briefPaths = (brief: string, folder: string, roots?: readonly string[]): string[] => {
+export const briefPaths = (brief: string, folder: string, roots?: readonly string[]): string[] => [...new Set(pathsNamed(brief, folder, roots).map(one => one.path))]
+
+/** The files inside the folder that a brief names by their full path, relative to it. */
+export const fullPathsIn = (brief: string, folder: string): string[] => [
+  ...new Set(pathsNamed(brief, folder, []).flatMap(one => (one.isFull ? [one.path] : []))),
+]
+
+/** What briefPaths finds, in order, and whether each was written as a full path. */
+const pathsNamed = (brief: string, folder: string, roots: readonly string[] | undefined): { path: string; isFull: boolean }[] => {
   const root = projectKeyOf(folder).toLowerCase()
   const isDrive = /^[a-z]:/.test(root)
-  const found = new Set<string>()
+  const found: { path: string; isFull: boolean }[] = []
   for (const raw of markRoot(brief, root).split(new RegExp(`[${BRIEF_SPLIT}]+`))) {
     if (raw.includes('://')) continue
     const token = raw
@@ -2609,7 +2617,7 @@ export const briefPaths = (brief: string, folder: string, roots?: readonly strin
       // Inside the project: counted as an absolute path always was, a Windows one in lower case.
       const inside = token.startsWith(`${ROOT_MARK}/`) ? token.slice(ROOT_MARK.length + 1) : ''
       const path = (isDrive ? inside.toLowerCase() : inside).replace(/\/+$/, '')
-      if (path !== '' && !path.split('/').includes('..')) found.add(path)
+      if (path !== '' && !path.split('/').includes('..')) found.push({ path, isFull: true })
       continue
     }
     const hasExtension = /\.[A-Za-z][\w]{0,7}$/.test(token)
@@ -2626,10 +2634,10 @@ export const briefPaths = (brief: string, folder: string, roots?: readonly strin
       path = key.slice(root.length + 1)
     }
     path = path.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
-    if (path !== '' && !path.split('/').includes('..')) found.add(path)
+    if (path !== '' && !path.split('/').includes('..')) found.push({ path, isFull: isAbsolute })
   }
 
-  return [...found]
+  return found
 }
 
 /** One zone action of the pack tool applied to this project's zones: pure, like packToolOn. */
@@ -4529,6 +4537,14 @@ export const rootPath = (path: string, folder: string): string | undefined => {
 
   return rel === '' || rel.split('/').includes('..') ? undefined : rel.toLowerCase()
 }
+
+/**
+ * Paths named from an agent's own folder, as the project at `folder` sees them
+ * (rootPath), which is how its edits are kept: a worktree's copy of a file is
+ * then another file, and one file named from two folders is one.
+ */
+export const pathsFrom = (paths: readonly string[], own: string, folder: string): string[] =>
+  paths.flatMap(path => rootPath(`${own.replace(/[\\/]+$/, '')}/${path}`, folder) ?? [])
 
 /** Whether two path lists touch: the same path, or one inside a folder the other names. */
 export const pathsOverlap = (a: readonly string[], b: readonly string[]): boolean =>

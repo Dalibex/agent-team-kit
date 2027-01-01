@@ -857,7 +857,10 @@ quotes only agents that started since.
 
 File clashes: every subagent's successful edits (Edit, MultiEdit, Write,
 NotebookEdit) are kept on its row, relative to the project folder, and a new
-spawn keeps the paths its brief names. A subagent that edits a file another
+spawn keeps the paths its brief names the same way. An agent in a folder of
+its own (the call's `cwd`, or the worktree the engine gives it, read from
+`$.agent.list()`) names files from there, so its copy of a file is not the
+project's. A subagent that edits a file another
 running agent has edited reads one line naming that agent, once per file and
 agent. A new spawn whose brief names a path a running agent's brief named or
 its edits touched (a folder covers what is under it) gets a row warning naming

@@ -169,7 +169,7 @@ export type World = {
   commands: CommandInfo[]
   /** Each prompt that reached the bottom of `prompt.submit`: its text and the context hooks added. */
   submitted: { text: string; context: readonly string[]; asUser?: boolean }[]
-  /** What `$.session.root()` answers: the folder the session started in until the test moves it, as `/cd` does. */
+  /** What `$.session.root()` and `$.session.cwd()` answer: the folder the session started in until the test moves it, as `/cd` does. */
   root: string
   /** The input of each spawn that reached the engine, as the plugin's hooks left it. */
   spawned: AgentSpawnInput[]
@@ -320,6 +320,7 @@ export const boot = (
     return { cwd: e.cwd }
   })
   on('session.root', () => ({ value: world.root }))
+  on('session.cwd', () => ({ value: world.root }))
   on('agent.list', async () => {
     await world.onList?.()
 

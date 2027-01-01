@@ -5,12 +5,12 @@ import { ciPollMs } from './github'
 import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, readReviewDiff, readRoleRows, reviewBriefLines, usesOf, writeLedger } from './actions'
 import type { ReviewDiff } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
-import { agentCallNotes, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, loadPacks, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { agentCallNotes, ownFolderOf, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, loadPacks, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { AGENT_PATHS_MAX, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, editSkillsNote, skillContext, textHash, toolKindOf, isShellWrite, withLoaded, LOADED_KEY, loadedBookFrom, withLoadedBook, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, DEFAULT_REST_MIN, REST_KEY, restFrom, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { AGENT_PATHS_MAX, briefPaths, fullPathsIn, pathsFrom, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, editSkillsNote, skillContext, textHash, toolKindOf, isShellWrite, withLoaded, LOADED_KEY, loadedBookFrom, withLoadedBook, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, DEFAULT_REST_MIN, REST_KEY, restFrom, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
 import { forgetLimit } from './actions'
@@ -642,23 +642,33 @@ export const register: Register = (on, options) => {
       ...(e.name === undefined ? {} : { name: e.name }),
     }
     const isFromClaude = e.parentAgentId === undefined
-    const squad = await read($, team)
-    const placed: AgentRow = isNew ? { ...row, paths, ...(mainContext === undefined ? {} : { mainContext }) } : row
+    // The brief names files from the agent's folder; its row keeps them as the project sees them, like its edits.
+    const home = await read($, cwd)
+    const own = !isNew || paths.length === 0 ? undefined : await ownFolderOf($, started.agentId, e.cwd, !isFromClaude).catch(() => undefined)
+    // Files of the project named by their full path, which a call with a folder of its own left out.
+    const full = !isNew || e.cwd === undefined ? [] : fullPathsIn(e.prompt, home)
+    const named = [...new Set([...(own === undefined ? paths : pathsFrom(paths, own, home)), ...full.map(path => path.toLowerCase())])].slice(0, AGENT_PATHS_MAX)
+    const placed: AgentRow = isNew ? { ...row, paths: named, ...(mainContext === undefined ? {} : { mainContext }) } : row
     // Waste the pane can see at the spawn: a brief sent again, one without its Goal and Why, or one on a running agent's files.
-    const warn = isNew ? spawnWarning(squad.agents, placed, isTeam, e.prompt) : undefined
-    const marked: AgentRow = warn === undefined ? placed : { ...placed, warn }
+    // Judged inside the write, over the team as it stands then: of two agents sent at once, the second sees the first.
+    const made: { warn?: string } = {}
     await quietly(
-      update($, team, t => ({
-        ...t,
-        // A new agent of a role, sent instead of continuing one that asked: the older ones no longer wait.
-        agents: withRows(isNew ? withoutOldQuestions(t.agents, marked) : t.agents, [marked]),
-        main: isFromClaude && row.role === 'explorer' ? { ...t.main, hasAskedExplorer: true } : t.main,
-      })),
+      update($, team, t => {
+        made.warn = isNew ? spawnWarning(t.agents, placed, isTeam, e.prompt) : undefined
+        const marked: AgentRow = made.warn === undefined ? placed : { ...placed, warn: made.warn }
+
+        return {
+          ...t,
+          // A new agent of a role, sent instead of continuing one that asked: the older ones no longer wait.
+          agents: withRows(isNew ? withoutOldQuestions(t.agents, marked) : t.agents, [marked]),
+          main: isFromClaude && row.role === 'explorer' ? { ...t.main, hasAskedExplorer: true } : t.main,
+        }
+      }),
     )
     await quietly(update($, now, () => at))
     await quietly(refreshStatus($))
     // A reviewer on a small diff is said once git has counted it, off the spawn's path.
-    if (isNew && row.role === 'reviewer' && warn === undefined) {
+    if (isNew && row.role === 'reviewer' && made.warn === undefined) {
       const id = started.agentId
       void quietly(reviewDiff.then(diff => checkReviewSize($, id, diff)))
     }

@@ -3563,6 +3563,21 @@ export async function leadContext($: EngineInterface): Promise<string> {
 }
 
 /**
+ * The folder an agent works in when it is not the session's: the one its call
+ * named (`asked`), or the one the engine gave it (a worktree of its own).
+ * Undefined for an agent that shares the session's, or one not listed.
+ * `isNested`: another agent started it, not Claude.
+ */
+export async function ownFolderOf($: EngineInterface, id: string, asked: string | undefined, isNested: boolean): Promise<string | undefined> {
+  if (asked !== undefined) return asked
+  // In a hook an agent caused, `cwd` may answer that agent's own folder: the session's root stands for it.
+  const [list, here] = await Promise.all([$.agent.list(), isNested ? $.session.root() : $.session.cwd()])
+  const own = list.find(a => a.id === id)?.cwd
+
+  return own === undefined || projectKeyOf(own) === projectKeyOf(here) ? undefined : own
+}
+
+/**
  * After a subagent's tool call: the file it edited joins its row, and the lines
  * its result should carry come back (a clash with another running agent's
  * edit). `edit` is the call's path as editPathOf reads it.

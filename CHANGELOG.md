@@ -109,6 +109,10 @@ All notable changes to agent-team-kit. The format follows
   over what the store holds, and each prompt reads the picks again.
 - Two windows that save packs or groups at the same moment both keep their
   change, and a change to a pack and its group is saved whole or not at all.
+- Two agents that work on the same file in folders of their own, such as a
+  worktree each, no longer get the warning that their edits may clash. Two
+  agents sent at once on the same file, or that reach it from different
+  folders of the project, now do.
 - A `cd` into a subfolder of the project no longer makes the pane treat it
   as another project with no picks: the project is the nearest folder with
   a `.git` at or above the session's folder. A subfolder that already has

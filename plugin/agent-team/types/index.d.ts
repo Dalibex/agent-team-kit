@@ -69,7 +69,7 @@ export type AgentRow = {
   continued?: number
   /** Set once the main session's prompt said this agent passed the token mark. */
   tokensTold?: true
-  /** The paths its brief named, relative to the project root and in lower case; set at a new spawn. */
+  /** The paths its brief named, relative to the project root and in lower case, as its edits are: a worktree's copy is a file of its own. Set at a new spawn. */
   paths?: string[]
   /** The files it edited or wrote, relative to the project root and in lower case, the newest last; bounded. */
   edited?: string[]
