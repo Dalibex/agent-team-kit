@@ -330,8 +330,10 @@ declare module 'claude-code' {
       zones: PackZones
       /** The session's project, as the picks are kept by: its folder, normalised; '' before the start. */
       project: string
-      /** The session's folder as the engine gave it, for the team's briefs; '' before the start. */
+      /** The project's folder, for the team's briefs; '' before the start. */
       cwd: string
+      /** The key of the repository the project was in when it was loaded (the folder's own key outside one): a move inside it changes no project; '' before the start. */
+      projectRepo: string
       /** What a slot can hold: the session's own slash commands and skills, built-ins left out. */
       choices: SkillChoice[]
       /** The slot being filled, while its picker is open. */

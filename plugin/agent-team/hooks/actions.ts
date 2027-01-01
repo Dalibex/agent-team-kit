@@ -62,6 +62,7 @@ const project = atom({ plugin: 'agent-team', key: 'project' } as const, '')
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
 const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, true)
 const cwd = atom({ plugin: 'agent-team', key: 'cwd' } as const, '')
+const projectRepo = atom({ plugin: 'agent-team', key: 'projectRepo' } as const, '')
 const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_UPDATE)
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
@@ -566,9 +567,10 @@ export async function resetModels($: EngineInterface): Promise<void> {
   await setModels($, () => DEFAULT_MODELS)
 }
 
-/** Shows a tab under the drawing; the next session opens on it. */
+/** Shows a tab under the drawing; the next session opens on it. An ungrouping or a rename left half-way is forgotten. */
 export async function showTab($: EngineInterface, id: CardId): Promise<void> {
   await update($, tab, () => id)
+  await update($, expanded, list => list.filter(one => !isGroupHalfWay(one)))
   await quietly($.store.set(TAB_KEY, id))
 }
 
@@ -612,6 +614,9 @@ export async function loadProject($: EngineInterface, folder: string): Promise<v
   const key = projectKeyOf(folder)
   await update($, project, () => key)
   await update($, cwd, () => folder)
+  // Kept as it is now: the folder may be gone later (a worktree removed), and its repository could not be told from it then.
+  const repo = projectKeyOf(await projectFolderOf($, folder))
+  await update($, projectRepo, () => repo)
   const kept = await $.store.get(ARMED_KEY).then(book => armedBookFrom(book)[key], () => undefined)
   await showPicks($, { skills: kept?.skills ?? [], packs: kept?.packs ?? [] })
   // A split made elsewhere carried packs here: the review card names them.
@@ -695,17 +700,28 @@ const PROJECT_BOOKS = [ARMED_KEY, ZONES_KEY, SETUP_KEY, HANDOVER_KEY] as const
 /**
  * The folder a session at `folder` works on: `folder` itself when the store
  * keeps something for it (0.10.5 and before kept each project under the folder
- * the session started in, a subfolder of a repository too), else
- * projectFolderOf's.
+ * the session started in, a subfolder of a repository too), or cannot say;
+ * else projectFolderOf's. A start that runs again in the same repository (a
+ * plugin reload, its folder wherever the shell went) keeps the session's.
  */
 export async function projectAt($: EngineInterface, folder: string): Promise<string> {
+  const around = await projectFolderOf($, folder)
+  const was = await read($, cwd)
+  if (was !== '' && projectKeyOf(around) === (await read($, projectRepo))) return was
   const key = projectKeyOf(folder)
   for (const one of PROJECT_BOOKS) {
-    const book = await $.store.get(one).catch(() => undefined)
-    if (typeof book === 'object' && book !== null && Object.hasOwn(book, key)) return folder
+    const readBook = (): Promise<{ book: unknown } | undefined> =>
+      $.store.get(one).then(
+        book => ({ book }),
+        () => undefined,
+      )
+    const stored = (await readBook()) ?? (await readBook())
+    // Unread twice, its entry may well be there: the folder itself loses nothing.
+    if (stored === undefined) return folder
+    if (typeof stored.book === 'object' && stored.book !== null && Object.hasOwn(stored.book, key)) return folder
   }
 
-  return projectFolderOf($, folder)
+  return around
 }
 
 /**
@@ -715,8 +731,7 @@ export async function projectAt($: EngineInterface, folder: string): Promise<str
 export async function followProject($: EngineInterface): Promise<void> {
   const root = await $.session.root().catch(() => undefined)
   if (root === undefined || root === '') return
-  const here = await read($, cwd)
-  if (here !== '' && projectKeyOf(await projectFolderOf($, here)) === projectKeyOf(await projectFolderOf($, root))) return
+  if (projectKeyOf(await projectFolderOf($, root)) === (await read($, projectRepo))) return
   const folder = await projectAt($, root)
   await loadProject($, folder)
   // A session may start in a spare folder and reach its project later: setup is asked for the new root.
@@ -778,7 +793,7 @@ export async function toggleArmed($: EngineInterface, name: string): Promise<voi
 export async function showSkills($: EngineInterface, view: SkillView): Promise<void> {
   const before = await read($, skillView)
   await update($, picker, () => null)
-  await update($, expanded, list => list.filter(one => !one.startsWith(PACK_DELETE_PREFIX) && !one.startsWith(groupNewField(''))))
+  await update($, expanded, list => list.filter(one => !one.startsWith(PACK_DELETE_PREFIX) && !one.startsWith(groupNewField('')) && !isGroupHalfWay(one)))
   if (before.kind === 'pack' && !(view.kind === 'pack' && view.id === before.id)) {
     const left = (await read($, packs)).find(one => one?.id === before.id) ?? null
     if (left !== null && cleanPackName(left.name) === '' && left.skills.length === 0) {
@@ -872,7 +887,13 @@ async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): 
   // In the new order, renames and new groups in, the emptied ones after: only their removal is left to the last write.
   const both = [...nextGroups, ...before.filter(g => !nextGroups.some(one => one.id === g.id))]
   if (isGroupsChanged && !(await $.store.set(PACK_GROUPS_KEY, both).then(() => true, () => false))) return false
-  if (!(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
+  // Groups alone (an order, a name) write no packs; packs that fail take the groups back with them.
+  const isPacksChanged = stored.list === undefined || JSON.stringify(next) !== JSON.stringify(was)
+  if (isPacksChanged && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) {
+    if (isGroupsChanged) await quietly($.store.set(PACK_GROUPS_KEY, before))
+
+    return false
+  }
   if (isGroupsChanged && JSON.stringify(both) !== JSON.stringify(nextGroups)) await quietly($.store.set(PACK_GROUPS_KEY, nextGroups))
   await update($, packs, () => next)
   await update($, packGroups, () => nextGroups)
@@ -962,6 +983,8 @@ export const groupNewField = (id: string): string => `group-new-${id}`
 export const groupRenameField = (id: string): string => `group-rename-${id}`
 /** The `expanded` id that asks a group's ungrouping to be pressed again. */
 export const groupUngroupAsk = (id: string): string => `group-ungroup-${id}`
+/** Whether an `expanded` id is a group's rename field left open or its ungrouping waiting for the second press. */
+const isGroupHalfWay = (one: string): boolean => one.startsWith(groupRenameField('')) || one.startsWith(groupUngroupAsk(''))
 
 /**
  * One group change from the pane, through the pack tool's own rules (`group`,
@@ -1106,8 +1129,13 @@ export async function answerPackDelete($: EngineInterface, id: string, isDeletin
   const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
   const pack = list.find(one => one !== null && one.id === id)
   if (pack === undefined || pack === null) return
-  const isDeleted = isDeleting && (await removePack($, id))
-  await update($, enableNotes, notes => [...notes, packDeleteNote(pack.name === '' ? pack.id : pack.name, isDeleted)])
+  // A delete that could not be saved was said in a toast: the card comes back to be pressed again.
+  if (isDeleting && !(await removePack($, id))) {
+    await update($, packDeleteAsks, asks => (asks.some(a => a.id === id) ? asks : [...asks, ask]))
+
+    return
+  }
+  await update($, enableNotes, notes => [...notes, packDeleteNote(pack.name === '' ? pack.id : pack.name, isDeleting)])
 }
 
 /** What goes with a deleted pack: its pick, for this project, and its zones, in every project. */
@@ -1413,7 +1441,7 @@ export async function reviewPacks($: EngineInterface): Promise<void> {
     outcome.kind === 'filled'
       ? t('review.filled')
       : outcome.kind === 'sent'
-        ? t('organize.sent')
+        ? t('review.sent')
         : outcome.kind === 'draft'
           ? t('review.draft')
           : outcome.kind === 'unanswered'
@@ -1576,7 +1604,7 @@ export async function toggleSkillEdit($: EngineInterface): Promise<void> {
   const isEditing = (await read($, expanded)).includes(SKILLS_EDIT)
   if (isEditing) await update($, picker, () => null)
   // Leaving edit mode drops a rename field left open and an ungrouping waiting for its second press.
-  const isGroupEdit = (one: string): boolean => one.startsWith(groupRenameField('')) || one.startsWith(groupUngroupAsk('')) || one.startsWith(groupNewField(''))
+  const isGroupEdit = (one: string): boolean => isGroupHalfWay(one) || one.startsWith(groupNewField(''))
   await update($, expanded, list => (isEditing ? list.filter(one => one !== SKILLS_EDIT && !isGroupEdit(one)) : [...list, SKILLS_EDIT]))
 }
 
@@ -3322,11 +3350,21 @@ async function recordSetup($: EngineInterface, change: (record: SetupRecord | un
   const main = await setupFolderOf($, root)
   const key = projectKeyOf(main)
   const isWorktree = key !== projectKeyOf(root)
-  const book = await $.store.get(SETUP_KEY).then(setupBookFrom, () => ({}) as Record<string, SetupRecord>)
-  const kept = book[key]?.fingerprint ?? ''
-  const fingerprint = !isWorktree ? own : kept !== '' ? kept : await projectFingerprint($, main)
-  const record = change(book[key], fingerprint, at)
-  await quietly($.store.set(SETUP_KEY, { ...book, [key]: record }))
+  const mains = isWorktree ? await projectFingerprint($, main) : own
+  const changed = (book: Record<string, SetupRecord>): { record: SetupRecord; fingerprint: string } => {
+    const kept = book[key]?.fingerprint ?? ''
+    const fingerprint = isWorktree && kept !== '' ? kept : mains
+
+    return { record: change(book[key], fingerprint, at), fingerprint }
+  }
+  // By compare-and-set: a read that fails writes nothing over the other projects' setups, and this session keeps its own.
+  const written = await casStore($, SETUP_KEY, value => {
+    const book = setupBookFrom(value)
+    const result = changed(book)
+
+    return { value: { ...book, [key]: result.record }, result }
+  })
+  const { record, fingerprint } = written?.result ?? changed({})
   await update($, setupSteps, () => stepsOf(record))
   // A folder that is not a project stays outside, whatever its record says.
   if ((await read($, setup)).kind === 'outside') return { kind: 'outside' }

@@ -1085,6 +1085,21 @@ test('the fallback send of the setup prompt as the person records the fingerprin
   expect(await find($, { type: 'Button', key: 'setup-run' })).toBeUndefined()
 })
 
+test("a setup marked while the store cannot be read does not lose the other projects' setups", async ($, on) => {
+  const others = { '/one': { fingerprint: 'a', at: 1 }, '/two': { fingerprint: 'b', at: 2, never: true } }
+  const world = boot(on, { env: { HOME }, store: { projectSetup: others } })
+  world.files['/package.json'] = '{}'
+  await desktopStart($, world)
+  world.failStoreGet = key => key === 'projectSetup'
+  await $.prompt.submit({ text: setupPrompt('es'), asUser: true, origin: { kind: 'plugin', name: 'agent-team', asUser: true } } as never)
+  await world.clock.advance(10)
+  expect(world.stored.projectSetup).toEqual(others)
+  world.failStoreGet = undefined
+  await $.prompt.submit({ text: setupPrompt('es'), asUser: true, origin: { kind: 'plugin', name: 'agent-team', asUser: true } } as never)
+  await world.clock.advance(10)
+  expect(Object.keys(world.stored.projectSetup as object).sort()).toEqual(['/', '/one', '/two'])
+})
+
 for (const answer of [{ isFilled: false, refusal: 'dialog' }, { isFilled: false }]) {
   test(`a refused fill (${answer.refusal ?? 'no cause'}) sends nothing, keeps the card and shows the setup error`, async ($, on) => {
     const world = boot(on, { env: { HOME } })

@@ -468,7 +468,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
     return (
       <Box key={`${id}-section`} flexDirection="column" rowGap="sm">
-        <Box flexDirection="row">
+        <Box key={`${id}-head`} flexDirection="row" flexWrap="wrap" columnGap={1}>
           <Button key={id} plain label={title} onPress={() => toggle(id)}>
             {isFolded ? '▸ ' : '▾ '}
             <Text bold>{title}</Text>
@@ -1083,7 +1083,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     const isAsking = open.includes(groupUngroupAsk(id))
 
     return (
-      <Box key={`group-tools-${id}`} flexDirection="row" columnGap={1} flexGrow={1} justifyContent="flex-end">
+      <Box key={`group-tools-${id}`} flexDirection="row" flexWrap="wrap" columnGap={1} flexGrow={1} justifyContent="flex-end">
         {at > 0 && (
           <Button key={`group-up-${id}`} plain label={t('group.up')} onPress={() => void moveGroupBy($, id, -1)}>
             ▲

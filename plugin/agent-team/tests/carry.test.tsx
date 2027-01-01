@@ -399,3 +399,40 @@ test('a split in a project that picks the source shows and offers the new pack a
   await ui.unmount()
   expect(labels).toContain('● Java (2)')
 })
+
+test('a delete that could not be saved keeps its card, and the model is not told the person kept the pack', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($)
+  await packTool($, { action: 'delete', pack: 'base' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.key ?? b.key))
+  await ui.unmount()
+  const key = keys.find(one => /delete/.test(one) && one.includes('base') && !/keep/.test(one))
+  expect(key).toBeDefined()
+  world.failStoreSet = one => one === 'skillPacks2'
+  await press($, String(key))
+  world.failStoreSet = undefined
+  await ask($, 'hola')
+  expect(JSON.stringify(world.submitted.at(-1)?.context ?? [])).not.toContain('kept the pack')
+  // the card is still there to press again
+  await press($, String(key))
+  expect(packsFrom(world.stored.skillPacks2).some(p => p?.id === 'base')).toBe(false)
+})
+
+test('a group change is not half saved when the packs cannot be written', async ($, on) => {
+  const store = structuredClone(BACKEND)
+  store.packGroups.push({ id: 'g2', name: 'Other one' })
+  store.skillPacks2[1] = { ...store.skillPacks2[1], groupId: 'g2' } as never
+  const world = boot(on, { store })
+  world.commands = COMMANDS as never
+  await started($)
+  const names = () => (world.stored.packGroups as { name: string }[]).map(g => g.name)
+  world.failStoreSet = key => key === 'skillPacks2'
+  // the order of the groups does not touch the packs, so it needs no write of them
+  await packTool($, { action: 'move', group: 'Other one', position: 1 })
+  expect(names()).toEqual(['Other one', 'Backend'])
+  // a change to both is taken back whole
+  expect(answered(await packTool($, { action: 'group', pack: 'base', group: 'New' }))).toContain('could not be saved')
+  expect(names()).toEqual(['Other one', 'Backend'])
+})

@@ -147,6 +147,8 @@ test('a heredoc with Windows line ends closes, and a long command is read at onc
   expect(isShellWrite('cat > notes.md <<EOF\r\ntext\r\nEOF\r\n')).toBe(true)
   const cpp = `@'\n${Array.from({ length: 4000 }, (_, i) => `  std::cout << value_number_${i} << std::endl;`).join('\n')}\n'@ | clang++ -x c++ -`
   const body = `python - <<'PY'\r\n${Array.from({ length: 3000 }, (_, i) => `print(${i} << 2, name_${i})`).join('\r\n')}\r\nPY\r\n`
+  expect(isShellWrite(`gh pr create --body "${'a -> b and count > 3 in words. '.repeat(220)}"`)).toBe(false)
+  expect(isShellWrite(`node -e '${'if (a > b) c(); '.repeat(400)}'`)).toBe(false)
   const before = performance.now()
   expect(isShellWrite(body)).toBe(false)
   isShellWrite(cpp)

@@ -152,3 +152,33 @@ test('groups left without packs make room for a new one', async ($, on) => {
   expect(groups.some(g => g.name === 'Nuevo' && g.id === packsFrom(world.stored.skillPacks2)[0]?.groupId)).toBe(true)
   expect(groups.length).toBeLessThanOrEqual(24)
 })
+
+test('an ungrouping left half-way asks again: opening a pack or another tab disarms it', async ($, on) => {
+  const world = boot(on, { store: structuredClone(STORE) })
+  await started($)
+  const groups = () => (world.stored.packGroups as { name: string }[]).map(g => g.name)
+  await press($, 'skills-edit', 'group-ungroup-g1', 'pack-btn-3', 'pack-back')
+  await press($, 'group-ungroup-g1')
+  expect(groups()).toEqual(['Uno', 'Dos'])
+  // that press armed it again; a visit to another tab disarms it too
+  await press($, 'tab-team', 'tab-skills')
+  await press($, 'group-ungroup-g1')
+  expect(groups()).toEqual(['Uno', 'Dos'])
+  await press($, 'group-ungroup-g1')
+  expect(groups()).toEqual(['Dos'])
+})
+
+test('a group heading’s tools and a section’s count wrap in a narrow pane', async ($, on) => {
+  boot(on, { store: structuredClone(STORE) })
+  await started($)
+  await press($, 'skills-edit')
+  const narrow = () => $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 16 } })
+  const ui = await narrow()
+  expect((await ui.find({ type: 'Box', key: 'group-tools-g1' }))?.props.flexWrap).toBe('wrap')
+  await ui.unmount()
+  await press($, 'tab-team')
+  const todo = await narrow()
+  const head = await todo.find({ type: 'Box', key: 'fold-actions-head' })
+  expect(head?.props.flexWrap).toBe('wrap')
+  await todo.unmount()
+})

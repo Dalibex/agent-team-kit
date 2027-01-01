@@ -461,6 +461,52 @@ test('a pick made before the first prompt of a session started in a subfolder is
   expect(Object.keys(armedBookFrom(world.stored.armedByProject))).toEqual(['/repo'])
 })
 
+test('leaving a worktree that is then removed goes back to the repository and its picks', { options: { setupOffer: false } }, async ($, on) => {
+  const world = boot(on, { store: { skillSlots: ['code-review', 'tdd', null, null, null, null, null, null], armedByProject: { '/repo': { skills: ['tdd'], packs: [], at: 2 } } } })
+  world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+  world.files['/repo/.claude/worktrees/x/.git'] = 'gitdir: /repo/.git/worktrees/x\n'
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  world.root = '/repo/.claude/worktrees/x'
+  await ask($, 'in the worktree')
+  delete world.files['/repo/.claude/worktrees/x/.git']
+  world.root = '/repo'
+  await ask($, 'back')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('"tdd"')
+  await press($, 'skills-loose', 'slot-btn-0')
+  expect(Object.keys(armedBookFrom(world.stored.armedByProject))).toEqual(['/repo'])
+})
+
+for (const [from, shell] of [
+  ['/repo/web', '/repo/web/src'],
+  ['/repo', '/repo/web'],
+] as const) {
+  test(`a plugin reload keeps the session's project: started in ${from}, the shell in ${shell}`, { options: { setupOffer: false } }, async ($, on) => {
+    const armedByProject = { '/repo': { skills: ['tdd'], packs: [], at: 2 }, '/repo/web': { skills: ['code-review'], packs: [], at: 1 } }
+    const world = boot(on, { store: { skillSlots: ['code-review', 'tdd', null, null, null, null, null, null], armedByProject } })
+    world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+    world.root = from
+    await $.session.start({ cwd: from, surface: 'desktop', isInteractive: true })
+    await ask($, 'uno')
+    // the reload runs the start again, its cwd where the shell went
+    await $.session.start({ cwd: shell, surface: 'desktop', isInteractive: true })
+    await ask($, 'dos')
+    await press($, 'skills-loose')
+    expect([await labelOf($, 'slot-btn-0'), await labelOf($, 'slot-btn-1')]).toEqual(from === '/repo' ? ['code-review', '● tdd'] : ['● code-review', 'tdd'])
+  })
+}
+
+test('a start whose stored entries cannot be read stays in its own folder', { options: { setupOffer: false } }, async ($, on) => {
+  const world = boot(on, { store: { skillSlots: ['code-review', null, null, null, null, null, null, null], armedByProject: { '/repo/web': { skills: ['code-review'], packs: [], at: 1 } } } })
+  world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+  world.root = '/repo/web'
+  let isFailing = true
+  world.failStoreGet = key => key === 'armedByProject' && isFailing
+  await $.session.start({ cwd: '/repo/web', surface: 'desktop', isInteractive: true })
+  isFailing = false
+  await ask($, 'hola')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
+})
+
 test('a repository in the home folder does not take in the folders below it', { options: { setupOffer: false } }, async ($, on) => {
   const world = boot(on, { env: { HOME: '/home/ana' }, store: { skillSlots: ['code-review', null, null, null, null, null, null, null] } })
   world.files['/home/ana/.git/HEAD'] = 'ref: refs/heads/main\n'

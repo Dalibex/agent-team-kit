@@ -620,6 +620,9 @@ const SHELL_HEREDOC = /<<-?\s*(['"]?)(\w+)\b\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*
 const SHELL_READ_MAX = 4000
 /** A heredoc the cut at SHELL_READ_MAX left open: what follows its first line is its body. */
 const SHELL_HEREDOC_OPEN = /(<<-?\s*['"]?\w+\b[^\n]*)\n[\s\S]*$/
+/** Quoted text, and a quote the cut left open, up to the end. */
+const SHELL_QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g
+const SHELL_QUOTE_OPEN = /(?:'[^']*|"(?:\\.|[^"\\])*\\?)$/
 
 /**
  * Whether a shell command writes files, told by its text: a redirection into a
@@ -629,10 +632,10 @@ const SHELL_HEREDOC_OPEN = /(<<-?\s*['"]?\w+\b[^\n]*)\n[\s\S]*$/
  * picks the hard hat in the drawing, so a miss costs a picture, not a result.
  */
 export const isShellWrite = (command: string): boolean => {
+  const isCut = command.length > SHELL_READ_MAX
   const closed = command.slice(0, SHELL_READ_MAX).replace(/\r\n/g, '\n').replace(SHELL_HEREDOC, '$3')
-  const bare = (command.length > SHELL_READ_MAX ? closed.replace(SHELL_HEREDOC_OPEN, '$1') : closed)
-    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
-    .replace(/\(\([\s\S]*?\)\)/g, '')
+  const unquoted = (isCut ? closed.replace(SHELL_HEREDOC_OPEN, '$1') : closed).replace(SHELL_QUOTED, '``')
+  const bare = (isCut ? unquoted.replace(SHELL_QUOTE_OPEN, '') : unquoted).replace(/\(\([\s\S]*?\)\)/g, '')
   if (SHELL_WRITE_WORDS.test(bare) || SHELL_FIND_DELETE.test(bare)) return true
 
   return [...bare.matchAll(SHELL_REDIRECT)].some(([, target]) => !SHELL_NOWHERE.has((target ?? '').toLowerCase()))

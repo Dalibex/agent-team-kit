@@ -76,7 +76,7 @@ const answeredText = (ran: unknown): string => {
 test('a project marked for review shows a card that fills the setup prompt with its packs step and clears the mark', async ($, on) => {
   const world = boot(on, { store: { ...structuredClone(STORE), packReview: { '/jarvis': { packs: ['Docker', 'Java'], at: 5 } } } })
   await $.session.start({ cwd: '/jarvis', surface: 'desktop', isInteractive: true })
-  expect(await draws($, /Tus packs se reorganizaron: a este proyecto llegaron Docker, Java/)).toBe(true)
+  expect(await draws($, /Tus packs se reorganizaron y este proyecto recibe: Docker, Java/)).toBe(true)
   await press($, 'review-run')
   expect(box.texts.at(-1)?.trim()).toBe(setupPrompt('es', ['packs']))
   expect(world.stored.packReview).toEqual({})

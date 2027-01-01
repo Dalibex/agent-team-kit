@@ -78,7 +78,7 @@ and [Create custom subagents](https://code.claude.com/docs/en/sub-agents).
 | 🔦 | `explorer` | Haiku | Searches and reads code, never edits. Sent to read, search or summarise more than three files, or a long one, that Claude will not edit. |
 | 🔨 | `implementer` | Sonnet | Makes an agreed change and verifies it with tests or a build. Sent for independent pieces that run in parallel. |
 | 🧪 | `tester` | Sonnet | Writes and runs tests; reports bugs in production code instead of fixing them. Sent when a suite run would flood Claude's context. |
-| 🔍 | `reviewer` | Opus | Reviews a finished diff before a commit; the costliest, so only for non-trivial changes. |
+| 🔍 | `reviewer` | Opus | Reviews a finished diff before a commit; the costliest by default, so only for non-trivial changes. |
 
 - ✂️ **Short reports.** Each agent leads with its result, keeps to a word
   budget and quotes only the count lines and failures of command output.
@@ -188,7 +188,7 @@ text.
 Instead of typing `/skill` before each request, pick skills in the Skills
 tab:
 
-- **Packs**: twenty-four packs, each with a name you type and up to 99
+- **Packs**: up to forty-eight packs, each with a name you type and up to 99
   skills, shown twenty a page. When a pack is picked, every request you send
   offers its skills to Claude with what each one does, and Claude loads
   those that fit the request. The full list goes once and again when it

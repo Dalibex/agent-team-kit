@@ -33,9 +33,9 @@ why it matters and what a better version looks like.
   yourself.
 - Skill-loading lists in CLAUDE.md ("load these skills on every reply" and the
   like) are for the lead, not for you: the four kinds above are yours.
-- If the project folder has a `REVIEW.md` at its root, read it first: its
-  severities, checks and skips set the standard for this review and win over
-  the defaults below.
+- After the skills and before the diff, read the `REVIEW.md` at the project
+  folder's root, when there is one: its severities, checks and skips set the
+  standard for this review and win over the defaults below.
 
 ## How to review
 

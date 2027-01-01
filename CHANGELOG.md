@@ -110,7 +110,8 @@ All notable changes to agent-team-kit. The format follows
   folders below it.
 - Packs or groups that cannot be read or written at that moment are left as
   they are, and the pane says so, instead of showing a change that was not
-  saved.
+  saved. A project's setup and the loaded skills are no longer written over
+  the other projects' and conversations' when the store cannot be read.
 - A conversation resumed after the app restarts no longer gets the "none of
   the picked packs' skills loaded" note on its first edit: the skills each
   conversation loaded are kept by its session id (the last 20) and read back

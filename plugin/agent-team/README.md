@@ -129,7 +129,7 @@ What you see:
     line with its model, effort, runs, tokens and rounds, then only its rows
     (Claude's: its turns and tokens, then its own row). **Todo**
     has two sections (Team and Team actions), each folded or unfolded with
-    its header's arrow (all start unfolded). **Team** holds the Delegate switch and the
+    its header's arrow (Team starts unfolded, Team actions folded). **Team** holds the Delegate switch and the
     Models block (see The team, below). **Team actions** has one line per
     member: Claude, then the recent agents, the
     whole history of 16. A working one reads "working…" with
@@ -151,7 +151,7 @@ What you see:
     its task (the tab's button adds `?N` for them, the terminal's team line a
     "?", the session log the status "asking"), and unfolding it lists its questions above the brief; a long
     run's system notification says it is asking rather than finished.
-  - **Skills**: twenty-four pack slots, two to a row. An empty one (＋) makes a
+  - **Skills**: up to forty-eight packs, two to a row, and one ＋ that makes a
     pack and opens it: its name in a text field, saved as it is typed (one
     line, up to 24 characters), and its skills, up to 99: the filled slots and
     one empty slot (＋) that adds a skill with the picker, twenty slots a page
@@ -359,8 +359,8 @@ What you see:
     left out).
   - **Inactive pack**: "Inactive" beside "Loose skills" opens a read-only
     list of the skills of installed plugins that are off for this session,
-    grouped by plugin, each plugin with Enable. It is not one of the
-    twenty-four packs and cannot be picked. The plugins come from
+    grouped by plugin, each plugin with Enable. It is not one of your
+    packs and cannot be picked. The plugins come from
     `plugins/installed_plugins.json` (installs scoped to another project left
     out) and the synced ones in `plugins/synced/` (`name@synced`); their
     skills from each `skills/*/SKILL.md` frontmatter; on and off from
@@ -449,8 +449,11 @@ The team: the four agents ship in `agents/` (`agent-team:explorer`,
 with its model, effort and the Skill tool. The explorer also has
 `omitClaudeMd: true` (Claude Code 2.1.271 or later), so it starts without
 your user, project and local `CLAUDE.md` files. Their prompts read the brief's Goal
-and Why first, load only the picked skills their task needs (not the
-skill-loading lists of the person's CLAUDE.md, which are for the lead), stop
+and Why first, then load skills in a set order, eight at most: the ones the
+brief names, the project's own guide, one per kind of file in the change and
+the one for its subject (not the skill-loading lists of the person's
+CLAUDE.md, which are for the lead; the explorer loads only one that clearly
+applies). They stop
 with a `QUESTIONS:` block when they lack something, and report in a short,
 fixed form. The implementer, tester and reviewer prompts also tell the agent
 to make the tool calls that do not depend on each other in one response, and
@@ -480,7 +483,7 @@ workflow agents, other types and a brief that already ends with the block are
 left alone. A `tool.describe` hook on the Agent tool puts the team's
 paragraph, which presents the team as offered and says when an agent pays
 off, in place of the engine's advice not to delegate unasked (or appends it, if the engine words it
-otherwise). When the reviewer's effort is low or medium, the paragraph also
+otherwise). While the reviewer is on its defaults, the paragraph also
 tells Claude to pass `effort: "high"` on the reviewer's call when the change
 touches security, data integrity or a public interface. The Delegate switch stores `delegation` and drops the cached
 answer, so a change reaches the next conversation without breaking the
@@ -694,7 +697,7 @@ otherwise, give narrower briefs.
 
 Reports: each agent file ends with a report format: lead with the result,
 about 200 words for the explorer (its `path:line` list aside), 250 for the
-implementer and the tester, 400 for the reviewer's findings, only what the
+implementer and the tester, no cap for the reviewer's findings, only what the
 lead must decide or check, and only the count lines and failures of command
 output. The tester runs suites with their output in a file and reads the
 summary and failures from it.
@@ -732,8 +735,7 @@ zone, `into` gets those globs after its own, up to 8. The answer says how many
 projects were carried, and when `into` already held other skills, that those
 projects now get them too. Each carried project other than the one you are in
 is marked under `packReview` in the store; its next session shows a card,
-"Your packs were reorganized: this project now also picks X. Review its
-packs?", with Review, which puts the setup prompt with only its Packs step in
+"Your packs were reorganized: X came to this project. Review its packs?", with Review, which puts the setup prompt with only its Packs step in
 the prompt box, and Not now. Either one clears the mark. A `remove` from a
 pack other projects pick says how many and points to `split`. A pick change,
 from the pane or a carry, applies over what the store holds for the project,
@@ -755,7 +757,7 @@ suggests Organize packs instead of reorganizing them.
 
 Pack groups: once a pack is in a group, the Skills tab shows the packs under
 a heading per group, in the groups' order, and the packs with no group under
-"Other" last, with the empty slots. Inside a group the packs keep the order
+"Other" last, with one ＋ for a new pack. Inside a group the packs keep the order
 of their slots. A heading folds its packs, and the pane remembers the folded
 groups across sessions (`packGroupsFolded`). Its box picks every pack of the
 group for this project, or unpicks them all once all are picked; it shows ☑
@@ -787,8 +789,11 @@ the tool, in your `settings.json` (`delete` always asks on the card, unless a
   Claude entirely, `list` included, and the pane works as before:
   `"permissions": { "deny": ["mcp__agent-team__skill_packs"] }`
 
-`list` also names the skill plugins that
-are off here, with their skills, and your prompt names them once per
+`list` names every pack without its skills; with `pack` or `group` it gives
+those packs with their skills, with `plugin` an off plugin's, and with
+`skills` it searches names, descriptions, pack names and abouts, the skills in
+no pack and the plugins off here. The plain `list` also names the skill plugins that
+are off here, with how many skills each has, and your prompt names them once per
 conversation (again after a change, a compaction, a `/clear`, a resume or a
 new session); a picked
 pack holding skills that are off adds one line naming them. `enable` (a
