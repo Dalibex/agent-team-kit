@@ -11,15 +11,19 @@ import { contextLimitOf, contextOfUsage, extendTrail, newWarnings, pruneWarned, 
 import { COMPACT_ENV, NO_COMPACT } from './stats'
 import { clampCompactWindow, COMPACT_MIN, compactLabel, compactMax, parseCompactWindow } from './state'
 import { lang, t, tn } from './i18n'
-import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT } from './rules'
+import { hasSlimRules, NO_RULES_OFFER, planInstall, planRemove, planSlim, RULES_SEEN_KEY, RULES_TEXT, rulesInside, rulesOfferOf, rulesSeenFrom, rulesStanding, SLIM_TEXT, withRulesSeen } from './rules'
 import type { UpdateRecord } from './update'
-import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
+import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, runningFrom, RUNNING_KEY, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
-import type { RoleModelRow, SetupStep } from '../types'
-import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf } from './state'
-import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, effortLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
+import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt, PACK_REVIEW_KEY, reviewBookFrom, withReviews } from './state'
+import type { ReviewMark, Shelf } from './state'
+import { NO_NEWER_WINDOW, textHash } from './state'
+import { ZONE_GLOBS_MAX } from './state'
+import type { PackCarry } from './state'
+import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, choiceLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, packDeleteAsk, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import type { HandoverReason, HandoverRecord } from '../types'
@@ -35,6 +39,8 @@ import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
 import { checkLightAfter, MEASURE_KEY, NO_CHECKS, reviewLines, roleModelRows } from './state'
+import { GROUP_FOLD_PREFIX, groupsKept, holdsSkill, NO_PACK_GROUPS, OLD_PACK_GROUPS_KEY, OLD_PACKS_KEYS, PACK_FOLDS_KEY, packGroupsFrom, SHELF_KEY, shelfEntry, shelfFrom, skillsAsked, skillSearchText } from './state'
+import type { PackGroup } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
 const team = atom({ plugin: 'agent-team', key: 'team' } as const, EMPTY, { shape: TEAM_SHAPE })
@@ -51,12 +57,15 @@ const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOIC
 const picker = atom({ plugin: 'agent-team', key: 'picker' } as const, NO_PICKER)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
+const packGroups = atom({ plugin: 'agent-team', key: 'packGroups' } as const, NO_PACK_GROUPS)
 const zones = atom({ plugin: 'agent-team', key: 'zones' } as const, NO_ZONES)
 const project = atom({ plugin: 'agent-team', key: 'project' } as const, '')
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
 const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, true)
 const cwd = atom({ plugin: 'agent-team', key: 'cwd' } as const, '')
+const projectRepo = atom({ plugin: 'agent-team', key: 'projectRepo' } as const, '')
 const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_UPDATE)
+const newerWindow = atom({ plugin: 'agent-team', key: 'newerWindow' } as const, NO_NEWER_WINDOW)
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
@@ -69,6 +78,8 @@ const enableNotes = atom({ plugin: 'agent-team', key: 'enableNotes' } as const, 
 const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as const, NO_PACK_DELETES)
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
+const packReview = atom({ plugin: 'agent-team', key: 'packReview' } as const, NO_IDS)
+const rulesOffer = atom({ plugin: 'agent-team', key: 'rulesOffer' } as const, NO_RULES_OFFER)
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
 const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
 const paneClosed = atom({ plugin: 'agent-team', key: 'paneClosed' } as const, false)
@@ -559,9 +570,10 @@ export async function resetModels($: EngineInterface): Promise<void> {
   await setModels($, () => DEFAULT_MODELS)
 }
 
-/** Shows a tab under the drawing; the next session opens on it. */
+/** Shows a tab under the drawing; the next session opens on it. An ungrouping or a rename left half-way is forgotten. */
 export async function showTab($: EngineInterface, id: CardId): Promise<void> {
   await update($, tab, () => id)
+  await update($, expanded, list => list.filter(one => !isGroupHalfWay(one)))
   await quietly($.store.set(TAB_KEY, id))
 }
 
@@ -605,11 +617,14 @@ export async function loadProject($: EngineInterface, folder: string): Promise<v
   const key = projectKeyOf(folder)
   await update($, project, () => key)
   await update($, cwd, () => folder)
+  // Kept as it is now: the folder may be gone later (a worktree removed), and its repository could not be told from it then.
+  const repo = projectKeyOf(await projectFolderOf($, folder))
+  await update($, projectRepo, () => repo)
   const kept = await $.store.get(ARMED_KEY).then(book => armedBookFrom(book)[key], () => undefined)
-  const heldSkills = await read($, slots)
-  const heldPacks = (await read($, packs)).flatMap(p => (p === null ? [] : [p.id]))
-  await update($, armed, () => (kept?.skills ?? []).filter(n => heldSkills.includes(n)))
-  await update($, armedPacks, () => (kept?.packs ?? []).filter(id => heldPacks.includes(id)))
+  await showPicks($, { skills: kept?.skills ?? [], packs: kept?.packs ?? [] })
+  // A split made elsewhere carried packs here: the review card names them.
+  const marks = await $.store.get(PACK_REVIEW_KEY).then(reviewBookFrom, () => ({}) as Record<string, ReviewMark>)
+  await update($, packReview, () => marks[key]?.packs ?? [])
   const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
   await update($, zones, () => book?.[key] ?? NO_ZONES)
 }
@@ -644,31 +659,83 @@ function changeZones($: EngineInterface, input: Record<string, unknown>): Promis
 async function applyZones($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const key = await read($, project)
   if (key === '') return { text: "The session's project is not known yet; try again in a moment.", isError: true }
-  const stored = await $.store.get(ZONES_KEY).then(
-    value => ({ isRead: true, book: zoneBookFrom(value) }),
-    () => ({ isRead: false, book: {} as ZoneBook }),
-  )
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
-  const outcome = zoneToolOn(list, stored.isRead ? (stored.book[key] ?? NO_ZONES) : await read($, zones), input)
+  const { list } = await shelfNow($)
+  // By compare-and-set: a split's carry another window wrote in between is kept.
+  const written = await casStore($, ZONES_KEY, value => {
+    const book = zoneBookFrom(value)
+    const outcome = zoneToolOn(list, book[key] ?? NO_ZONES, input)
+    if (outcome.isError === true) return { result: outcome, isKept: true }
+    const rest = Object.fromEntries(Object.entries(book).filter(([one]) => one !== key))
+
+    return { value: Object.keys(outcome.zones).length === 0 ? rest : { ...rest, [key]: outcome.zones }, result: outcome }
+  })
+  if (written === undefined) return { text: 'The zone could not be saved; nothing changed.', isError: true }
+  const outcome = written.result
   if (outcome.isError === true) return { text: outcome.text, isError: true }
-  if (stored.isRead) {
-    const rest = Object.fromEntries(Object.entries(stored.book).filter(([one]) => one !== key))
-    const isSaved = await $.store.set(ZONES_KEY, Object.keys(outcome.zones).length === 0 ? rest : { ...rest, [key]: outcome.zones }).then(
-      () => true,
-      () => false,
-    )
-    if (!isSaved) return { text: 'The zone could not be saved; nothing changed.', isError: true }
-  }
   await update($, zones, () => outcome.zones)
 
   return { text: outcome.text, isError: false }
 }
 
-/** Follows the session to its new project root after `/cd` or a worktree move; a root it cannot read changes nothing. */
+/**
+ * The project `folder` belongs to: the nearest folder at or above it that
+ * holds a `.git` (a repository, a linked worktree or a submodule), so a `cd`
+ * into a subfolder stays in the same project; with none, `folder` itself. A
+ * repository in the home folder (dotfiles) does not take in what is below it.
+ */
+export async function projectFolderOf($: EngineInterface, folder: string): Promise<string> {
+  const base = folder.replace(/[\\/]+$/, '')
+  const home = projectKeyOf((await homeDir($)) ?? '')
+  for (let dir = base; dir !== ''; ) {
+    const isHome = dir !== base && projectKeyOf(dir) === home
+    if (!isHome && (await $.fs.exists(`${dir}/.git`).catch(() => false))) return dir
+    const cut = Math.max(dir.lastIndexOf('/'), dir.lastIndexOf('\\'))
+    if (cut <= 0 || /^[a-z]:$/i.test(dir)) break
+    dir = dir.slice(0, cut)
+  }
+
+  return folder
+}
+
+/** The stored books that keep one entry per project, by its key. */
+const PROJECT_BOOKS = [ARMED_KEY, ZONES_KEY, SETUP_KEY, HANDOVER_KEY] as const
+
+/**
+ * The folder a session at `folder` works on: `folder` itself when the store
+ * keeps something for it (0.10.5 and before kept each project under the folder
+ * the session started in, a subfolder of a repository too), or cannot say;
+ * else projectFolderOf's. A start that runs again in the same repository (a
+ * plugin reload, its folder wherever the shell went) keeps the session's.
+ */
+export async function projectAt($: EngineInterface, folder: string): Promise<string> {
+  const around = await projectFolderOf($, folder)
+  const was = await read($, cwd)
+  if (was !== '' && projectKeyOf(around) === (await read($, projectRepo))) return was
+  const key = projectKeyOf(folder)
+  for (const one of PROJECT_BOOKS) {
+    const readBook = (): Promise<{ book: unknown } | undefined> =>
+      $.store.get(one).then(
+        book => ({ book }),
+        () => undefined,
+      )
+    const stored = (await readBook()) ?? (await readBook())
+    // Unread twice, its entry may well be there: the folder itself loses nothing.
+    if (stored === undefined) return folder
+    if (typeof stored.book === 'object' && stored.book !== null && Object.hasOwn(stored.book, key)) return folder
+  }
+
+  return around
+}
+
+/**
+ * Follows the session to its new project root after `/cd` or a worktree move;
+ * a root it cannot read, or one in the same repository, changes nothing.
+ */
 export async function followProject($: EngineInterface): Promise<void> {
-  const folder = await $.session.root().catch(() => undefined)
-  if (folder === undefined || folder === '') return
-  if (projectKeyOf(folder) === (await read($, project))) return
+  const root = await $.session.root().catch(() => undefined)
+  if (root === undefined || root === '') return
+  if (projectKeyOf(await projectFolderOf($, root)) === (await read($, projectRepo))) return
+  const folder = await projectAt($, root)
   await loadProject($, folder)
   // A session may start in a spare folder and reach its project later: setup is asked for the new root.
   await quietly(checkSetup($, folder))
@@ -711,17 +778,14 @@ async function changeSlot($: EngineInterface, index: number, name: string | null
   const held = await read($, slots)
   if (stored.isRead) await quietly($.store.set(SLOTS_KEY, held))
   // A skill no slot holds any more is no longer picked.
-  const before = await read($, armed)
-  if (before.some(one => !held.includes(one))) {
-    await update($, armed, list => list.filter(one => held.includes(one)))
-    await quietly(saveArmed($))
-  }
+  if ((await read($, armed)).some(one => !held.includes(one))) await changePicks($, picks => ({ ...picks, skills: picks.skills.filter(one => held.includes(one)) }))
 }
 
 /** Picks a slot's skill for the prompts to come, or unpicks it; the project keeps the choice. */
 export async function toggleArmed($: EngineInterface, name: string): Promise<void> {
-  await update($, armed, list => (list.includes(name) ? list.filter(one => one !== name) : [...list, name]))
-  await quietly(saveArmed($))
+  // Judged by what the pane shows, applied over what the store holds.
+  const isShown = (await read($, armed)).includes(name)
+  await changePicks($, picks => ({ ...picks, skills: isShown ? picks.skills.filter(one => one !== name) : [...picks.skills.filter(one => one !== name), name] }))
 }
 
 /**
@@ -732,7 +796,7 @@ export async function toggleArmed($: EngineInterface, name: string): Promise<voi
 export async function showSkills($: EngineInterface, view: SkillView): Promise<void> {
   const before = await read($, skillView)
   await update($, picker, () => null)
-  await update($, expanded, list => list.filter(one => !one.startsWith(PACK_DELETE_PREFIX)))
+  await update($, expanded, list => list.filter(one => !one.startsWith(PACK_DELETE_PREFIX) && !one.startsWith(groupNewField('')) && !isGroupHalfWay(one)))
   if (before.kind === 'pack' && !(view.kind === 'pack' && view.id === before.id)) {
     const left = (await read($, packs)).find(one => one?.id === before.id) ?? null
     if (left !== null && cleanPackName(left.name) === '' && left.skills.length === 0) {
@@ -747,21 +811,54 @@ export async function showSkills($: EngineInterface, view: SkillView): Promise<v
 const PACK_DELETE_PREFIX = packDeleteAsk('')
 
 /**
- * The packs the store holds: the compact key, or, before anything wrote it,
- * the 0.9.3 key read through packsFrom and copied to the compact one. The old
- * key is never written again, so a window still on 0.9.3 changes only its own
- * copy. Undefined when neither holds packs; a failed read rejects.
+ * The packs and groups the store holds. Before anything wrote SHELF_KEY, what
+ * an earlier version left under its own keys, moved there; those keys are
+ * never written again, so a window still on that version changes only its own
+ * copy. Undefined when no version left packs. Rejects when a key could not be
+ * read, so groups that failed are not taken for none, or when a later version
+ * wrote the entry in a shape this one does not know.
  */
-export async function readPacks($: EngineInterface): Promise<(Pack | null)[] | undefined> {
-  const stored = await $.store.get(PACKS_KEY)
-  if (stored !== undefined) return packsFrom(stored)
-  const old = await $.store.get(OLD_PACKS_KEY)
-  if (old === undefined) return undefined
-  const moved = packsFrom(old)
-  await quietly($.store.set(PACKS_KEY, moved))
+export async function readShelf($: EngineInterface): Promise<Shelf | undefined> {
+  const held = knownShelf(await $.store.get(SHELF_KEY))
+  if (held !== undefined) return held
+  const [groups, ...lists] = await Promise.all([OLD_PACK_GROUPS_KEY, ...OLD_PACKS_KEYS].map(key => $.store.get(key)))
+  const list = lists.find(one => one !== undefined)
+  if (list === undefined) return undefined
+  const moved: Shelf = { list: packsFrom(list), groups: packGroupsFrom(groups) }
+  // Another window may have moved them meanwhile, and changed them since: what it wrote stands.
+  const written = await casStore($, SHELF_KEY, value => {
+    const theirs = knownShelf(value)
 
-  return moved
+    return theirs === undefined ? { value: shelfEntry(moved), result: moved } : { result: theirs, isKept: true }
+  })
+
+  return written?.result ?? moved
 }
+
+/** The shelf a stored value holds, or undefined for none; throws on a later version's shape. */
+function knownShelf(value: unknown): Shelf | undefined {
+  const found = shelfFrom(value)
+  if (found.kind === 'newer') throw new Error('a later version of the plugin wrote the packs')
+
+  return found.kind === 'shelf' ? found.shelf : undefined
+}
+
+/** The packs and groups as they stand: the store's, or this session's copy when it holds none or cannot be read. */
+async function shelfNow($: EngineInterface): Promise<Shelf> {
+  return (await readShelf($).catch(() => undefined)) ?? { list: await read($, packs), groups: await read($, packGroups) }
+}
+
+/** Takes the store's packs and groups into this session's copy; what cannot be read leaves the copy, in its compact form. */
+async function takeShelf($: EngineInterface): Promise<void> {
+  const held = await readShelf($).catch(() => undefined)
+  // An unread copy an earlier version left in the session may still be padded.
+  await update($, packs, list => held?.list ?? packsFrom(list))
+  if (held !== undefined) await update($, packGroups, () => held.groups)
+}
+
+// The pick changes of this window, one at a time, each over what the store holds then.
+// A module variable: a reload starts it over, harmlessly.
+let pickQueue: Promise<void> = Promise.resolve()
 
 // The pack changes of this window, one at a time, the pane's and the model's tool's alike:
 // each reads the store after the last one wrote it. A module variable: a reload starts it over, harmlessly.
@@ -770,11 +867,22 @@ let packQueue: Promise<void> = Promise.resolve()
 /**
  * Applies one change to the packs over what the store holds now, not over
  * this session's copy, so a pack another window made or changed meanwhile is
- * kept; the session's copy takes the result. A store that cannot be read keeps
- * the change in this session alone; one that cannot be written changes nothing
- * and the answer is false.
+ * kept; the session's copy takes the result. A store that cannot be read or
+ * written changes nothing and the answer is false.
  */
-function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
+async function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
+  return saidIfUnsaved($, await changeShelf($, shelf => ({ list: change(shelf.list), groups: shelf.groups })))
+}
+
+/** A pane change the store refused is said in a toast: the pane goes on showing what is stored. */
+function saidIfUnsaved($: EngineInterface, isSaved: boolean): boolean {
+  if (!isSaved) $.ui.toast(t('packs.unsaved'), { timeoutMs: 6000 })
+
+  return isSaved
+}
+
+/** A change to the packs and their groups at once, queued with the pack changes; a group left with no pack goes. */
+function changeShelf($: EngineInterface, change: (shelf: Shelf) => Shelf): Promise<boolean> {
   const done = packQueue.then(() => applyPacks($, change))
   packQueue = done.then(
     () => undefined,
@@ -784,14 +892,25 @@ function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pac
   return done
 }
 
-async function applyPacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
-  const stored = await readPacks($).then(
-    list => ({ isRead: true, list }),
-    () => ({ isRead: false, list: undefined }),
+async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): Promise<boolean> {
+  // Undefined inside when nothing was stored yet, outside when the read failed: this window's copy is never written over
+  // packs or groups it could not read, nor shown as saved.
+  const stored = await readShelf($).then(
+    shelf => ({ shelf }),
+    () => undefined,
   )
-  const next = change(stored.list ?? (await read($, packs)))
-  if (stored.isRead && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
-  await update($, packs, () => next)
+  if (stored === undefined) return false
+  const mine: Shelf = stored.shelf ?? { list: await read($, packs), groups: await read($, packGroups) }
+  const written = await casStore($, SHELF_KEY, value => {
+    const was = knownShelf(value) ?? mine
+    const changed = change(was)
+    const next: Shelf = { list: changed.list, groups: groupsKept(was.list, changed.list, changed.groups) }
+
+    return JSON.stringify(next) === JSON.stringify(was) ? { result: next, isKept: true } : { value: shelfEntry(next), result: next }
+  }).catch(() => undefined)
+  if (written === undefined) return false
+  await update($, packs, () => written.result.list)
+  await update($, packGroups, () => written.result.groups)
 
   return true
 }
@@ -835,8 +954,134 @@ export async function turnPackPage($: EngineInterface, page: number): Promise<vo
 
 /** Picks a pack for the prompts to come, or unpicks it; the project keeps the choice. */
 export async function togglePack($: EngineInterface, id: string): Promise<void> {
-  await update($, armedPacks, list => (list.includes(id) ? list.filter(one => one !== id) : [...list, id]))
-  await quietly(saveArmed($))
+  // Judged by what the pane shows, applied over what the store holds: a press never undoes what it did not show.
+  const isShown = (await read($, armedPacks)).includes(id)
+  await changePicks($, picks => ({ ...picks, packs: isShown ? picks.packs.filter(one => one !== id) : [...picks.packs.filter(one => one !== id), id] }))
+}
+
+/**
+ * A group's box: when every pack in `ids` is picked, unpicks them all;
+ * otherwise picks the ones that are not. The project keeps the choice.
+ */
+export async function toggleGroupPicks($: EngineInterface, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return
+  // Judged by what the pane shows, applied over what the store holds.
+  const shown = await read($, armedPacks)
+  const isAll = ids.every(id => shown.includes(id))
+  await changePicks($, picks => ({ ...picks, packs: isAll ? picks.packs.filter(one => !ids.includes(one)) : [...picks.packs, ...ids.filter(id => !picks.packs.includes(id))] }))
+}
+
+/** Folds or unfolds a pack group's heading (`fold` from packGroupFold); the folds are kept in the store, like the sub-tabs. */
+export async function toggleGroupFold($: EngineInterface, fold: string): Promise<void> {
+  await update($, expanded, list => (list.includes(fold) ? list.filter(one => one !== fold) : [...list, fold]))
+  const folded = (await read($, expanded)).filter(one => one.startsWith(GROUP_FOLD_PREFIX))
+  await quietly($.store.set(PACK_FOLDS_KEY, folded))
+}
+
+/** Reads the packs, their groups and the folded ones at the start; a store that cannot be read leaves the session's copies. */
+export async function loadPacks($: EngineInterface): Promise<void> {
+  await takeShelf($)
+  const stored = await $.store.get(PACK_FOLDS_KEY).then(
+    value => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string' && one.startsWith(GROUP_FOLD_PREFIX)) : []),
+    () => undefined,
+  )
+  if (stored !== undefined && stored.length > 0) await update($, expanded, list => [...list.filter(one => !stored.includes(one)), ...stored])
+}
+
+// ------------------------------------------------------------ pack groups in the pane
+
+/** The `expanded` id that opens the new-group field of the pack `id`. */
+export const groupNewField = (id: string): string => `group-new-${id}`
+/** The `expanded` id that opens the rename field of the group `id`. */
+export const groupRenameField = (id: string): string => `group-rename-${id}`
+/** The `expanded` id that asks a group's ungrouping to be pressed again. */
+export const groupUngroupAsk = (id: string): string => `group-ungroup-${id}`
+/** Whether an `expanded` id is a group's rename field left open or its ungrouping waiting for the second press. */
+const isGroupHalfWay = (one: string): boolean => one.startsWith(groupRenameField('')) || one.startsWith(groupUngroupAsk(''))
+
+/**
+ * One group change from the pane, through the pack tool's own rules (`group`,
+ * `move`, `rename`), queued with every pack change and applied over what the
+ * store holds now. A refusal (a name another group holds, all groups taken)
+ * is said in a toast and changes nothing.
+ */
+async function shelfByTool($: EngineInterface, input: Record<string, unknown>): Promise<boolean> {
+  const at = await $.clock.now()
+  const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  const made: { outcome?: PackToolOutcome } = {}
+  const isSaved = await changeShelf($, shelf => {
+    made.outcome = packToolOn(shelf.list, input, [], id, NO_ZONES, shelf.groups)
+
+    return made.outcome.isError === true ? shelf : { list: made.outcome.list, groups: made.outcome.groups }
+  })
+  if (made.outcome?.isError === true) {
+    $.ui.toast(groupRefusal(made.outcome))
+
+    return false
+  }
+
+  return saidIfUnsaved($, isSaved) && made.outcome !== undefined
+}
+
+/** The tool's refusal in the pane's words, by its code; another refusal in the tool's own text. */
+const groupRefusal = (outcome: PackToolOutcome): string =>
+  outcome.refusal?.kind === 'groupTaken' ? t('group.taken', { name: outcome.refusal.name }) : outcome.refusal?.kind === 'groupsFull' ? t('group.full') : outcome.text
+
+/** Puts a pack in a group by its id, out of any with '', or in a new group by its name, made last. */
+export async function setPackGroup($: EngineInterface, pack: string, group: string): Promise<void> {
+  if (await shelfByTool($, { action: 'group', pack, group })) await update($, expanded, list => list.filter(one => one !== groupNewField(pack)))
+}
+
+/** Shows or hides an open pack's new-group field. */
+export async function toggleGroupNew($: EngineInterface, pack: string, isOpen: boolean): Promise<void> {
+  await update($, expanded, list => [...list.filter(one => one !== groupNewField(pack)), ...(isOpen ? [groupNewField(pack)] : [])])
+}
+
+/** Moves a pack one place earlier (-1) or later (1) among its group's packs; at an end it stays. */
+export async function movePackBy($: EngineInterface, pack: string, by: -1 | 1): Promise<void> {
+  const shelf = packShelves(await read($, packs), await read($, packGroups)).find(one => one.packs.some(held => held.pack.id === pack))
+  const at = shelf?.packs.findIndex(held => held.pack.id === pack) ?? -1
+  if (shelf === undefined || at + by < 0 || at + by >= shelf.packs.length) return
+  await shelfByTool($, { action: 'move', pack, position: at + by + 1 })
+}
+
+/** Moves a group one place up (-1) or down (1) among the groups shown; at an end it stays. */
+export async function moveGroupBy($: EngineInterface, group: string, by: -1 | 1): Promise<void> {
+  const shown = groupsInUse(await read($, packs), await read($, packGroups))
+  const at = shown.findIndex(one => one.id === group)
+  if (at < 0 || at + by < 0 || at + by >= shown.length) return
+  await shelfByTool($, { action: 'move', group, position: at + by + 1 })
+}
+
+/** Opens or closes a group's rename field; one field at a time. */
+export async function toggleGroupRename($: EngineInterface, group: string): Promise<void> {
+  const field = groupRenameField(group)
+  await update($, expanded, list => (list.includes(field) ? list.filter(one => one !== field) : [...list.filter(one => !one.startsWith(groupRenameField(''))), field]))
+}
+
+/** Renames a group from its field; a blank name or a refused one keeps the field open. */
+export async function renameGroup($: EngineInterface, group: string, typed: string): Promise<void> {
+  if (cleanPackName(typed) === '') return
+  if (await shelfByTool($, { action: 'rename', group, name: typed })) await update($, expanded, list => list.filter(one => one !== groupRenameField(group)))
+}
+
+/** Ungroups on the second press: the first one only asks. The group's packs go under Other, and the group with them. */
+export async function ungroup($: EngineInterface, group: string): Promise<void> {
+  const ask = groupUngroupAsk(group)
+  if (!(await read($, expanded)).includes(ask)) {
+    await update($, expanded, list => [...list, ask])
+
+    return
+  }
+  await update($, expanded, list => list.filter(one => one !== ask))
+  await changePacks($, list =>
+    list.map(one => {
+      if (one?.groupId !== group) return one
+      const { groupId: _gone, ...bare } = one
+
+      return bare
+    }),
+  )
 }
 
 /** Deletes a pack on the second press: the first one only asks. Its pick goes with it. */
@@ -871,7 +1116,7 @@ async function removePack($: EngineInterface, id: string): Promise<boolean> {
  * the model to wait.
  */
 export async function requestPackDelete($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError?: true }> {
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const { list } = await shelfNow($)
   // The same lookup and refusals as every other action, run over the list without keeping its result.
   const outcome = packToolOn(list, { ...input, action: 'delete' }, [], '')
   const pack = list.find(one => one !== null && one.id === outcome.deleted)
@@ -894,27 +1139,32 @@ export async function answerPackDelete($: EngineInterface, id: string, isDeletin
   const ask = (await read($, packDeleteAsks)).find(a => a.id === id)
   await update($, packDeleteAsks, asks => asks.filter(a => a.id !== id))
   if (ask === undefined) return
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const { list } = await shelfNow($)
   const pack = list.find(one => one !== null && one.id === id)
   if (pack === undefined || pack === null) return
-  const isDeleted = isDeleting && (await removePack($, id))
-  await update($, enableNotes, notes => [...notes, packDeleteNote(pack.name === '' ? pack.id : pack.name, isDeleted)])
+  // A delete that could not be saved was said in a toast: the card comes back to be pressed again.
+  if (isDeleting && !(await removePack($, id))) {
+    await update($, packDeleteAsks, asks => (asks.some(a => a.id === id) ? asks : [...asks, ask]))
+
+    return
+  }
+  await update($, enableNotes, notes => [...notes, packDeleteNote(pack.name === '' ? pack.id : pack.name, isDeleting)])
 }
 
 /** What goes with a deleted pack: its pick, for this project, and its zones, in every project. */
 async function forgetPack($: EngineInterface, id: string): Promise<void> {
-  if ((await read($, armedPacks)).includes(id)) {
-    await update($, armedPacks, list => list.filter(one => one !== id))
-    await quietly(saveArmed($))
-  }
+  await changePicks($, picks => ({ ...picks, packs: picks.packs.filter(one => one !== id) }))
   await pruneZones($, id)
 }
 
 /** Takes a deleted pack's zones out of the stored book and the session's copy; a store that fails leaves the book as it was. */
 function pruneZones($: EngineInterface, id: string): Promise<void> {
   const done = zoneQueue.then(async () => {
-    const book = await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)
-    if (book !== undefined && Object.values(book).some(one => id in one)) await quietly($.store.set(ZONES_KEY, withoutPackZones(book, id)))
+    await casStore($, ZONES_KEY, value => {
+      const book = zoneBookFrom(value)
+
+      return Object.values(book).some(one => id in one) ? { value: withoutPackZones(book, id), result: undefined } : { result: undefined, isKept: true }
+    })
     await update($, zones, list => {
       if (!(id in list)) return list
       const { [id]: _gone, ...rest } = list
@@ -937,43 +1187,320 @@ function pruneZones($: EngineInterface, id: string): Promise<void> {
  */
 export async function runPackTool($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   await noteUse($, 'skillPacks')
-  const named = Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string') : []
+  // A search's words are not skill names: it, like the audit, only needs the session's list read once.
+  const isSearch = input.action === 'list' || input.action === 'audit'
+  const named = !isSearch && Array.isArray(input.skills) ? input.skills.filter((n): n is string => typeof n === 'string') : []
   // A list that could not be read counts as unknown: the tool then refuses to add rather than take any name.
-  const isListed = named.length === 0 || (await ensureChoices($, named).then(() => true, () => false))
+  const isListed = isSearch ? await ensureChoices($, []).then(() => true, () => false) : named.length === 0 || (await ensureChoices($, named).then(() => true, () => false))
   const installed = isListed ? await read($, choices) : []
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   if (input.action === 'zone') return changeZones($, input)
+  if (isSearch && !(await read($, plugins)).isRead) await quietly(readPlugins($))
+  if (input.action === 'audit') return { text: await auditPacks($, installed), isError: false }
   // A pack is deleted only by the person: from whichever path, the tool's delete raises the pane's card.
   if (input.action === 'delete') return requestPackDelete($, input).then(asked => ({ text: asked.text, isError: asked.isError === true }))
   if (input.action === 'list') {
-    const stored = await readPacks($).catch(() => undefined)
-    const outcome = packToolOn(stored ?? (await read($, packs)), input, installed, id, await zonesFor($, await read($, cwd)))
-    // The plugins that are off here go with the list, so a fit can be asked for with enable.
-    if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
     const off = (await read($, plugins)).off
-    const offText = off.length === 0 ? [] : ['Skill plugins off here (enable asks the person):', ...off.map(p => `- ${p.id}: ${p.skills.join(', ')}`)]
-    // The packs' skills skillOverrides hides: listed in a pack, yet never loadable.
-    const inPacks = new Set((stored ?? (await read($, packs))).flatMap(p => p?.skills ?? []))
-    const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n))
+    // One plugin that is off here, with its skills, so a fit can be added to a pack or asked for with enable.
+    const askedPlugin = typeof input.plugin === 'string' ? input.plugin.trim() : ''
+    if (askedPlugin !== '') {
+      const one = off.find(p => p.id === askedPlugin)
+
+      return one === undefined
+        ? { text: `No plugin "${askedPlugin}" is off here.`, isError: true }
+        : { text: `Skill plugin ${one.id}, off here (enable asks the person): ${one.skills.join(', ')}`, isError: false }
+    }
+    const { list, groups: groupList } = await shelfNow($)
+    // The plain list names the plugins that are off here, with how many skills each has; a search looks in them too; one pack or group names none.
+    const isDetail = (typeof input.pack === 'string' && input.pack.trim() !== '') || (typeof input.group === 'string' && input.group.trim() !== '')
+    const asked = isDetail ? [] : skillsAsked(input)
+    const outcome =
+      asked.length > 0
+        ? { text: skillSearchText({ asked, list, groups: groupList, installed, off }) }
+        : packToolOn(list, input, installed, id, await zonesFor($, await read($, cwd)), groupList)
+    if ('isError' in outcome && outcome.isError === true) return { text: outcome.text, isError: true }
+    const offText =
+      isDetail || asked.length > 0 || off.length === 0
+        ? []
+        : ['Skill plugins off here (enable asks the person; list with plugin gives their skills):', ...off.map(p => `- ${p.id} (${p.skills.length})`)]
+    // The packs' skills skillOverrides hides: listed in a pack, yet never loadable; in a search, only those it found.
+    const inPacks = new Set(list.flatMap(p => p?.skills ?? []))
+    const hidden = ((await read($, plugins)).hidden ?? []).filter(n => inPacks.has(n) && (asked.length === 0 || holdsSkill(n, asked)))
     const hiddenText = hidden.length === 0 ? [] : [`Skills off in skillOverrides (cannot be loaded): ${hidden.join(', ')}.`]
 
     return { text: [outcome.text, ...offText, ...hiddenText].join('\n'), isError: false }
   }
+  if (input.action === 'split') return splitPacks($, input, installed, id)
   // Set inside the change, which runs over what the store holds then.
   const made: { outcome?: PackToolOutcome } = {}
-  const isSaved = await changePacks($, list => {
-    made.outcome = packToolOn(list, input, installed, id)
+  const isSaved = await changeShelf($, shelf => {
+    made.outcome = packToolOn(shelf.list, input, installed, id, NO_ZONES, shelf.groups)
 
-    return made.outcome.list
+    return { list: made.outcome.list, groups: made.outcome.groups }
   })
   const outcome = made.outcome
   if (outcome === undefined) return { text: 'The packs could not be read.', isError: true }
   // A refused call names its own reason, even when the unchanged list could not be written back.
   if (outcome.isError) return { text: outcome.text, isError: true }
   if (!isSaved) return { text: 'The packs could not be saved; nothing changed.', isError: true }
+  const emptied = outcome.emptied
+  if (emptied !== undefined) {
+    // Skills taken out of a pack other projects pick leave those projects too: said, so the model can split instead.
+    const book = await $.store.get(ARMED_KEY).then(armedBookFrom, () => ({}) as Record<string, ArmedEntry>)
+    const picking = Object.values(book).filter(entry => entry.packs.includes(emptied.pack)).length
+    const note = picking === 0 ? [] : [`Picked in ${picking} project${picking === 1 ? '' : 's'}: they lose ${emptied.skills.join(', ')}; to keep them in another pack, use split.`]
 
-  return { text: outcome.text, isError: outcome.isError === true }
+    return { text: [outcome.text, ...note].join('\n'), isError: false }
+  }
+
+  return { text: outcome.text, isError: false }
+}
+
+/**
+ * The pack tool's split, in an order that never loses a project's skills. A
+ * dry run over what the store holds settles the refusals and the carry; then
+ * the additive part goes first, picks and zones for the target in every
+ * project; only then do the skills move. A failure there undoes the carry.
+ */
+async function splitPacks($: EngineInterface, input: Record<string, unknown>, installed: readonly SkillChoice[], id: string): Promise<{ text: string; isError: boolean }> {
+  const shelf = await shelfNow($)
+  const dry = packToolOn(shelf.list, input, installed, id, NO_ZONES, shelf.groups)
+  if (dry.isError === true || dry.carry === undefined) return { text: dry.text, isError: dry.isError === true }
+  const links = await carryLinks($, dry.carry)
+  if (links === undefined) return { text: 'The store could not save the carried picks or zones, so nothing moved; try again.', isError: true }
+  const made: { outcome?: PackToolOutcome } = {}
+  const isSaved = await changeShelf($, shelf => {
+    made.outcome = packToolOn(shelf.list, input, installed, id, NO_ZONES, shelf.groups)
+
+    return made.outcome.isError === true ? shelf : { list: made.outcome.list, groups: made.outcome.groups }
+  })
+  const outcome = made.outcome
+  const carry = outcome?.carry
+  if (outcome === undefined || outcome.isError === true || !isSaved || carry === undefined) {
+    const isUndone = await uncarry($, dry.carry, links)
+    const why = outcome?.isError === true ? outcome.text : 'The packs could not be saved, so nothing moved; try again.'
+
+    return { text: isUndone ? why : `${why}\nThe carried picks or zones could not be taken back: some projects may now pick the target pack too.`, isError: true }
+  }
+  // The carry ran before the new pack was there, so this project's copy of the picks left it out: read them again.
+  await refreshPicks($)
+  // Another window changed the packs between the dry run and the write: the carry goes where the skills went.
+  if (carry.to !== dry.carry.to || carry.from !== dry.carry.from) {
+    await uncarry($, dry.carry, links)
+    const moved = await carryLinks($, carry)
+
+    return { text: [outcome.text, ...(await carryText($, carry, moved))].join('\n'), isError: false }
+  }
+
+  return { text: [outcome.text, ...(await carryText($, carry, links))].join('\n'), isError: false }
+}
+
+/** The audit over what the store holds now: the packs, every project's picks and zones, and this project's own skills. */
+async function auditPacks($: EngineInterface, installed: readonly SkillChoice[]): Promise<string> {
+  const { list } = await shelfNow($)
+  const armedBook = await $.store.get(ARMED_KEY).then(armedBookFrom, () => ({}))
+  const zoneBook = (await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)) ?? {}
+  const root = await read($, cwd)
+  const local = root === '' ? [] : await $.fs.list(`${root.replace(/[\\/]+$/, '')}/.claude/skills`).then(entries => entries.map(entry => entry.name), () => [])
+
+  return packAuditText({ list, installed, local, armed: armedBook, zoneBook, off: (await read($, plugins)).off })
+}
+
+/** What a carry did: the projects that took the pick, by project the target's zone before it, and the globs its zone had no room for. */
+type Carried = { picked: string[]; zoned: Record<string, string[] | undefined>; cut: Record<string, string[]> }
+
+/**
+ * A split's carry, in code, over every project the store keeps: the projects
+ * that pick the source pick the target too, and it takes the source's zone in
+ * each. The session's own copies follow. Undefined when the store failed; a
+ * zone failure takes the picks back first.
+ */
+async function carryLinks($: EngineInterface, carry: PackCarry): Promise<Carried | undefined> {
+  const picked = await changePickBook($, book => carriedPicks(book, carry))
+  if (picked === undefined) return undefined
+  const zoned = await changeZoneBook($, book => {
+    const changed = carriedZones(book, carry)
+
+    return { ...changed, before: Object.fromEntries(changed.projects.map(key => [key, book[key]?.[carry.to]])) }
+  })
+  if (zoned === undefined) {
+    await uncarry($, carry, { picked: picked.projects, zoned: {}, cut: {} })
+
+    return undefined
+  }
+
+  return { picked: picked.projects, zoned: zoned.before, cut: zoned.cut }
+}
+
+/** Takes a carry back: the picks it added, and each project's zone for the target as it stood. False when the store failed. */
+async function uncarry($: EngineInterface, carry: PackCarry, carried: Carried): Promise<boolean> {
+  let isDone = true
+  if (carried.picked.length > 0) {
+    isDone = (await changePickBook($, book => ({
+      book: Object.fromEntries(
+        Object.entries(book).map(([key, entry]) => [key, carried.picked.includes(key) ? { ...entry, packs: entry.packs.filter(one => one !== carry.to) } : entry] as const),
+      ),
+      projects: carried.picked,
+    }))) !== undefined
+  }
+  const zoned = Object.keys(carried.zoned)
+  if (zoned.length > 0) {
+    isDone = (await changeZoneBook($, book => ({
+      book: Object.fromEntries(
+        Object.entries(book).map(([key, zones]) => {
+          if (!zoned.includes(key)) return [key, zones] as const
+          const { [carry.to]: _added, ...rest } = zones
+          const before = carried.zoned[key]
+
+          return [key, before === undefined ? rest : { ...rest, [carry.to]: before }] as const
+        }),
+      ),
+      projects: zoned,
+    }))) !== undefined && isDone
+  }
+
+  return isDone
+}
+
+/** What a carry says to the model, and the review marks of the other projects it reached. */
+async function carryText($: EngineInterface, carry: PackCarry, carried: Carried | undefined): Promise<string[]> {
+  if (carried === undefined) return ['The store could not save the carried picks or zones: projects other than this one may not follow.']
+  const count = (n: number): string => `${n} project${n === 1 ? '' : 's'}`
+  const zoned = Object.keys(carried.zoned)
+  const said = [`Carried: picked in ${count(carried.picked.length)}, zone in ${zoned.length}.`]
+  if (carry.extra > 0 && carried.picked.length > 0) {
+    const who = carried.picked.length === 1 ? 'That project now also gets' : `Those ${count(carried.picked.length)} now also get`
+    said.push(`${who} the ${carry.extra} other skill${carry.extra === 1 ? '' : 's'} of the target pack.`)
+  }
+  // A zone that had no room for every glob: the project and what was left out, so the model can widen it with zone.
+  for (const [key, globs] of Object.entries(carried.cut)) {
+    said.push(`The target's zone in ${key} is full (${ZONE_GLOBS_MAX} globs): ${globs.join(', ')} left out; set a wider one with zone there if those folders matter.`)
+  }
+  // The other projects carried to offer, in their next session, to review their packs; this one's person is here.
+  const here = await read($, project)
+  const others = [...new Set([...carried.picked, ...zoned])].filter(key => key !== here)
+  const target = (await read($, packs)).find(p => p?.id === carry.to)
+  if (others.length > 0 && target !== undefined && target !== null && (await markReview($, others, target.name === '' ? target.id : target.name))) {
+    said.push(`Those projects will offer to review their packs in their next session.`)
+  }
+
+  return said
+}
+
+/** Marks projects for a review of their packs, naming the pack that came; false when the store failed. */
+async function markReview($: EngineInterface, projects: readonly string[], name: string): Promise<boolean> {
+  const at = await $.clock.now()
+
+  return (await casStore($, PACK_REVIEW_KEY, value => ({ value: withReviews(reviewBookFrom(value), projects, name, at), result: true }))) !== undefined
+}
+
+/** Takes this project's review mark away: in the store, and the card with it. */
+async function clearReview($: EngineInterface): Promise<void> {
+  await update($, packReview, () => [])
+  const key = await read($, project)
+  await casStore($, PACK_REVIEW_KEY, value => {
+    const book = reviewBookFrom(value)
+    if (!(key in book)) return { result: undefined, isKept: true }
+    const { [key]: _gone, ...rest } = book
+
+    return { value: rest, result: undefined }
+  })
+}
+
+/** How many times a compare-and-set reads again after another window wrote between its read and its write. */
+const CAS_TRIES = 5
+
+/**
+ * One store key changed by compare-and-set, so a write another window made
+ * between this read and this write is never lost: the change runs again over
+ * what stands then. `change` gets the value read and answers the value to
+ * write and what to return, or `isKept` to write nothing. Undefined when the
+ * store failed, or kept changing past CAS_TRIES reads.
+ */
+export async function casStore<T>($: EngineInterface, key: string, change: (value: unknown) => { value?: unknown; result: T; isKept?: true }): Promise<{ result: T } | undefined> {
+  for (let tries = 0; tries < CAS_TRIES; tries += 1) {
+    const held = await $.store.get(key, { isVersioned: true }).catch(() => undefined)
+    if (held === undefined) return undefined
+    const next = change(held.value)
+    if (next.isKept === true) return { result: next.result }
+    const written = await $.store.set(key, next.value, { ifVersion: held.version }).catch(() => undefined)
+    if (written === undefined) return undefined
+    if (written.isSet) return { result: next.result }
+  }
+
+  return undefined
+}
+
+/**
+ * The review card's Review: the setup prompt with only its Packs step goes in
+ * the box, to check this project's picks and zones after a reorganization;
+ * once it is there, the mark goes. A draft is never written over.
+ */
+export async function reviewPacks($: EngineInterface): Promise<void> {
+  const outcome = await fillPromptBox($, setupPrompt(lang, ['packs']))
+  if (outcome.kind === 'filled' || outcome.kind === 'sent') await clearReview($)
+  const said =
+    outcome.kind === 'filled'
+      ? t('review.filled')
+      : outcome.kind === 'sent'
+        ? t('review.sent')
+        : outcome.kind === 'draft'
+          ? t('review.draft')
+          : outcome.kind === 'unanswered'
+            ? t('review.unanswered')
+            : t('review.failed', { reason: outcome.reason })
+  $.ui.toast(said, { timeoutMs: 6000 })
+}
+
+/** The review card's Not now: the mark goes, nothing is filled. */
+export async function dismissReview($: EngineInterface): Promise<void> {
+  await clearReview($)
+}
+
+/** A change to every project's picks, by compare-and-set, queued with this window's pick changes; what it answered, or undefined when the store failed. */
+function changePickBook<T extends { book: Record<string, ArmedEntry>; projects: string[] }>($: EngineInterface, change: (book: Record<string, ArmedEntry>) => T): Promise<T | undefined> {
+  const done = pickQueue.then(async () => {
+    const written = await casStore($, ARMED_KEY, value => {
+      const changed = change(armedBookFrom(value))
+
+      return changed.projects.length === 0 ? { result: changed, isKept: true } : { value: changed.book, result: changed }
+    })
+    if (written === undefined) return undefined
+    const here = await read($, project)
+    const mine = written.result.book[here]
+    if (written.result.projects.includes(here)) await showPicks($, { skills: mine?.skills ?? [], packs: mine?.packs ?? [] })
+
+    return written.result
+  })
+  pickQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
+}
+
+/** A change to every project's zones, by compare-and-set, queued with this window's zone changes; what it answered, or undefined when the store failed. */
+function changeZoneBook<T extends { book: ZoneBook; projects: string[] }>($: EngineInterface, change: (book: ZoneBook) => T): Promise<T | undefined> {
+  const done = zoneQueue.then(async () => {
+    const written = await casStore($, ZONES_KEY, value => {
+      const changed = change(zoneBookFrom(value))
+
+      return changed.projects.length === 0 ? { result: changed, isKept: true } : { value: changed.book, result: changed }
+    })
+    if (written === undefined) return undefined
+    const here = await read($, project)
+    if (written.result.projects.includes(here)) await update($, zones, () => written.result.book[here] ?? NO_ZONES)
+
+    return written.result
+  })
+  zoneQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
 }
 
 /**
@@ -991,22 +1518,91 @@ export async function checkReviewSize($: EngineInterface, id: string, diff: Revi
   await update($, team, t => ({ ...t, agents: t.agents.map(a => (a.id === id && a.warn === undefined ? { ...a, warn } : a)) }))
 }
 
-/** Keeps this project's picks in the store, for its next sessions; nothing before the session knows its project. */
-export async function saveArmed($: EngineInterface): Promise<void> {
+/** One project's picks: the loose skills and the pack ids. */
+type Picks = { skills: string[]; packs: string[] }
+
+/**
+ * Changes this project's picks and keeps them in the store, for its next
+ * sessions. The change applies over what the store holds for the project now,
+ * not over this session's copy: another window in the same project, or a
+ * split's carry, may have changed it meanwhile, and that is kept. A store that
+ * cannot be read or written leaves the picks as they were and says so; before
+ * the session knows its project, nothing is stored.
+ */
+export function changePicks($: EngineInterface, change: (picks: Picks) => Picks): Promise<void> {
+  const done = pickQueue.then(() => applyPicks($, change))
+  pickQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
+}
+
+async function applyPicks($: EngineInterface, change: (picks: Picks) => Picks): Promise<void> {
   const where = await read($, project)
-  if (where === '') return
-  const entry = { skills: await read($, armed), packs: await read($, armedPacks), at: await $.clock.now() }
-  // A read that fails would turn every other project's picks into nothing: then nothing is written.
-  const book = await $.store.get(ARMED_KEY).then(armedBookFrom, () => undefined)
-  if (book === undefined) return
-  await $.store.set(ARMED_KEY, withArmed(book, where, entry))
+  const mine = { skills: await read($, armed), packs: await read($, armedPacks) }
+  if (where === '') {
+    await showPicks($, change(mine))
+
+    return
+  }
+  const at = await $.clock.now()
+  const written = await casStore($, ARMED_KEY, value => {
+    const book = armedBookFrom(value)
+    const base = { skills: book[where]?.skills ?? [], packs: book[where]?.packs ?? [] }
+    const next = change(base)
+
+    return JSON.stringify(next) === JSON.stringify(base) ? { result: next, isKept: true } : { value: withArmed(book, where, { ...next, at }), result: next }
+  })
+  if (written === undefined) {
+    // Not kept: the pane says so and shows the picks as they were, so no prompt goes out with a pick nobody saved.
+    $.ui.toast(t('picks.unsaved'), { timeoutMs: 6000 })
+    await showPicks($, mine)
+
+    return
+  }
+  await showPicks($, written.result)
+}
+
+/** The session's copy of the picks: those its slots and packs hold, as the pane draws and the prompts offer them. */
+async function showPicks($: EngineInterface, picks: Picks): Promise<void> {
+  const heldSkills = await read($, slots)
+  const heldPacks = (await read($, packs)).flatMap(p => (p === null ? [] : [p.id]))
+  await update($, armed, () => picks.skills.filter(n => heldSkills.includes(n)))
+  await update($, armedPacks, () => picks.packs.filter(id => heldPacks.includes(id)))
+}
+
+/**
+ * Reads the packs and this project's picks again from the store, before a
+ * prompt: another window may have changed them (a split carried a pick here).
+ * A store that cannot be read leaves the session's copies.
+ */
+export function refreshPicks($: EngineInterface): Promise<void> {
+  // After this window's own pack and pick changes, so a press made just before Enter is not drawn over.
+  const picksBefore = pickQueue
+  const done = packQueue.then(() => picksBefore).then(async () => {
+    const where = await read($, project)
+    if (where === '') return
+    await takeShelf($)
+    const book = await $.store.get(ARMED_KEY).then(armedBookFrom, () => undefined)
+    if (book !== undefined) await showPicks($, { skills: book[where]?.skills ?? [], packs: book[where]?.packs ?? [] })
+  })
+  pickQueue = done.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return done.catch(() => undefined)
 }
 
 /** Enters or leaves edit mode, where a press on a slot opens its picker; leaving closes any picker. */
 export async function toggleSkillEdit($: EngineInterface): Promise<void> {
   const isEditing = (await read($, expanded)).includes(SKILLS_EDIT)
   if (isEditing) await update($, picker, () => null)
-  await update($, expanded, list => (isEditing ? list.filter(one => one !== SKILLS_EDIT) : [...list, SKILLS_EDIT]))
+  // Leaving edit mode drops a rename field left open and an ungrouping waiting for its second press.
+  const isGroupEdit = (one: string): boolean => isGroupHalfWay(one) || one.startsWith(groupNewField(''))
+  await update($, expanded, list => (isEditing ? list.filter(one => one !== SKILLS_EDIT && !isGroupEdit(one)) : [...list, SKILLS_EDIT]))
 }
 
 /**
@@ -1798,16 +2394,21 @@ export async function submitCompact($: EngineInterface, typed: string): Promise<
  * HOME is not set either. Undefined when none is set.
  */
 export async function configDir($: EngineInterface): Promise<string | undefined> {
-  const plain = (dir: string): string => dir.replace(/[\\/]+$/, '')
   const config = (await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined))?.trim()
-  if (config !== undefined && config !== '') return plain(config)
+  if (config !== undefined && config !== '') return config.replace(/[\\/]+$/, '')
+  const home = await homeDir($)
+
+  return home === undefined ? undefined : `${home}/.claude`
+}
+
+/** The person's home folder, as configDir says; undefined when the environment names none. */
+async function homeDir($: EngineInterface): Promise<string | undefined> {
   const isWindows = (await $.env.get('OS').catch(() => undefined)) === 'Windows_NT'
   const profile = (await $.env.get('USERPROFILE').catch(() => undefined))?.trim() ?? ''
   const home = (await $.env.get('HOME').catch(() => undefined))?.trim() ?? ''
   const base = (isWindows ? profile : '') || home || profile
-  if (base === '') return undefined
 
-  return `${plain(base)}/.claude`
+  return base === '' ? undefined : base.replace(/[\\/]+$/, '')
 }
 
 /** Where the global CLAUDE.md is: in the config folder. */
@@ -2069,7 +2670,121 @@ export async function changeRules($: EngineInterface, mode: 'install' | 'remove'
   }
 }
 
+/** The text of the rules block in the global CLAUDE.md now; undefined without one, or when the file cannot be read. */
+async function rulesNow($: EngineInterface): Promise<string | undefined> {
+  const path = await claudeMdPath($)
+
+  return path === undefined ? undefined : rulesInside(await $.fs.read(path).catch(() => undefined))
+}
+
+/** Keeps this version's rules as seen, so their card does not come back. */
+async function markRulesSeen($: EngineInterface): Promise<void> {
+  const mark = textHash(RULES_TEXT)
+  await casStore($, RULES_SEEN_KEY, value => {
+    const seen = rulesSeenFrom(value)
+
+    return seen.includes(mark) ? { result: undefined, isKept: true } : { value: withRulesSeen(seen, mark), result: undefined }
+  })
+}
+
+/**
+ * Looks at the global CLAUDE.md and offers this version's team rules when its
+ * block holds older ones, or the person's own edits: once per text of the
+ * rules, kept in the store. Rules seen up to date count as answered, so edits
+ * made on them later raise nothing. A file that cannot be read offers nothing,
+ * and a store that cannot be read raises no card it had not raised before.
+ */
+export async function checkRules($: EngineInterface): Promise<void> {
+  const inside = await rulesNow($)
+  if (rulesStanding(inside) === 'current') await markRulesSeen($)
+  const seen = await rulesSeen($)
+  const offer = rulesOfferOf(inside, seen ?? [])
+  if (offer !== null && seen === undefined) return
+  await update($, rulesOffer, () => (seen?.includes(textHash(RULES_TEXT)) === true ? null : offer))
+}
+
+/** The rules the store keeps as seen; undefined when it cannot be read. */
+function rulesSeen($: EngineInterface): Promise<string[] | undefined> {
+  return $.store.get(RULES_SEEN_KEY).then(rulesSeenFrom, () => undefined)
+}
+
+/**
+ * The card's press: puts the new rules in, as `/agent-team rules` does, and
+ * says what happened in a toast. The file and the store are read again first:
+ * a block that no longer earns the card shown only changes the card, so a
+ * press never replaces edits it did not name, nor the rules a later version
+ * put in meanwhile. Not now pressed in another window does not stop it.
+ */
+export async function pressUpdateRules($: EngineInterface): Promise<void> {
+  const shown = await read($, rulesOffer)
+  if (shown === null) return
+  const inside = await rulesNow($)
+  const seen = await rulesSeen($)
+  const offer = rulesOfferOf(inside, seen ?? [])
+  // Unread, the store may know that text as a later version's: edits are not replaced on a guess, and the card stays.
+  const isUnsure = offer === 'edited' && seen === undefined
+  if (offer !== shown || isUnsure) {
+    $.ui.toast(t('rulesCard.changed'), { timeoutMs: 10_000 })
+    if (!isUnsure) await update($, rulesOffer, () => offer)
+
+    return
+  }
+  $.ui.toast(await changeRules($, 'install'), { timeoutMs: 10_000 })
+  await checkRules($)
+}
+
+/** The card's Not now: nothing is written in CLAUDE.md, and the card waits for the next change of the rules. */
+export async function dismissRules($: EngineInterface): Promise<void> {
+  await update($, rulesOffer, () => null)
+  await quietly(markRulesSeen($))
+}
+
 // ------------------------------------------------------------- the update notice
+
+/** The version running here, from the plugin's own manifest; undefined when it cannot be read. */
+function ownVersion($: EngineInterface): Promise<string | undefined> {
+  return $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(manifestVersion, () => undefined)
+}
+
+// The version this code is and when it was loaded. A module variable: a /clear starts a session in the same process and
+// keeps it, a reload, which loads the new code, starts it over. Read once: an update may remove or change the folder since.
+let loaded: { version: string; at: number } | undefined
+
+/** At a session's start: keeps its version in the store when none newer is there, for the windows open on an older one. */
+export async function noteVersion($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  const own = loaded?.version ?? (await ownVersion($))
+  if (own === undefined) return
+  loaded ??= { version: own, at }
+  await casStore($, RUNNING_KEY, value => {
+    const held = runningFrom(value)
+
+    return held !== undefined && isNewer(held.version, own) ? { result: undefined, isKept: true } : { value: { version: own, at }, result: undefined }
+  })
+  await checkVersion($)
+}
+
+/**
+ * Whether another window started on a newer version since this one's code was
+ * loaded: then what it saves may not reach this one, and the strip says so,
+ * with one toast. A newer one that ran before (the person went back to this
+ * version) says nothing.
+ */
+export async function checkVersion($: EngineInterface): Promise<void> {
+  const stored = await $.store.get(RUNNING_KEY).then(
+    value => ({ value }),
+    () => undefined,
+  )
+  // Unread, nothing is known: the notice stays as it was.
+  if (stored === undefined) return
+  const held = runningFrom(stored.value)
+  const found =
+    held !== undefined && loaded !== undefined && held.at > loaded.at && isNewer(held.version, loaded.version) ? { version: held.version, own: loaded.version } : null
+  const was = await read($, newerWindow)
+  if (found?.version === was?.version) return
+  await update($, newerWindow, () => found)
+  if (found !== null) $.ui.toast(t('window.newer', found), { timeoutMs: 10_000 })
+}
 
 /** Asks GitHub for the kit's latest release; undefined when it cannot be had. */
 async function latestRelease($: EngineInterface): Promise<{ version: string; url: string } | undefined> {
@@ -2099,7 +2814,7 @@ export async function checkForUpdate($: EngineInterface, isEnabled: boolean): Pr
   // The person asked for no non-essential traffic: this is one, so GitHub is not asked, whatever the variable holds.
   const noTraffic = await $.env.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC').catch(() => undefined)
   const isQuiet = noTraffic !== undefined && noTraffic !== ''
-  const own = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(manifestVersion, () => undefined)
+  const own = await ownVersion($)
   if (own === undefined) return
   const at = await $.clock.now()
   let record = await $.store.get(UPDATE_KEY).then(recordFrom, () => ({ at: 0 }) as UpdateRecord)
@@ -2183,7 +2898,7 @@ export async function updateNow($: EngineInterface): Promise<UpdateOutcome> {
   isUpdatingNow = true
   await quietly(update($, updating, () => true))
   try {
-    const own = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(manifestVersion, () => undefined)
+    const own = await ownVersion($)
     const latest = await latestRelease($)
     if (latest === undefined) return said(t('update.now.noAnswer'))
     const at = await $.clock.now()
@@ -2263,16 +2978,21 @@ function entriesOf($: EngineInterface, path: string) {
   return $.fs.list(path).catch(() => [])
 }
 
-/** The skills a plugin's files hold: each `skills/<folder>/SKILL.md`, by its frontmatter name, else the folder's. */
-async function skillsOnDisk($: EngineInterface, path: string): Promise<string[]> {
+/** The skills a plugin's files hold: each `skills/<folder>/SKILL.md`, by its frontmatter name, else the folder's, with its description. */
+async function skillsOnDisk($: EngineInterface, path: string): Promise<{ skills: string[]; about: Record<string, string> }> {
   const folders = (await entriesOf($, `${path}/skills`)).filter(entry => entry.kind === 'dir')
-  const names: string[] = []
+  const skills: string[] = []
+  const about: Record<string, string> = {}
   for (const folder of folders) {
     const text = await $.fs.read(`${path}/skills/${folder.name}/SKILL.md`).catch(() => undefined)
-    if (text !== undefined) names.push(skillNameOf(text) ?? folder.name)
+    if (text === undefined) continue
+    const name = skillNameOf(text) ?? folder.name
+    skills.push(name)
+    const said = skillDescriptionOf(text)
+    if (said !== '') about[name] = said
   }
 
-  return names
+  return { skills, about }
 }
 
 /** The plugins synced from the person's account: one folder per plugin in each bucket, named in its manifest, `name@synced`. */
@@ -2308,8 +3028,8 @@ export async function readPlugins($: EngineInterface): Promise<void> {
     () => [],
   )
   const all = [...listed, ...(await syncedPlugins($, config)).filter(p => !listed.some(l => l.id === p.id))]
-  const withSkills: (InstalledPlugin & { skills: string[] })[] = []
-  for (const plugin of all) withSkills.push({ ...plugin, skills: await skillsOnDisk($, plugin.path) })
+  const withSkills: (InstalledPlugin & { skills: string[]; about: Record<string, string> })[] = []
+  for (const plugin of all) withSkills.push({ ...plugin, ...(await skillsOnDisk($, plugin.path)) })
   const layers: unknown[] = []
   for (const source of ['user', 'project', 'local'] as const) layers.push(await $.settings.read({ source }).catch(() => ({})))
   // skillOverrides as the engine merged it over every source (flag and policy included).
@@ -2508,6 +3228,29 @@ export async function proposeSkillsTable($: EngineInterface, press?: UiPressArgu
             ? t('table.unanswered')
             : t('table.failed', { reason: outcome.reason })
   $.ui.toast(said, { timeoutMs: 6000 })
+}
+
+/**
+ * "Organize packs" (and `/agent-team packs`): the organizer prompt goes in the
+ * box, in the pane's language, to read and send with Enter; a draft is never
+ * written over. What happened is said in a toast, and returned for the command.
+ */
+export async function organizePacks($: EngineInterface, press?: UiPressArgument): Promise<string> {
+  void press
+  const outcome = await fillPromptBox($, organizePrompt(lang))
+  const said =
+    outcome.kind === 'filled'
+      ? t('organize.filled')
+      : outcome.kind === 'sent'
+        ? t('organize.sent')
+        : outcome.kind === 'draft'
+          ? t('organize.draft')
+          : outcome.kind === 'unanswered'
+            ? t('organize.unanswered')
+            : t('organize.failed', { reason: outcome.reason })
+  $.ui.toast(said, { timeoutMs: 6000 })
+
+  return said
 }
 
 /** SHA-256 of a text, in hex. */
@@ -2718,11 +3461,21 @@ async function recordSetup($: EngineInterface, change: (record: SetupRecord | un
   const main = await setupFolderOf($, root)
   const key = projectKeyOf(main)
   const isWorktree = key !== projectKeyOf(root)
-  const book = await $.store.get(SETUP_KEY).then(setupBookFrom, () => ({}) as Record<string, SetupRecord>)
-  const kept = book[key]?.fingerprint ?? ''
-  const fingerprint = !isWorktree ? own : kept !== '' ? kept : await projectFingerprint($, main)
-  const record = change(book[key], fingerprint, at)
-  await quietly($.store.set(SETUP_KEY, { ...book, [key]: record }))
+  const mains = isWorktree ? await projectFingerprint($, main) : own
+  const changed = (book: Record<string, SetupRecord>): { record: SetupRecord; fingerprint: string } => {
+    const kept = book[key]?.fingerprint ?? ''
+    const fingerprint = isWorktree && kept !== '' ? kept : mains
+
+    return { record: change(book[key], fingerprint, at), fingerprint }
+  }
+  // By compare-and-set: a read that fails writes nothing over the other projects' setups, and this session keeps its own.
+  const written = await casStore($, SETUP_KEY, value => {
+    const book = setupBookFrom(value)
+    const result = changed(book)
+
+    return { value: { ...book, [key]: result.record }, result }
+  })
+  const { record, fingerprint } = written?.result ?? changed({})
   await update($, setupSteps, () => stepsOf(record))
   // A folder that is not a project stays outside, whatever its record says.
   if ((await read($, setup)).kind === 'outside') return { kind: 'outside' }
@@ -2915,15 +3668,30 @@ export async function dismissSetup($: EngineInterface): Promise<void> {
 /**
  * What a new conversation (a start, a /clear, a compaction) tells the main
  * session: the team rules in full when the person's CLAUDE.md lacks them, the
- * effort of each role the person moved, and the rule on rerunning tests.
+ * choice for each role the person moved, and the rule on rerunning tests.
  */
 export async function leadContext($: EngineInterface): Promise<string> {
   const path = await claudeMdPath($)
   const text = path === undefined ? undefined : await $.fs.read(path).catch(() => undefined)
   // Only a block the person slimmed asks the plugin for the rules: no block, `rules off` or an older or edited one get none.
-  const lines = [...(hasSlimRules(text) ? [RULES_TEXT, ''] : []), ...effortLines(await read($, models)), TESTS_RULE]
+  const lines = [...(hasSlimRules(text) ? [RULES_TEXT, ''] : []), ...choiceLines(await read($, models)), TESTS_RULE]
 
   return lines.join('\n')
+}
+
+/**
+ * The folder an agent works in when it is not the session's: the one its call
+ * named (`asked`), or the one the engine gave it (a worktree of its own).
+ * Undefined for an agent that shares the session's, or one not listed.
+ * `isNested`: another agent started it, not Claude.
+ */
+export async function ownFolderOf($: EngineInterface, id: string, asked: string | undefined, isNested: boolean): Promise<string | undefined> {
+  if (asked !== undefined) return asked
+  // In a hook an agent caused, `cwd` may answer that agent's own folder: the session's root stands for it.
+  const [list, here] = await Promise.all([$.agent.list(), isNested ? $.session.root() : $.session.cwd()])
+  const own = list.find(a => a.id === id)?.cwd
+
+  return own === undefined || projectKeyOf(own) === projectKeyOf(here) ? undefined : own
 }
 
 /**

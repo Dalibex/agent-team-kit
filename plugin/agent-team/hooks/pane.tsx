@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, RenderChildren, RenderInput } from 'claude-code'
-import type { SlotPicker, StatItem, TeamModel } from '../types'
+import type { Pack, SlotPicker, StatItem, TeamModel } from '../types'
 import { reviewText } from './github'
 import { jobTitle } from './jobs'
 import { t, tn } from './i18n'
@@ -17,7 +17,7 @@ import { gaugesOf, overReadTitle, slotsOf, teamDrawing } from './drawing'
 import type { Leaf } from './drawing'
 import { ASK, BRAND, branding, clockText, titlePlate, COMPACT_AT, CONTEXT_COLOR, DEFAULT_BRANCHES, GIT_COLOR, JOB_MARK, JOB_METER, LEVEL_COLOR, LOOK, meterCols, MOTION_OFF, MOTION_ON, REST_NEVER, REST_ON, roleName, NOTIFY_OFF, NOTIFY_ON, seconds, SOUND_OFF, SOUND_ON, SKILL_COLOR, SPINNER, STATUS_MARK, statusText, tokenLine, TRACK, USAGE_COLOR, WARN } from './look'
 import { NO_CHECKS, SETUP_STEPS } from './state'
-import { NO_PACK_DELETES, NO_ZONES, savingsOf, timelineOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
+import { NO_PACK_DELETES, NO_ZONES, savingsOf, savingsTexts, agentCost, isOverCost, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, isHiddenSkill, offPluginOf, ciMark, DEFAULT_MODELS, EMPTY, familyOf, isCostlier, isDefaultChoice, TEAM_EFFORTS, TEAM_MODELS, TEAM_ROLES, FIRST_TAB, spendParts, NO_PACKS, PACK_NAME_MAX, packDeleteAsk, PACKS_VIEW, freshOf, GIT_SHAPE, groupLabel, groupOf, isAsking, isOverReading, jobRowsOf, NO_CHOICES, NO_GROUP, NO_IDS, NO_PICKER, NO_SLOTS, NO_UPDATE, PACK_PAGE, PACK_SIZE, PICK_PAGE, ROUNDS_LIMIT, runMark, sessionTokensOf, SHOWN_ROWS, SKILLS_EDIT, slotLabel, TABS, TEAM_SHAPE, USAGE_SHAPE } from './state'
 import type { CardId, Picture } from './state'
 import { NO_USAGE } from './usage'
 import { NO_GIT } from './github'
@@ -28,6 +28,14 @@ import { FIRST_SUB_TABS, agentCacheShare, costCauseOf, lastRoundCost, usdText, P
 import { NO_LOCAL } from './state'
 import { isOwnPlugin } from './state'
 import { DEFAULT_REST_MIN, restMsOf } from './state'
+import { NO_PACK_GROUPS, packGroupFold, packShelves } from './state'
+import type { PackShelf } from './state'
+import { NO_RULES_OFFER } from './rules'
+import { NO_NEWER_WINDOW } from './state'
+import { isNewer } from './update'
+import { toggleGroupFold, toggleGroupPicks } from './actions'
+import { dismissReview, organizePacks, reviewPacks } from './actions'
+import { dismissRules, groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, pressUpdateRules, reloadPlugins, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
 import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
@@ -43,12 +51,14 @@ const roleRows = atom({ plugin: 'agent-team', key: 'roleRows' } as const, NO_ROL
 const armed = atom({ plugin: 'agent-team', key: 'armed' } as const, NO_IDS)
 const armedPacks = atom({ plugin: 'agent-team', key: 'armedPacks' } as const, NO_IDS)
 const packs = atom({ plugin: 'agent-team', key: 'packs' } as const, NO_PACKS)
+const packGroups = atom({ plugin: 'agent-team', key: 'packGroups' } as const, NO_PACK_GROUPS)
 const zones = atom({ plugin: 'agent-team', key: 'zones' } as const, NO_ZONES)
 const skillView = atom({ plugin: 'agent-team', key: 'skillView' } as const, PACKS_VIEW)
 const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, true)
 const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOICES)
 const picker = atom({ plugin: 'agent-team', key: 'picker' } as const, NO_PICKER)
 const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_UPDATE)
+const newerWindow = atom({ plugin: 'agent-team', key: 'newerWindow' } as const, NO_NEWER_WINDOW)
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
 const compact = atom({ plugin: 'agent-team', key: 'compact' } as const, NO_COMPACT)
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
@@ -67,6 +77,8 @@ const localPluginErrors = atom({ plugin: 'agent-team', key: 'localPluginErrors' 
 const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as const, NO_PACK_DELETES)
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
+const packReview = atom({ plugin: 'agent-team', key: 'packReview' } as const, NO_IDS)
+const rulesOffer = atom({ plugin: 'agent-team', key: 'rulesOffer' } as const, NO_RULES_OFFER)
 const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
 const projectLocal = atom({ plugin: 'agent-team', key: 'projectLocal' } as const, NO_LOCAL)
@@ -85,7 +97,6 @@ const EFFORT_COLS = 10
 /** The `expanded` ids of the folding sections: an id means unfolded, but for the one open by default (the team's settings) it means folded. */
 const FOLD_CONFIG = 'fold-config'
 const FOLD_ACTIONS = 'fold-actions'
-const FOLD_LANES = 'fold-lanes'
 /** The `expanded` id of the Project Summary's packs: an id means unfolded. */
 const FOLD_PROJECT_PACKS = 'fold-project-packs'
 /** The `expanded` id of the Project Summary's "This project": an id means unfolded. */
@@ -100,8 +111,6 @@ const FOLD_USAGE = {
   roles: 'fold-usage-roles',
   measure: 'fold-usage-measure',
 } as const
-/** The timeline's label column: the longest role name. */
-const LANE_LABEL_COLS = 12
 /** The `expanded` id of a Project file's line: unfolded, it shows the file's link and plain path. */
 const fileFold = (path: string): string => `file-${path}`
 
@@ -111,7 +120,7 @@ const fileFold = (path: string): string => `file-${path}`
  * while something works.
  */
 export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isAutoCompact = true) {
-  const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
+  const { Box, Text, Button, Link, Input, Select } = $.ui.resolve(e)
   // The surfaces that draw images (all but the terminal) get the cards' pixel titles.
   const SvgImage = e.surface === 'terminal' ? undefined : ($.ui.resolve(e) as Elements['desktop']).Svg
   const squad = await read($, team)
@@ -125,6 +134,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const pluginErrors = await read($, localPluginErrors)
   const setupState = await read($, setup)
   const isSetupOffered = await read($, setupCard)
+  const reviewNames = await read($, packReview)
+  const rulesCard = await read($, rulesOffer)
   const stepsAt = await read($, setupStepsAt)
   const stepsChosen = await read($, setupSteps)
   // A fill not sent yet: the step list offers Fill again rather than Fill.
@@ -145,11 +156,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const packIds = await read($, armedPacks)
   const packsPicked = packIds.length
   const packList = await read($, packs)
+  const groupList = await read($, packGroups)
   const packZones = await read($, zones)
   const view = await read($, skillView)
   const isDelegating = await read($, delegation)
   const chosenModels = await read($, models)
-  const newer = await read($, updateNotice)
+  const release = await read($, updateNotice)
+  const elsewhere = await read($, newerWindow)
+  // The release another window already runs is installed: this one only has to load it.
+  const newer = release !== null && elsewhere !== null && !isNewer(release.version, elsewhere.version) ? null : release
   const isUpdating = await read($, updating)
   const isAwaitingReload = isWaitingForReload()
   const isSoundOn = await read($, soundOn)
@@ -175,11 +190,11 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     SKILLS_EDIT,
     FOLD_CONFIG,
     FOLD_ACTIONS,
-    FOLD_LANES,
     ...Object.values(FOLD_USAGE),
     FOLD_PROJECT_PACKS,
     FOLD_PROJECT_LOCAL,
     ...packList.flatMap(p => (p === null ? [] : [packDeleteAsk(p.id)])),
+    ...[...groupList.map(g => g.id), null].map(packGroupFold),
     ...squad.shells.map(sh => sh.id),
     ...squad.jobs.map(j => j.id),
     ...squad.agents.flatMap(a => [a.id, `report-${a.id}`]),
@@ -298,6 +313,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         {!isAwaitingReload && <Text dimColor>{t('update.hint')}</Text>}
       </Box>
     ),
+    // Another window runs a newer version than this one's: what it saves may not reach here until this one loads it.
+    elsewhere === null || newer !== null || isAwaitingReload || isUpdating ? null : (
+      <Box key="chip-window" flexDirection="row" flexWrap="wrap" columnGap={1}>
+        <Text color={WARN} wrap="wrap">{t('window.newer', elsewhere)}</Text>
+        <Button key="window-reload" label={t('window.reload')} onPress={() => reloadPlugins($)} />
+        <Text dimColor wrap="wrap">{t('window.hint')}</Text>
+      </Box>
+    ),
     ...(isTextOnly
       ? [
           ...u.windows.map(w => (
@@ -366,6 +389,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const busy = squad.agents.filter(a => a.status === 'running').length
   const asking = squad.agents.filter(isAsking).length
   const recent = [...squad.agents].reverse().slice(0, SHOWN_ROWS)
+  /** What the "Team actions" header counts, folded or not: the agents working, then all of them; nothing before the first. */
+  const actionsCount = (): string | undefined => {
+    if (squad.agents.length === 0) return undefined
+
+    return busy === 0 ? t('section.actions.all', { all: squad.agents.length }) : t('section.actions.count', { working: busy, all: squad.agents.length })
+  }
 
   /** One line: who, a generic state or the task, then time; what unfolds sits under it. */
   const line = (
@@ -451,16 +480,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     )
 
   /** A folding section: a header that folds it, its arrow and bold title, over its rows; folded unless open by default. */
-  const section = (id: string, title: string, rows: RenderChildren[], isOpenByDefault = false) => {
+  const section = (id: string, title: string, rows: RenderChildren[], isOpenByDefault = false, note?: string) => {
     const isFolded = isOpenByDefault ? open.includes(id) : !open.includes(id)
 
     return (
       <Box key={`${id}-section`} flexDirection="column" rowGap="sm">
-        <Box flexDirection="row">
+        <Box key={`${id}-head`} flexDirection="row" flexWrap="wrap" columnGap={1}>
           <Button key={id} plain label={title} onPress={() => toggle(id)}>
             {isFolded ? '▸ ' : '▾ '}
             <Text bold>{title}</Text>
           </Button>
+          {note !== undefined && (
+            <Text key={`${id}-count`} dimColor>
+              {note}
+            </Text>
+          )}
         </Box>
         {!isFolded && (
           <Box flexDirection="column" rowGap="sm">
@@ -777,47 +811,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
     )
   }
 
-  /** The Team card: its sub-tabs, then everything (settings, actions, timeline) or one role's header and rows. */
-  // The session's shape: Claude's turns and the team's rounds on one time axis, as text (no image to redraw).
-  const lanesSection = () => {
-    const cells = Math.max(10, Math.min(48, e.props.bodyColumns - LANE_LABEL_COLS - 2))
-    const timeline = timelineOf(squad, at, cells)
-    if (timeline === undefined) return null
-
-    return (
-      <Box key="team-lanes" flexDirection="column">
-        {section(FOLD_LANES, t('section.lanes'), [
-          <Text key="lanes-summary" dimColor wrap="wrap">
-            {t('lanes.summary', {
-              from: clockText(timeline.from),
-              span: seconds(timeline.to - timeline.from),
-              parallel: timeline.parallel,
-              runs: timeline.runs,
-            })}
-          </Text>,
-          ...timeline.lanes.map(lane => (
-            <Box key={`lane-${lane.key}`} flexDirection="row">
-              <Box width={LANE_LABEL_COLS} flexShrink={0}>
-                <Text color={LOOK[lane.role].color} wrap="truncate-end">{roleName(lane.role)}</Text>
-              </Box>
-              {/* One glyph in every cell, as the meters draw: lit where the lane ran, dim where it did not, so lanes line up in any font. */}
-              {(lane.cells.match(/█+|·+/gu) ?? []).map((run, i) =>
-                run.startsWith('█') ? (
-                  <Text key={`lane-${lane.key}-${i}`} color={LOOK[lane.role].color}>{TRACK.repeat(run.length)}</Text>
-                ) : (
-                  <Text key={`lane-${lane.key}-${i}`} dimColor>{TRACK.repeat(run.length)}</Text>
-                ),
-              )}
-              <Text key={`lane-${lane.key}-time`} dimColor>{` ${seconds(lane.busyMs)}`}</Text>
-              {lane.isAsking && <Text color={ASK}> ?</Text>}
-            </Box>
-          )),
-          ...(timeline.lanes.some(lane => lane.isAsking) ? [<Text key="lanes-asking" dimColor wrap="wrap">{t('lanes.asking')}</Text>] : []),
-        ])}
-      </Box>
-    )
-  }
-
+  /** The Team card: its sub-tabs, then everything (settings, actions) or one role's header and rows. */
   const teamBody = () => {
     const row = subRow('team', TEAM_SUBS, teamSubLabel)
     const sub = subs.team
@@ -826,8 +820,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
       return [
         row,
         section(FOLD_CONFIG, t('section.config'), configRows(), true),
-        section(FOLD_ACTIONS, t('section.actions'), [mainRow(), ...recent.map(agentRow)]),
-        lanesSection(),
+        section(FOLD_ACTIONS, t('section.actions'), [mainRow(), ...recent.map(agentRow)], false, actionsCount()),
       ]
     }
     if (sub === 'main') return [row, roleHeader(sub), mainRow()]
@@ -1098,19 +1091,121 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   }
 
   /**
+   * A group heading's tools in edit mode, at the row's right edge: up and down
+   * among the groups shown (none at an end), rename, and ungroup, which asks
+   * for a second press and leaves the group's packs under Other.
+   */
+  const groupTools = (id: string, named: readonly string[]): RenderChildren => {
+    const at = named.indexOf(id)
+    const isAsking = open.includes(groupUngroupAsk(id))
+
+    return (
+      <Box key={`group-tools-${id}`} flexDirection="row" flexWrap="wrap" columnGap={1} flexGrow={1} justifyContent="flex-end">
+        {at > 0 && (
+          <Button key={`group-up-${id}`} plain label={t('group.up')} onPress={() => void moveGroupBy($, id, -1)}>
+            ▲
+          </Button>
+        )}
+        {at >= 0 && at < named.length - 1 && (
+          <Button key={`group-down-${id}`} plain label={t('group.down')} onPress={() => void moveGroupBy($, id, 1)}>
+            ▼
+          </Button>
+        )}
+        <Button key={`group-rename-${id}`} plain label={t('group.rename')} onPress={() => void toggleGroupRename($, id)}>
+          ✎
+        </Button>
+        <Button
+          key={`group-ungroup-${id}`}
+          {...(isAsking ? {} : { plain: true as const, dimColor: true })}
+          label={isAsking ? t('group.confirmUngroup') : t('group.ungroup')}
+          onPress={() => void ungroup($, id)}
+        />
+      </Box>
+    )
+  }
+
+  /**
+   * The packs under their group headings, Other last with one ＋ for a new pack.
+   * A heading folds its packs (kept across sessions) and, but in edit mode,
+   * its box picks them all, or unpicks them all once all are picked; it shows
+   * ☑ all, ☐ none, ⊟ some. Keys 1 to 9 press the first nine packs shown.
+   */
+  const groupedPacks = (
+    shelves: PackShelf[],
+    emptyCell: (i: number) => Cell,
+    packCell: (pack: Pack, i: number, hotkey: { hotkey?: string }) => Cell,
+  ): RenderChildren[] => {
+    const empties = packList.flatMap((pack, i) => (pack === null ? [i] : []))
+    const shown = shelves.some(shelf => shelf.group === null) || empties.length === 0 ? shelves : [...shelves, { group: null, packs: [] }]
+    let keyed = 0
+    // In edit mode a group's heading orders, renames and ungroups it; the order counts among the groups shown.
+    const named = shown.flatMap(one => (one.group === null ? [] : [one.group.id]))
+
+    return shown.map(({ group, packs: held }) => {
+      const id = group?.id ?? 'other'
+      const fold = packGroupFold(group?.id ?? null)
+      const isFolded = open.includes(fold)
+      const title = group?.name ?? t('packs.other')
+      const ids = held.map(one => one.pack.id)
+      const pickedHere = ids.filter(one => packIds.includes(one)).length
+      const cells = isFolded
+        ? []
+        : [
+            ...held.map(({ pack, slot }) => {
+              keyed += 1
+
+              return packCell(pack, slot, keyed <= 9 ? { hotkey: String(keyed) } : {})
+            }),
+            ...(group === null ? empties.slice(0, 1).map(emptyCell) : []),
+          ]
+
+      return (
+        <Box key={`pack-shelf-${id}`} flexDirection="column" rowGap="xs">
+          <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap="xs">
+            {!isEditingSkills && ids.length > 0 && (
+              <Button
+                key={`pack-group-pick-${id}`}
+                plain
+                label={pickedHere === 0 ? '☐' : pickedHere === ids.length ? '☑' : '⊟'}
+                onPress={() => void toggleGroupPicks($, ids)}
+              />
+            )}
+            <Button key={`pack-group-fold-${id}`} plain label={title} onPress={() => void toggleGroupFold($, fold)}>
+              {isFolded ? '▸ ' : '▾ '}
+              <Text bold>{title}</Text>
+            </Button>
+            {isEditingSkills && group !== null && groupTools(group.id, named)}
+          </Box>
+          {isEditingSkills && group !== null && open.includes(groupRenameField(group.id)) && (
+            <Box>
+              <Input
+                key={`group-name-${group.id}`}
+                label={t('group.nameLabel')}
+                placeholder={t('pack.groupNamePlaceholder', { max: PACK_NAME_MAX })}
+                value={group.name}
+                submitLabel={t('group.save')}
+                autoFocus
+                onSubmit={typed => void renameGroup($, group.id, typed)}
+              />
+            </Box>
+          )}
+          {!isFolded && grid(`packs-${id}`, cells, '50%')}
+        </Box>
+      )
+    })
+  }
+
+  /**
    * The pack slots, two to a row. A press picks or unpicks a pack; an empty
    * slot makes a new pack and opens it, and in edit mode a press opens the
    * pack to rename it or change its skills. Keys 1 to 9 press the first nine.
    */
   const packsBody = (): RenderChildren[] => {
-    const cells = packList.map((pack, i): Cell => {
-      const hotkey = i < 9 ? { hotkey: String(i + 1) } : {}
-      // An empty slot takes no key: a stray digit must not make a pack.
-      if (pack === null) {
-        return {
-          cell: <Button key={`pack-btn-${i}`} plain dimColor label="＋" onPress={() => void createPack($, i)} />,
-        }
-      }
+    // An empty slot takes no key: a stray digit must not make a pack.
+    const emptyCell = (i: number): Cell => ({
+      cell: <Button key={`pack-btn-${i}`} plain dimColor label="＋" onPress={() => void createPack($, i)} />,
+    })
+    const packCell = (pack: Pack, i: number, hotkey: { hotkey?: string }): Cell => {
       const name = pack.name === '' ? t('pack.unnamed') : pack.name
       const held = pack.skills
       const missing = held.filter(isMissing).length
@@ -1147,11 +1242,23 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
 
       // Its zone in this project and its about are not drawn here: the Project tab's Summary lists the zones.
       return { cell: button, ...tip }
-    })
+    }
     const filledPacks = packList.filter(one => one !== null).length
+    const shelves = packShelves(packList, groupList)
+    // With no group at all, the packs in their slots, keys by slot; one ＋, in the first free slot, makes the next.
+    const firstFree = packList.indexOf(null)
+    const body = !shelves.some(shelf => shelf.group !== null)
+      ? [
+          grid(
+            'packs',
+            packList.flatMap((pack, i) => (pack === null ? (i === firstFree ? [emptyCell(i)] : []) : [packCell(pack, i, i < 9 ? { hotkey: String(i + 1) } : {})])),
+            '50%',
+          ),
+        ]
+      : groupedPacks(shelves, emptyCell, packCell)
 
     return [
-      grid('packs', cells, '50%'),
+      ...body,
       <Box key="packs-foot" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap="xs">
         <Box flexGrow={1} flexShrink={1}>
           <Text dimColor wrap="truncate-end">
@@ -1164,6 +1271,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
                   : t('packs.hintPick')}
           </Text>
         </Box>
+        {isEditingSkills && filledPacks > 0 && <Button key="packs-organize" label={t('packs.organize')} onPress={press => void organizePacks($, press)} />}
         <Button
           key="skills-edit"
           label={isEditingSkills ? t('back') : t('edit')}
@@ -1232,6 +1340,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           />
         </Box>
       </Box>,
+      packPlace(pack),
       grid('pack-slots', cells, '50%'),
       ...offRows(pack.skills, 'pack'),
       ...(pages > 1
@@ -1258,6 +1367,49 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
         />
       </Box>,
     ]
+  }
+
+  /**
+   * Where an open pack sits: its group, picked from Other, the groups and a
+   * new one (named in a field that then makes it), and its place among its
+   * group's packs, earlier or later, with no button at an end.
+   */
+  const packPlace = (pack: Pack): RenderChildren => {
+    const NEW = '+new'
+    const shelf = packShelves(packList, groupList).find(one => one.packs.some(held => held.pack.id === pack.id))
+    const at = shelf?.packs.findIndex(held => held.pack.id === pack.id) ?? -1
+    const count = shelf?.packs.length ?? 0
+    const isNaming = open.includes(groupNewField(pack.id))
+    const current = groupList.some(g => g.id === pack.groupId) ? (pack.groupId ?? '') : ''
+
+    return (
+      <Box key="pack-place" flexDirection="column" rowGap="xs">
+        <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap="xs" alignItems="center">
+          <Select
+            key="pack-group"
+            label={t('pack.groupLabel')}
+            value={isNaming ? NEW : current}
+            options={[{ value: '', label: t('packs.other') }, ...groupList.map(g => ({ value: g.id, label: g.name })), { value: NEW, label: t('pack.groupNew') }]}
+            onSelect={value => void (value === NEW ? toggleGroupNew($, pack.id, true) : setPackGroup($, pack.id, value))}
+          />
+          {at > 0 && <Button key="pack-earlier" plain label={t('pack.earlier')} onPress={() => void movePackBy($, pack.id, -1)} />}
+          {at >= 0 && at < count - 1 && <Button key="pack-later" plain label={t('pack.later')} onPress={() => void movePackBy($, pack.id, 1)} />}
+        </Box>
+        {isNaming && (
+          <Box>
+            <Input
+              key="pack-group-name"
+              label={t('pack.groupNameLabel')}
+              placeholder={t('pack.groupNamePlaceholder', { max: PACK_NAME_MAX })}
+              value=""
+              submitLabel={t('pack.groupCreate')}
+              autoFocus
+              onSubmit={typed => void (typed.trim() === '' ? toggleGroupNew($, pack.id, false) : setPackGroup($, pack.id, typed))}
+            />
+          </Box>
+        )}
+      </Box>
+    )
   }
 
   /** One row per plugin off here that holds one of `skills`: its id and Enable, two lines so a narrow pane cuts nothing. */
@@ -2299,6 +2451,37 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           </Box>,
         ]
       : []),
+    // After a reorganization made elsewhere: this project's packs to review. The setup card, when it shows, covers it.
+    ...(reviewNames.length > 0 && !(isSetupOffered && isSetupDue)
+      ? [
+          <Box key="review-offer" flexDirection="column" borderStyle="round" borderColor={BRAND[3]} paddingX={1}>
+            <Text bold wrap="wrap">{t('review.card', { packs: reviewNames.join(', ') })}</Text>
+            <Text dimColor wrap="wrap">{t('review.hint')}</Text>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+              <Button key="review-run" variant="primary" label={t('review.button')} onPress={() => void reviewPacks($)} />
+              <Button key="review-later" label={t('setup.notNow')} onPress={() => void dismissReview($)} />
+            </Box>
+          </Box>,
+        ]
+      : []),
+    // After an update: CLAUDE.md still holds the team rules of an earlier version, or ones the person edited.
+    ...(rulesCard === null
+      ? []
+      : [
+          <Box key="rules-offer" flexDirection="column" borderStyle="round" borderColor={rulesCard === 'edited' ? WARN : BRAND[3]} paddingX={1}>
+            <Text bold wrap="wrap">{t(rulesCard === 'edited' ? 'rulesCard.edited' : 'rulesCard.outdated')}</Text>
+            <Text dimColor wrap="wrap">{t(rulesCard === 'edited' ? 'rulesCard.editedHint' : 'rulesCard.hint')}</Text>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+              <Button
+                key="rules-update"
+                variant={rulesCard === 'edited' ? undefined : 'primary'}
+                label={t(rulesCard === 'edited' ? 'rulesCard.replace' : 'rulesCard.button')}
+                onPress={() => void pressUpdateRules($)}
+              />
+              <Button key="rules-later" label={t(rulesCard === 'edited' ? 'rulesCard.keep' : 'setup.notNow')} onPress={() => void dismissRules($)} />
+            </Box>
+          </Box>,
+        ]),
     ...asks.map(ask => (
       <Box key={`enable-ask-${ask.plugin}`} flexDirection="column" borderStyle="round" borderColor={WARN} paddingX={1}>
         <Text bold wrap="wrap">{t('enable.ask', { plugin: ask.plugin, scope: ask.scope })}</Text>

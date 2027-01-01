@@ -3,7 +3,7 @@ import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { DEFAULT_MODELS, MODELS_KEY, MODELS_SHAPE } from '../hooks/state'
-import { PANE, SURFACES, boot, start } from './support'
+import { PANE, SURFACES, boot, finish, spawn, start } from './support'
 
 const stored = (roles: Partial<typeof DEFAULT_MODELS>) => ({ shape: MODELS_SHAPE, roles: { ...DEFAULT_MODELS, ...roles } })
 
@@ -55,6 +55,28 @@ for (const surface of SURFACES) {
     expect(at('fold-actions')).toBeLessThan(at('main-row-x'))
   })
 }
+
+test('the "Acciones del equipo" header counts the agents working and the agents in all, folded or not', async ($, on) => {
+  boot(on)
+  await start($)
+  /** The header's count, matched whole; any count at all when `text` is left out. */
+  const shows = async (text?: string): Promise<boolean> => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const found = await ui.find({ type: 'Text', text: text === undefined ? /^· / : new RegExp(`^${text}$`) })
+    await ui.unmount()
+
+    return found !== undefined
+  }
+  // no agent yet: no count
+  expect(await shows()).toBe(false)
+  await spawn($, 'a1', 'Explore')
+  await spawn($, 'a2', 'agent-team:implementer')
+  expect(await shows('· 2 trabajando · 2')).toBe(true)
+  await finish($, 'a1')
+  expect(await shows('· 1 trabajando · 2')).toBe(true)
+  await finish($, 'a2')
+  expect(await shows('· 2')).toBe(true)
+})
 
 test('the sections are titled in English when the pane is', { options: { language: 'en' } }, async ($, on) => {
   boot(on, { env: { LANG: 'en_US.UTF-8' } })

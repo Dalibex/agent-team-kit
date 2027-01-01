@@ -6,6 +6,144 @@ All notable changes to agent-team-kit. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Pack groups. The Skills tab shows the packs under foldable group headings,
+  "Other" last, and each heading's box picks or unpicks all of its packs for
+  the project. Claude sets them with the pack tool's new `group` and `move`
+  actions, `rename` with a group, and `create` with a group. Packs saved
+  before have no group and show as before.
+- Claude wears the hard hat while a Bash or PowerShell command of its own
+  writes files too (a redirection into a file, `tee`, `sed -i`, `cp`, `mv`,
+  `rm`, `mkdir`, `Set-Content`, `Out-File` and the like), not only with Edit
+  and Write. It is told by the command's text, so quoted text, heredoc bodies
+  (a commit message, a script) and output sent to `/dev/null` or `$null` do
+  not count.
+- The Team actions header counts the agents working and the agents in all
+  ("· 2 working · 9"), so the count shows with the section folded.
+- The reviewer agent reads a `REVIEW.md` at the project root when there is
+  one and reviews against its severities, checks and skips. Style and naming
+  findings are capped at 5 nits. This repository has its own `REVIEW.md`.
+- Pack reorganizing that keeps every project's skills. The pack tool's new
+  `split` action moves skills to another pack, new or existing, and every
+  project that picks the source pack then picks the target too, with the
+  source's zone. A project carried this way shows "Your packs were
+  reorganized" in its next session, with Review, which fills the setup
+  prompt with its Packs step only. `remove` on a pack other projects pick
+  says they lose those skills and points to `split`.
+- A read-only `audit` action in the pack tool: installed skills in no pack,
+  skills in more than one pack, packs over 12 skills, packs without an
+  about, and pack skills not installed, apart from those whose plugin is only
+  off in this project. The setup prompt runs it too.
+- Organize packs, in the Skills tab's edit mode, and `/agent-team packs`
+  put a prompt in the prompt box. With it Claude runs the audit, proposes
+  one plan with packs to create or split and abouts in English and your
+  language, and waits for your OK before applying it with `split`.
+- Pack groups are edited in the pane. An open pack picks its group, or a
+  new one, and moves earlier or later in it; in edit mode a group heading
+  moves up or down, renames in place and ungroups with a second press.
+- After an update, the pane offers the new team rules. When the block in
+  your `CLAUDE.md` holds the rules of an earlier version, a card shows
+  **Update rules**: one press replaces that block and leaves a copy of the
+  file beside it. When the block has your own edits, the card says so and
+  offers to keep them. Nothing is written without a press, and your answer
+  holds until the rules change again.
+- A window still on an older version says so once another window runs a newer
+  one, at its next prompt, with a **Reload plugins** button. It works from
+  this version on: a window on 0.10.5 cannot show it.
+- While measuring, the trial ledger counts `packs.offered` (the picked
+  packs' text sent to Claude) and `packs.editNote` (an edit made before any
+  picked skill was loaded), to judge whether the edit note is still needed.
+
+### Changed
+
+- The model and effort picked for a role in the Team tab are the ones its
+  agent runs on, whatever model Claude names in the call. Before, a model
+  Claude named won, so a role set to Opus could run on Sonnet. A role left on
+  its defaults can still be raised to Opus for one hard task. The team rules,
+  the Agent tool's text and the agents' descriptions say so and no longer name
+  a fixed model; `/agent-team rules` updates the block in your CLAUDE.md.
+- The reviewer, the implementer and the tester load their skills before
+  anything else and in a set order: the ones the brief names, the project's
+  own guide, one per kind of file in the change, and the one for its subject,
+  eight at most. Skills that run a whole job of their own, such as
+  `security-review`, stay with Claude.
+- The pack tool's search shows the skills of a pack found by its name or
+  about, when they match a word themselves, instead of the pack alone. With
+  abouts full of search words, a pack outranked its own skills and hid them.
+  Once one skill of such a pack is shown, its best matching skills are too,
+  five in all. A pack whose name holds a word asked for always shows its
+  three best matches, so "unity" is not buried under packs that share
+  "animation".
+- The team rules close two gaps that led Claude to hand a single change to
+  an implementer: a piece counts as parallel only while another part of the
+  change is built at the same time, and a short context calls for a handover,
+  not a delegated edit. The Models paragraph says an Opus implementer costs
+  what Claude does. The 0.10.5 text is still recognised, so its blocks update
+  without a warning.
+- Up to 48 skill packs, up from 24, in up to 24 groups; the pack tool
+  refuses a 25th group. The Skills tab shows one ＋ for a new pack instead of
+  one per free slot.
+- Packs and their groups live in one store entry, `packShelf`. The first
+  session on this version moves yours there from 0.9.3 or later, with nothing
+  for you to do. A window still on an older version goes on with its own copy
+  and cannot cut or rename the packs of the new ones. What you change in that
+  window after the move stays in its copy. Picks and zones are still shared:
+  deleting a pack there also takes its zones, and its pick in that project,
+  from the new windows. Reload an old window before you edit packs in it.
+- The pack tool's `list` names every pack without its skills, and the
+  plugins that are off here with how many skills each has, about a quarter
+  of the text it was. `list` with `pack` or `group` gives those packs with
+  their skills, and `list` with `plugin` gives an off plugin's skills.
+  `list` with `skills` searches: each word in the skills' names and
+  descriptions, the packs' names and abouts, the installed skills in no pack
+  and the skills of the plugins off here (their description read from each
+  `SKILL.md`). Hits come best first across packs, skills in no pack and off
+  plugins, a skill found by its description with a piece of it. The skills
+  matching the most words come alone when there are five or more of them,
+  else topped up to five with hits missing one word at most; at most 15 are
+  named by their rank, beside the best ones of each pack found by its name,
+  and the last line says where the rest are (a
+  pack by name, no pack, an off plugin, four places at most), so the model
+  can list that pack or plugin. Words under three letters are left out unless
+  every word is that short (`pr` alone still searches). A word in a
+  description counts only where a word starts (`test` finds "testing", not
+  "latest"). The tool asks for each word in English and in the user's
+  language, since pack names and abouts are in the user's.
+
+### Fixed
+
+- A window open in a project no longer writes its own copy of the
+  project's picks over a change another window made: a pick change applies
+  over what the store holds, and each prompt reads the picks again.
+- Two windows that save packs or groups at the same moment both keep their
+  change, and a change to a pack and its group is saved whole or not at all.
+- Two agents that work on the same file in folders of their own, such as a
+  worktree each, no longer get the warning that their edits may clash. Two
+  agents sent at once on the same file, or that reach it from different
+  folders of the project, now do.
+- A `cd` into a subfolder of the project no longer makes the pane treat it
+  as another project with no picks: the project is the nearest folder with
+  a `.git` at or above the session's folder. A subfolder that already has
+  picks, zones, a setup or a handover of its own keeps them when a session
+  starts in it, and a repository in the home folder does not take in the
+  folders below it.
+- Packs or groups that cannot be read or written at that moment are left as
+  they are, and the pane says so, instead of showing a change that was not
+  saved. A project's setup and the loaded skills are no longer written over
+  the other projects' and conversations' when the store cannot be read.
+- A conversation resumed after the app restarts no longer gets the "none of
+  the picked packs' skills loaded" note on its first edit: the skills each
+  conversation loaded are kept by its session id (the last 20) and read back
+  when it is resumed.
+- With measuring on, a session that ends without a turn or any tokens, such
+  as an old session reopened and closed again, no longer writes an empty line
+  to `ledger.jsonl` that skews `/agent-team ledger`.
+
+### Removed
+
+- The Team tab's Timeline section is gone.
+
 ## [0.10.5] - 2026-12-15
 
 ### Changed

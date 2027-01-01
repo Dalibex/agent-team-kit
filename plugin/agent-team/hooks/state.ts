@@ -1,6 +1,6 @@
 // The pane's state (atoms and store keys), its limits and timings, and the pure logic over the team.
 
-import type { AgentRow, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
+import type { AgentRow, PackZones, ZoneBook, ConfigPath, EnableAsk, EnableScope, OffPlugin, PackDeleteAsk, PluginsSeen, SetupState, SetupStep, LoggedMark, AgentStatus, ArmedEntry, ForegroundJob, JobMatch, MainLoop, ModelChoice, Pack, PackGroup, Role, RoleTotal, Savings, ShellTask, SkillChoice, SkillView, SlotPicker, Stats, Team, TeamEffort, TeamModel, TeamModels, TeamRole, TeamRun, Tokens, UpdateNotice } from '../types'
 import type { AutoCompactGuard, HandoverPending, HandoverReason, HandoverRecord, ProjectSub, Proposal, SubTabs, TeamSub } from '../types'
 import type { LoadedSkills, ProjectLocal, RoleModelRow, ScopedPlugin } from '../types'
 import type { BuiltinToolInputs } from 'claude-code'
@@ -43,13 +43,33 @@ export const LONG_MS = 30 * 1000
 /** Kept in `$.store`, which is the user's and not a project's: the skill slots, the same everywhere. */
 export const SLOTS_KEY = 'skillSlots'
 export const SLOT_COUNT = 8
-/** Kept in `$.store`, global like the slots: the packs, each with its own skill slots. */
-export const PACKS_KEY = 'skillPacks2'
-/** Where 0.9.3 and before kept the packs, padded with empty slots: read once to fill PACKS_KEY, never written again. */
-export const OLD_PACKS_KEY = 'skillPacks'
-export const PACK_COUNT = 24
+/**
+ * Kept in `$.store`, global like the slots: the packs and their groups in one
+ * entry, `{ shape, packs, groups }`, so a change to both is saved whole or not
+ * at all.
+ */
+export const SHELF_KEY = 'packShelf'
+/**
+ * The shape this code writes. Any change to what a pack, a group or the entry
+ * holds moves it on, a new optional field too: a version reads back only the
+ * fields it knows, so one still open would write the entry without the new
+ * one. In a later shape it leaves the entry alone (see shelfFrom).
+ */
+export const SHELF_SHAPE = 1
+/** Where versions before SHELF_KEY kept the packs, and 0.9.3 and before, padded with empty slots: read once to fill it, never written again. */
+export const OLD_PACKS_KEYS = ['skillPacks2', 'skillPacks'] as const
+/** Where the builds before SHELF_KEY kept the pack groups: read once, beside the packs, never written again. */
+export const OLD_PACK_GROUPS_KEY = 'packGroups'
+/** Kept in `$.store`, like the sub-tabs: the `expanded` ids of the pack groups folded in the pane. */
+export const PACK_FOLDS_KEY = 'packGroupsFolded'
+export const PACK_COUNT = 48
+/** Most pack groups kept; a new group past it is refused. */
+export const PACK_GROUP_COUNT = 24
 /** Most skills a pack keeps; its list is kept compact, with no empty slots. */
 export const PACK_SIZE = 99
+/** A pack the audit calls big past this many skills: small packs on one theme are the ones a search and a pick get right. */
+export const PACK_AUDIT_MAX = 12
+
 /** Skill slots an open pack shows per page. */
 export const PACK_PAGE = 20
 /** Longest pack name kept; the pixel-free button shows it whole up to this. */
@@ -81,9 +101,13 @@ export const GIT_SHAPE = 'git-2'
 export const NO_IDS: string[] = []
 export const NO_SLOTS: (string | null)[] = Array.from({ length: SLOT_COUNT }, () => null)
 export const NO_PACKS: (Pack | null)[] = Array.from({ length: PACK_COUNT }, () => null)
+export const NO_PACK_GROUPS: PackGroup[] = []
 export const NO_CHOICES: SkillChoice[] = []
 export const NO_PICKER: SlotPicker | null = null
 export const NO_UPDATE: UpdateNotice | null = null
+/** A newer version another window started on while this one runs `own`; null for none. */
+export type NewerWindow = { version: string; own: string } | null
+export const NO_NEWER_WINDOW: NewerWindow = null
 export const PACKS_VIEW: SkillView = { kind: 'packs' }
 /** The `expanded` id that asks a pack's deletion to be pressed again. */
 export const packDeleteAsk = (id: string): string => `pack-delete-${id}`
@@ -139,8 +163,6 @@ export const JOB_ROWS = 12
 export const TAIL_MS = 2000
 /** An output file past this size is not read: one read copies it whole, every two seconds. */
 export const TAIL_MAX_BYTES = 512 * 1024
-/** How often GitHub is asked again while a check or a run is still going. */
-export const CI_POLL_MS = 2 * 60 * 1000
 /** A finished main turn reads git again (locally) at most this often. */
 export const GIT_LOCAL_MS = 15 * 1000
 /** Shell commands that touch git or GitHub: the card is read again shortly after. */
@@ -597,13 +619,56 @@ export const toolKindOf = (tool: string | undefined): ToolKind => {
   }
 }
 
+/** The words that start a shell command writing files, in bash or PowerShell, at the head of a command or after xargs. */
+const SHELL_WRITE_WORDS =
+  /(?:^|[;&|(\n{])\s*(?:sudo\s+)?(?:xargs(?:\s+-\S+)*\s+)?(?:tee|cp|mv|rm|rmdir|mkdir|touch|ln|truncate|sed(?:\s+-\S+)*?\s+(?:-i\S*|--in-place)|set-content|add-content|out-file|new-item|remove-item|copy-item|move-item|rename-item)(?=\s|$)/i
+/** `find` deleting what it finds. */
+const SHELL_FIND_DELETE = /(?:^|[;&|(\n{])\s*find\b[^;&|\n]*\s-delete\b/
+/** A redirection into a file: `>`, `>>` or `&>`, with or without a stream number, not into another stream nor an arrow. */
+const SHELL_REDIRECT = /(?:&>>?|(?:^|[^<>&=\-])\d?>{1,2}(?!&))\s*([^\s;&|)]+)/g
+/** Where a redirection writes nothing. */
+const SHELL_NOWHERE = new Set(['/dev/null', '/dev/stderr', '/dev/stdout', '$null', 'nul'])
+/** A heredoc's body, up to its closing word; its first line (`<<EOF`, maybe `> file`) stays. */
+const SHELL_HEREDOC = /<<-?\s*(['"]?)(\w+)\b\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g
+/** How much of a command isShellWrite reads: it runs on every call, and only picks a drawing. */
+const SHELL_READ_MAX = 4000
+/** A heredoc the cut at SHELL_READ_MAX left open: what follows its first line is its body. */
+const SHELL_HEREDOC_OPEN = /(<<-?\s*['"]?\w+\b[^\n]*)\n[\s\S]*$/
+/** Quoted text, and a quote the cut left open, up to the end. */
+const SHELL_QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g
+const SHELL_QUOTE_OPEN = /(?:'[^']*|"(?:\\.|[^"\\])*\\?)$/
+
+/**
+ * Whether a shell command writes files, told by its text: a redirection into a
+ * file, or a command that copies, moves, deletes, creates or edits in place.
+ * Heredoc bodies, quoted text and `(( ))` arithmetic are left out, so a commit
+ * message or a script read from a heredoc reads nothing as a write. It only
+ * picks the hard hat in the drawing, so a miss costs a picture, not a result.
+ */
+export const isShellWrite = (command: string): boolean => {
+  const isCut = command.length > SHELL_READ_MAX
+  const closed = command.slice(0, SHELL_READ_MAX).replace(/\r\n/g, '\n').replace(SHELL_HEREDOC, '$3')
+  const unquoted = (isCut ? closed.replace(SHELL_HEREDOC_OPEN, '$1') : closed).replace(SHELL_QUOTED, '``')
+  const bare = (isCut ? unquoted.replace(SHELL_QUOTE_OPEN, '') : unquoted).replace(/\(\([\s\S]*?\)\)/g, '')
+  if (SHELL_WRITE_WORDS.test(bare) || SHELL_FIND_DELETE.test(bare)) return true
+
+  return [...bare.matchAll(SHELL_REDIRECT)].some(([, target]) => !SHELL_NOWHERE.has((target ?? '').toLowerCase()))
+}
+
+/** Whether Claude is building the change itself: its last tool edits files, or is a shell command that writes them. */
+export const isBuilding = (m: Pick<MainLoop, 'lastTool' | 'isShellWriting'>): boolean =>
+  toolKindOf(m.lastTool) === 'edit' || (toolKindOf(m.lastTool) === 'shell' && m.isShellWriting === true)
+
 /**
  * Claude's loop after one of its tool calls, `toolSince` stamped when the call
  * changed its picture: the first tool of the turn, another kind of tool, or
  * its reading crossing the limit. Calls that change nothing keep the stamp.
  */
 export const stampTool = (before: MainLoop, after: MainLoop, at: number): MainLoop =>
-  before.lastTool === undefined || toolKindOf(before.lastTool) !== toolKindOf(after.lastTool) || isOverReading(before) !== isOverReading(after)
+  before.lastTool === undefined ||
+  toolKindOf(before.lastTool) !== toolKindOf(after.lastTool) ||
+  isOverReading(before) !== isOverReading(after) ||
+  isBuilding(before) !== isBuilding(after)
     ? { ...after, toolSince: at }
     : after
 
@@ -716,7 +781,6 @@ export const endRow = (
       continued: (row.continued ?? 0) + 1,
       newStep: undefined,
       workedMs: workedOf(row, row.endedAt ?? end.endedAt),
-      earlier: withSpan(row.earlier, row.startedAt, row.endedAt ?? end.endedAt),
       spent: plusTokens(row.spent, row.tokens),
     }
 
@@ -1388,6 +1452,34 @@ export const SKILLS_SEEN = 12
 /** The main session's loaded skills with one more, the whole conversation's: each name once, the newest last. */
 export const withLoaded = (list: readonly string[] | undefined, name: string): string[] => [...(list ?? []).filter(one => one !== name), name]
 
+/** The store key of the skills each main conversation loaded, so a conversation resumed in a new process keeps them. */
+export const LOADED_KEY = 'loadedSkills'
+/** How many conversations the book keeps, the latest written. */
+export const LOADED_KEPT = 20
+
+/** The skills each conversation loaded, by session id, with when they were last written. */
+export type LoadedBook = Record<string, { at: number; skills: string[] }>
+
+/** A stored book read back: entries that are not a time and a list of names are dropped. */
+export const loadedBookFrom = (value: unknown): LoadedBook => {
+  if (typeof value !== 'object' || value === null) return {}
+  const book: LoadedBook = {}
+  for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
+    const { at, skills } = (entry ?? {}) as { at?: unknown; skills?: unknown }
+    if (typeof at === 'number' && Array.isArray(skills)) book[id] = { at, skills: skills.filter((n): n is string => typeof n === 'string') }
+  }
+
+  return book
+}
+
+/** The book with one conversation's skills written: the oldest entries past LOADED_KEPT fall off. */
+export const withLoadedBook = (book: LoadedBook, id: string, skills: readonly string[], at: number): LoadedBook =>
+  Object.fromEntries(
+    Object.entries({ ...book, [id]: { at, skills: [...skills] } })
+      .sort(([, x], [, y]) => y.at - x.at)
+      .slice(0, LOADED_KEPT),
+  )
+
 /** A list of loaded skills with one more: each name once, the newest last. */
 export const withSkill = (list: readonly string[] | undefined, name: string): string[] =>
   [...(list ?? []).filter(one => one !== name), name].slice(-SKILLS_SEEN)
@@ -1561,14 +1653,84 @@ export const packsFrom = (value: unknown): (Pack | null)[] =>
     const listed = Array.isArray(fields.skills) ? (fields.skills as unknown[]) : []
 
     const about = typeof fields.about === 'string' ? cleanPackAbout(fields.about) : ''
+    const groupId = typeof fields.groupId === 'string' ? fields.groupId : ''
 
     return {
       id: fields.id,
       name: typeof fields.name === 'string' ? cleanPackName(fields.name) : '',
       skills: [...new Set(listed.flatMap(name => (typeof name === 'string' && name.trim() !== '' ? [name.trim()] : [])))].slice(0, PACK_SIZE),
       ...(about === '' ? {} : { about }),
+      ...(groupId === '' ? {} : { groupId }),
     }
   })
+
+/** The pack groups read back from the store, whatever it held: each with an id and a clean name, an id once, at most PACK_GROUP_COUNT. */
+export const packGroupsFrom = (value: unknown): PackGroup[] => {
+  const kept: PackGroup[] = []
+  for (const one of Array.isArray(value) ? (value as unknown[]) : []) {
+    if (one === null || typeof one !== 'object') continue
+    const fields = one as Record<string, unknown>
+    const name = typeof fields.name === 'string' ? cleanPackName(fields.name) : ''
+    if (typeof fields.id !== 'string' || fields.id === '' || name === '' || kept.some(g => g.id === fields.id)) continue
+    kept.push({ id: fields.id, name })
+  }
+
+  return kept.slice(0, PACK_GROUP_COUNT)
+}
+
+/** The packs and their groups, read, changed and stored together. */
+export type Shelf = { list: (Pack | null)[]; groups: PackGroup[] }
+
+/** What SHELF_KEY held: the shelf, nothing this code knows, or an entry a later version wrote in a shape of its own. */
+export type ShelfRead = { kind: 'shelf'; shelf: Shelf } | { kind: 'none' } | { kind: 'newer' }
+
+/** The entry read back from the store, whatever it held. One in a later shape is only recognised, so nobody writes over it. */
+export const shelfFrom = (value: unknown): ShelfRead => {
+  if (value === null || typeof value !== 'object') return { kind: 'none' }
+  const fields = value as Record<string, unknown>
+  if (typeof fields.shape !== 'number') return { kind: 'none' }
+  if (fields.shape > SHELF_SHAPE) return { kind: 'newer' }
+
+  return { kind: 'shelf', shelf: { list: packsFrom(fields.packs), groups: packGroupsFrom(fields.groups) } }
+}
+
+/** The value the store keeps for a shelf. */
+export const shelfEntry = (shelf: Shelf): { shape: number; packs: (Pack | null)[]; groups: PackGroup[] } => ({ shape: SHELF_SHAPE, packs: shelf.list, groups: shelf.groups })
+
+/** The groups some pack is in. */
+export const groupsInUse = (list: readonly (Pack | null)[], groups: readonly PackGroup[]): PackGroup[] =>
+  groups.filter(g => list.some(p => p?.groupId === g.id))
+
+/**
+ * The groups after a change: a group goes only when this change took its last
+ * pack out. One already without packs stays (a window on an older version may
+ * have written the packs without their groups), and the pane hides it.
+ */
+export const groupsKept = (before: readonly (Pack | null)[], after: readonly (Pack | null)[], groups: readonly PackGroup[]): PackGroup[] =>
+  groups.filter(g => !before.some(p => p?.groupId === g.id) || after.some(p => p?.groupId === g.id))
+
+/** One heading of the packs as the pane and the tool's list show them: a group, or null for the packs with none ("Other"). */
+export type PackShelf = { group: PackGroup | null; packs: { pack: Pack; slot: number }[] }
+
+/**
+ * The packs under their groups: the groups in their list's order, each pack in
+ * its slot's order, then the packs with no group or a group that is gone. A
+ * group with no packs is left out, and so is "Other" when it has none.
+ */
+export const packShelves = (list: readonly (Pack | null)[], groups: readonly PackGroup[]): PackShelf[] => {
+  const held = list.flatMap((pack, slot) => (pack === null ? [] : [{ pack, slot }]))
+  const known = new Set(groups.map(g => g.id))
+  const shelves: PackShelf[] = groups.map(group => ({ group, packs: held.filter(one => one.pack.groupId === group.id) }))
+  const other = held.filter(one => one.pack.groupId === undefined || !known.has(one.pack.groupId))
+
+  return [...shelves, { group: null, packs: other }].filter(shelf => shelf.packs.length > 0)
+}
+
+/** What every pack group's `expanded` id starts with. */
+export const GROUP_FOLD_PREFIX = 'fold-group-'
+
+/** The `expanded` id of a pack group's heading, or of "Other" (null): an id means folded. */
+export const packGroupFold = (groupId: string | null): string => `${GROUP_FOLD_PREFIX}${groupId ?? 'other'}`
 
 /**
  * A pack's skills with one changed, by name, not by position: the list may
@@ -1590,39 +1752,352 @@ export const SKILL_NAME = /^[\w.:-]{1,100}$/
 
 /** The tool the model manages the packs with, as it calls it: `mcp__agent-team__skill_packs`. */
 export const PACK_TOOL = 'skill_packs'
-export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'delete', 'enable', 'zone', 'about'] as const
+export const PACK_TOOL_ACTIONS = ['list', 'create', 'rename', 'add', 'remove', 'set', 'split', 'audit', 'delete', 'enable', 'zone', 'about', 'group', 'move'] as const
 
 /** The pack tool's description and schema: short, the model reads them. */
 export const PACK_TOOL_SPEC = {
   name: PACK_TOOL,
   description:
-    'Skill packs. Actions: list; create {name, skills?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
-    'delete {pack}: asks the person in the pane; enable {plugin, scope?}: asks to turn on a plugin; ' +
-    'zone {pack, globs}: root globs (* and ? in a segment, ** across); [] clears. ' +
-    `about {pack, text}: one line, up to ${PACK_ABOUT_MAX}; '' clears. ` +
+    'Skill packs: list {pack?|group?|skills?: search words}; audit; create {name, skills?, group?}; rename {pack, name}; add, remove, set {pack, skills}; ' +
+    "split {pack, skills, into}: moves them, every project's picks and zones follow; " +
+    'delete {pack}: asks in the pane; enable {plugin, scope?}: asks to turn it on; ' +
+    'zone {pack, globs}; about {pack, text}; group {pack, group}; move {pack, position}. ' +
     `Pack: id or exact name; up to ${PACK_COUNT} packs of ${PACK_SIZE} skills.`,
   inputSchema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: [...PACK_TOOL_ACTIONS] },
-      pack: { type: 'string', description: 'The pack: its id or exact name.' },
-      name: { type: 'string', description: `A pack name, up to ${PACK_NAME_MAX} characters.` },
-      skills: { type: 'array', items: { type: 'string' }, description: 'Skill names, exactly as the Skill tool takes them.' },
-      plugin: { type: 'string', description: 'For enable: the plugin as name@marketplace, as list shows the ones that are off.' },
+      action: {
+        type: 'string',
+        enum: [...PACK_TOOL_ACTIONS],
+        description: `audit changes nothing: it names skills in no pack or in several, packs over ${PACK_AUDIT_MAX} skills or without an about, and pack skills not installed.`,
+      },
+      pack: { type: 'string', description: 'The pack: its id or exact name. For list: that pack with its skills; list alone gives every pack without them.' },
+      group: {
+        type: 'string',
+        description: `A group, by id or by name in any case. For group: a new name (up to ${PACK_NAME_MAX}) makes it, last; '' takes the pack out; a group left empty goes. For rename and move: a group instead of a pack. For list: its packs with their skills.`,
+      },
+      position: { type: 'integer', minimum: 1, description: "For move: the place from 1, among the packs of the pack's group or among the groups." },
+      name: { type: 'string', description: `A pack or group name, up to ${PACK_NAME_MAX} characters.` },
+      skills: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          "Skill names, exactly as the Skill tool takes them. For list: words to search in skill names and descriptions, pack names and abouts, skills in no pack and plugins off here. Give each word in English and in the user's language: pack names and abouts are in the user's language.",
+      },
+      plugin: { type: 'string', description: "For enable, and for list to give its skills: the plugin as name@marketplace, as list shows the ones that are off." },
       scope: { type: 'string', enum: ['local', 'user'], description: 'For enable: local (this project, the default) or user.' },
+      into: { type: 'string', description: "For split: the pack the skills go to, its id or exact name; a new name makes it, in the source's group unless group names another. Use split, not remove and add, so no project loses the skills." },
       text: { type: 'string', description: `For about: one line, up to ${PACK_ABOUT_MAX} characters; an empty text clears it.` },
-      globs: { type: 'array', items: { type: 'string' }, description: 'For zone: globs relative to the project root; an empty list clears it.' },
+      globs: { type: 'array', items: { type: 'string' }, description: 'For zone: globs relative to the project root (*, ? in a segment, ** across); an empty list clears it.' },
     },
     required: ['action'],
   },
 }
 
-/** What a pack tool call did: the packs after it, its answer, and the pack it deleted, if any. */
-export type PackToolOutcome = { list: (Pack | null)[]; text: string; isError?: true; deleted?: string }
+/** The skill names a list call searches for: its `skills`, trimmed, the blank ones left out. */
+export const skillsAsked = (input: Record<string, unknown>): string[] =>
+  Array.isArray(input.skills) ? input.skills.flatMap(n => (typeof n === 'string' && n.trim() !== '' ? [n.trim()] : [])) : []
 
-/** A pack as the tool lists it: id, name, count and skills, and its zone in this project when it has one. */
-const packLine = (p: Pack, zone: readonly string[] = []): string =>
-  `- id ${p.id}, ${p.name === '' ? 'unnamed' : `"${p.name}"`} (${p.skills.length}): ${p.skills.length === 0 ? 'no skills' : p.skills.map(n => `"${n}"`).join(', ')}` +
+/** The part of a skill name after its plugin prefix, in lower case: `x:tdd` and `tdd` are both `tdd`. */
+const bareSkill = (name: string): string => name.toLowerCase().split(':').at(-1) ?? ''
+
+/** Text as a search compares it: lower case, without accents. */
+const searchable = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
+/** The words searched for, once each: those of three letters or more, even an entry's only word (`pr` finds too much); all of them when every one is shorter. */
+const searchWords = (asked: readonly string[]): string[] => {
+  const words = [...new Set(asked.flatMap(one => searchable(one).split(/\s+/)).filter(w => w !== ''))]
+  const long = words.filter(w => w.length >= 3)
+
+  return long.length > 0 ? long : words
+}
+
+/** Whether a word starts somewhere in a text: `test` is in "testing" and "stress-test", not in "latest". */
+const startsIn = (text: string, word: string): boolean => {
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1] ?? '')) return true
+
+  return false
+}
+
+/**
+ * How well a skill matches a search: `cover`, how many of the words it has;
+ * `score`, 2 for each word in its name (or its bare name equal to the word's)
+ * and 1 for each word only where a word of its description starts; `byName`,
+ * whether any word was in the name; `matched`, the words it has. A cover of 0
+ * is no match.
+ */
+const skillScore = (name: string, description: string, words: readonly string[]): { cover: number; score: number; byName: boolean; matched: string[] } => {
+  const full = searchable(name)
+  const about = searchable(description)
+  let score = 0
+  let byName = false
+  const matched: string[] = []
+  for (const word of words) {
+    if (full.includes(word) || bareSkill(word) === bareSkill(full)) {
+      score += 2
+      matched.push(word)
+      byName = true
+    } else if (startsIn(about, word)) {
+      score += 1
+      matched.push(word)
+    }
+  }
+
+  return { cover: matched.length, score, byName, matched }
+}
+
+/** Whether a skill's name matches a search, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
+export const holdsSkill = (name: string, asked: readonly string[]): boolean => skillScore(name, '', searchWords(asked)).byName
+
+/** Most skills a search names by their rank, beside the best ones of each pack found by its name; the rest are counted by place. */
+export const SEARCH_MAX = 15
+/** Fewest skills a search names when there are that many matches: the best ones are topped up with the next. */
+export const SEARCH_MIN = 5
+/** How many skills a pack named by a word asked for shows when other packs hold the best matches: enough to see it fits, then `list` with `pack`. */
+const SEARCH_NAMED = 3
+/** How much of a description a search shows next to a skill found by it. */
+const SEARCH_ABOUT_MAX = 60
+/** How many places the left-out note of a search names; the rest are summed as elsewhere. */
+const SEARCH_PLACES = 4
+
+/**
+ * The pack tool's search: the words asked for, in the skills' names and
+ * descriptions, the packs' names and abouts, the installed skills in no pack
+ * and the skills of the plugins off here. Hits come best first, a skill found
+ * only by its description with a piece of it, and at most SEARCH_MAX skills;
+ * whatever the packs, the answer stays short.
+ */
+export const skillSearchText = (search: {
+  asked: readonly string[]
+  list: readonly (Pack | null)[]
+  groups: readonly PackGroup[]
+  installed: readonly SkillChoice[]
+  off: readonly OffPlugin[]
+}): string => {
+  const words = searchWords(search.asked)
+  const aboutOf = (name: string): string => search.installed.find(c => c.name === name)?.description ?? ''
+  /** A match: a skill (`name`) in a pack, in no pack or in a plugin off here, or a pack by its own name and about (`name` ''). */
+  type Hit = { where: 'pack' | 'loose' | 'off'; owner: string; name: string; about: string; cover: number; score: number; byName: boolean }
+  /** The hits among `names`; a skill that matches on its own also takes the words its pack's name and about hold (`lent`), so a pack found by its about shows the skills in it that fit rather than standing in for them. */
+  const hitsOf = (where: Hit['where'], owner: string, names: readonly string[], about: (name: string) => string, lent: readonly string[] = []): Hit[] =>
+    names.flatMap(name => {
+      const { matched, score, byName } = skillScore(name, about(name), words)
+      if (matched.length === 0) return []
+
+      return [{ where, owner, name, about: about(name), cover: new Set([...matched, ...lent]).size, score: score + lent.length, byName }]
+    })
+  const shelves = packShelves(search.list, search.groups)
+  const inPacks = new Set(search.list.flatMap(p => p?.skills ?? []))
+  const all: Hit[] = [
+    ...shelves.flatMap(shelf =>
+      shelf.packs.flatMap(({ pack }) => {
+        const own = searchable(`${pack.name} ${pack.about ?? ''}`)
+        const lent = words.filter(word => startsIn(own, word))
+        const cover = lent.length
+
+        return [...hitsOf('pack', pack.id, pack.skills, aboutOf, lent), ...(cover === 0 ? [] : [{ where: 'pack' as const, owner: pack.id, name: '', about: '', cover, score: cover, byName: false }])]
+      }),
+    ),
+    ...hitsOf('loose', '', search.installed.filter(c => c.isBuiltin !== true && !inPacks.has(c.name)).map(c => c.name), aboutOf),
+    ...search.off.flatMap(plugin => hitsOf('off', plugin.id, plugin.skills, name => plugin.about?.[name] ?? '')),
+  ]
+  if (all.length === 0) return `Nothing matches ${search.asked.join(', ')}.`
+
+  // The matches with the most words, best first. Fewer than SEARCH_MIN of them are topped up with the next best that miss
+  // one word at most, so a hit on several words is not buried under hits on one; at most SEARCH_MAX.
+  const ranked = [...all].sort((x, y) => y.cover - x.cover || y.score - x.score)
+  const most = ranked[0]?.cover ?? 0
+  const best = ranked.filter(hit => hit.cover === most)
+  const near = ranked.filter(hit => hit.cover >= most - 1)
+  const picked = (best.length >= SEARCH_MIN ? best : near.slice(0, SEARCH_MIN)).slice(0, SEARCH_MAX)
+  /** The best `n` skill hits of each pack in `ids`, in rank order. */
+  const topOf = (ids: ReadonlySet<string>, n: number): Hit[] =>
+    [...ids].flatMap(id => ranked.filter(hit => hit.where === 'pack' && hit.owner === id && hit.name !== '').slice(0, n))
+  // A pack found by its name or about, once one of its skills is shown, shows its next hits with it, in rank order, up to
+  // SEARCH_MIN in all: they fit the task as the pack does. A pack's name in every skill's name ("unity") would show them all.
+  const opened = new Set(picked.filter(hit => hit.where === 'pack' && hit.name !== '' && all.some(one => one.where === 'pack' && one.owner === hit.owner && one.name === '')).map(hit => hit.owner))
+  const openedTop = topOf(opened, SEARCH_MIN)
+  // A pack whose own name holds a word asked for (the person named its theme so) shows its best SEARCH_NAMED hits even when
+  // packs matching more words fill the top places: "unity" outweighs "animation" and "character" that many packs share.
+  const byName = new Set(
+    search.list.flatMap(p => (p !== null && !opened.has(p.id) && words.some(word => startsIn(searchable(p.name), word)) ? [p.id] : [])),
+  )
+  const namedTop = topOf(byName, SEARCH_NAMED)
+  const skillsShown = [...picked, ...openedTop, ...namedTop]
+  // A pack's own hit goes with its skills shown: it is not one more to look for.
+  const chosen = ranked.filter(hit => skillsShown.includes(hit) || (hit.where === 'pack' && hit.name === '' && skillsShown.some(one => one.where === 'pack' && one.owner === hit.owner)))
+  const packName = new Map(search.list.flatMap(p => (p === null ? [] : [[p.id, p.name] as const])))
+  /** Where a hit left out is: the model can list that pack or plugin to see it. */
+  const placeOf = (hit: Hit): string => {
+    if (hit.where === 'loose') return 'in no pack'
+    if (hit.where === 'off') return `in ${hit.owner} (off)`
+    const name = packName.get(hit.owner) ?? ''
+
+    return name === '' ? `in pack id ${hit.owner}` : `in pack "${name}"`
+  }
+  /** The hits left out, counted by place, most first, SEARCH_PLACES places at most; the rest summed as elsewhere. */
+  const leftOut = (left: readonly Hit[]): string[] => {
+    const tally = new Map<string, number>()
+    for (const hit of left) tally.set(placeOf(hit), (tally.get(placeOf(hit)) ?? 0) + 1)
+    const places = [...tally].sort((x, y) => y[1] - x[1])
+    if (places.length === 0) return []
+    if (places.length === 1) return [`(${left.length} more ${places[0]?.[0]}.)`]
+    const elsewhere = places.slice(SEARCH_PLACES).reduce((sum, [, n]) => sum + n, 0)
+    const named = places.slice(0, SEARCH_PLACES).map(([place, n]) => `${n} ${place}`)
+
+    return [`(${left.length} more: ${[...named, ...(elsewhere === 0 ? [] : [`${elsewhere} elsewhere`])].join(', ')}.)`]
+  }
+  const named = (hit: Hit): string => `"${hit.name}"${hit.byName || hit.about === '' ? '' : ` (${shortAbout(hit.about, SEARCH_ABOUT_MAX)})`}`
+  const order = (owner: string, where: Hit['where']): Hit[] => chosen.filter(hit => hit.where === where && hit.owner === owner)
+  /** A line of the answer: a pack, a skill in no pack or a plugin off here, at the place of its best hit. */
+  type Row = { where: Hit['where']; line: string; at: number }
+  const rowOf = (where: Hit['where'], hits: readonly Hit[], line: string): Row[] => (hits.length === 0 ? [] : [{ where, line, at: chosen.indexOf(hits[0] as Hit) }])
+
+  const rows: Row[] = [
+    ...shelves.flatMap(shelf =>
+      shelf.packs.flatMap(({ pack }) => {
+        const hits = order(pack.id, 'pack')
+        const skills = hits.filter(hit => hit.name !== '')
+        const title = `- id ${pack.id}, ${pack.name === '' ? 'unnamed' : `"${pack.name}"`}${shelf.group === null ? '' : `, group "${shelf.group.name}"`}`
+
+        return rowOf('pack', hits, `${title}: ${skills.length === 0 ? 'its name or about matches' : skills.map(named).join(', ')}`)
+      }),
+    ),
+    ...order('', 'loose').flatMap(hit => rowOf('loose', [hit], `- ${named(hit)}`)),
+    ...search.off.flatMap(plugin => {
+      const hits = order(plugin.id, 'off')
+
+      return rowOf('off', hits, `- ${plugin.id}: ${hits.map(named).join(', ')}`)
+    }),
+  ].sort((x, y) => x.at - y.at)
+  const heading: Record<Hit['where'], string> = {
+    pack: `Packs holding ${search.asked.join(', ')}:`,
+    loose: 'Installed, in no pack:',
+    off: 'Off here, enable asks the person:',
+  }
+
+  // Best first whatever the section: a section's heading comes again when a better hit of another sits between its rows.
+  return [
+    ...rows.flatMap((row, i) => (rows[i - 1]?.where === row.where ? [row.line] : [heading[row.where], row.line])),
+    ...leftOut(all.filter(hit => !chosen.includes(hit))),
+  ].join('\n')
+}
+
+/**
+ * The pack tool's audit, read-only: fixed checks that hold for anyone's packs.
+ * Installed skills in no pack (built-in ones and the project's own, `local`,
+ * left out: those never go in a pack), by plugin; skills in more than one pack;
+ * packs past PACK_AUDIT_MAX skills, with how many projects pick them or give
+ * them a zone (only names a pack can hold count, so no MCP prompt); packs without an about; and pack skills the session does not
+ * have, once its list is known. A check with nothing to say is left out.
+ */
+export const packAuditText = (audit: {
+  list: readonly (Pack | null)[]
+  installed: readonly SkillChoice[]
+  local: readonly string[]
+  armed: Record<string, ArmedEntry>
+  zoneBook: ZoneBook
+  /** The plugins off here: their skills are installed, so the session's list not having them is no reason to take them out of a pack. */
+  off: readonly OffPlugin[]
+}): string => {
+  const held = audit.list.filter((p): p is Pack => p !== null)
+  const title = (p: Pack): string => (p.name === '' ? `id ${p.id}` : `"${p.name}"`)
+  // Only what a pack can hold counts: an MCP server's prompt (a name with spaces) is listed beside the skills, not one.
+  const counted = audit.installed.filter(c => c.isBuiltin !== true && !audit.local.includes(c.name) && SKILL_NAME.test(c.name))
+  const inPacks = new Set(held.flatMap(p => p.skills))
+  const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+  // In no pack, by plugin: the plugins in name order, the skills with no plugin last.
+  const loose = counted.filter(c => !inPacks.has(c.name)).map(c => c.name)
+  const pluginOf = (name: string): string => (name.includes(':') ? name.slice(0, name.indexOf(':')) : '')
+  const plugins = [...new Set(loose.map(pluginOf))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+  const byPlugin = plugins.map(plugin => {
+    const names = loose.filter(n => pluginOf(n) === plugin).map(n => (plugin === '' ? n : n.slice(plugin.length + 1)))
+
+    return `${plugin === '' ? 'no plugin' : plugin}: ${names.join(', ')}`
+  })
+  const twice = [...inPacks].flatMap(name => {
+    const owners = held.filter(p => p.skills.includes(name))
+
+    return owners.length > 1 ? [`"${name}" in ${owners.map(title).join(', ')}`] : []
+  })
+  const big = held.filter(p => p.skills.length > PACK_AUDIT_MAX).map(p => {
+    const picked = Object.values(audit.armed).filter(entry => entry.packs.includes(p.id)).length
+    const zoned = Object.values(audit.zoneBook).filter(zones => (zones[p.id]?.length ?? 0) > 0).length
+
+    return `${title(p)} (${p.skills.length}; picked in ${plural(picked, 'project')}, zone in ${zoned})`
+  })
+  const bare = held.filter(p => p.about === undefined).map(title)
+  const offHere = new Set(audit.off.flatMap(p => p.skills))
+  const unlisted = (isOff: boolean): { line: string; count: number }[] =>
+    audit.installed.length === 0
+      ? []
+      : held.flatMap(p => {
+          const gone = p.skills.filter(n => !audit.installed.some(c => c.name === n) && offHere.has(n) === isOff)
+
+          return gone.length === 0 ? [] : [{ line: `${title(p)}: ${gone.join(', ')}`, count: gone.length }]
+        })
+  const placed = (found: { line: string; count: number }[]): string => `(${found.reduce((sum, one) => sum + one.count, 0)}): ${found.map(one => one.line).join('; ')}.`
+  const missing = unlisted(false)
+  const resting = unlisted(true)
+  const lines = [
+    ...(loose.length === 0 ? [] : [`In no pack (${loose.length}), by plugin as plugin:name: ${byPlugin.join('; ')}.`]),
+    ...(twice.length === 0 ? [] : [`In more than one pack (${twice.length}): ${twice.join('; ')}.`]),
+    ...(big.length === 0 ? [] : [`Over ${PACK_AUDIT_MAX} skills (${big.length}): ${big.join(', ')}.`]),
+    ...(bare.length === 0 ? [] : [`Without an about (${bare.length}): ${bare.join(', ')}.`]),
+    ...(missing.length === 0 ? [] : [`Not installed here ${placed(missing)}`]),
+    ...(resting.length === 0 ? [] : [`Installed but off in this project, so keep them ${placed(resting)}`]),
+  ]
+
+  // What a split of each pack would carry: the organizer weighs it without reading the store.
+  const reach = held.map(p => {
+    const picked = Object.values(audit.armed).filter(entry => entry.packs.includes(p.id)).length
+    const zoned = Object.values(audit.zoneBook).filter(zones => (zones[p.id]?.length ?? 0) > 0).length
+
+    return `${title(p)} ${picked}/${zoned}`
+  })
+
+  return [
+    `Pack audit: ${plural(held.length, 'pack')}, ${plural(counted.length, 'skill')} installed (built-in ones and this project's own left out).`,
+    ...(lines.length > 0 ? lines : [`Nothing to tidy: every skill is in one pack, no pack is over ${PACK_AUDIT_MAX} skills and each has an about.`]),
+    ...(held.length === 0 ? [] : [`Projects that pick each pack / give it a zone: ${reach.join(', ')}.`]),
+  ].join('\n')
+}
+
+/**
+ * What a pack tool call did: the packs and groups after it, its answer, and the
+ * pack it deleted, if any. `emptied`: the pack a remove or a set took skills out of, and which, so the
+ * caller can say who picks it. `refusal`: why a group change was refused, for
+ * the pane to say in its own words.
+ */
+export type PackToolOutcome = {
+  list: (Pack | null)[]
+  groups: PackGroup[]
+  text: string
+  isError?: true
+  deleted?: string
+  carry?: PackCarry
+  emptied?: { pack: string; skills: string[] }
+  refusal?: PackRefusal
+}
+
+/** A group change the pane refuses with its own text. */
+export type PackRefusal = { kind: 'groupTaken'; name: string } | { kind: 'groupsFull' }
+
+/**
+ * A split's carry: the projects that pick `from` pick `to` too, and `to` takes
+ * `from`'s zone in each. `extra` counts the skills `to` held before, which a
+ * project that did not pick it gets with the carry.
+ */
+export type PackCarry = { from: string; to: string; extra: number }
+
+/**
+ * A pack as the tool lists it: id, name, count and, unless `brief`, its skills;
+ * then its about and its zone in this project when it has them. The plain list
+ * is brief, so the model reads the skills only of the pack or group it asks for.
+ */
+const packLine = (p: Pack, zone: readonly string[] = [], brief = false): string =>
+  `- id ${p.id}, ${p.name === '' ? 'unnamed' : `"${p.name}"`} (${p.skills.length})` +
+  (brief ? '' : `: ${p.skills.length === 0 ? 'no skills' : p.skills.map(n => `"${n}"`).join(', ')}`) +
   (p.about === undefined ? '' : `; about: ${p.about}`) +
   (zone.length === 0 ? '' : `; zone here: ${zone.join(', ')}`)
 
@@ -1630,7 +2105,8 @@ const packLine = (p: Pack, zone: readonly string[] = []): string =>
  * One pack tool call applied to the packs: pure, so it runs over what the
  * store holds now, as the pane's own changes do. Skills the session does not
  * have (once its list is known), already held or past the limit are left out
- * and named; the rest of the call goes through.
+ * and named; the rest of the call goes through. A group made by the call
+ * takes `newId` with `group-` for its `pack-`; a group left with no pack goes.
  */
 export const packToolOn = (
   list: readonly (Pack | null)[],
@@ -1638,12 +2114,93 @@ export const packToolOn = (
   installed: readonly SkillChoice[],
   newId: string,
   zones: PackZones = NO_ZONES,
+  groups: readonly PackGroup[] = NO_PACK_GROUPS,
 ): PackToolOutcome => {
-  const fail = (text: string): PackToolOutcome => ({ list: [...list], text, isError: true })
+  const fail = (text: string, refusal?: PackRefusal): PackToolOutcome => ({ list: [...list], groups: [...groups], text, isError: true, ...(refusal === undefined ? {} : { refusal }) })
   const action = input.action
   const held = list.filter((p): p is Pack => p !== null)
+  /** A group by id or by name, whatever its case. */
+  const findGroup = (ref: string): PackGroup | undefined => {
+    const key = cleanPackName(ref).toLowerCase()
+
+    return groups.find(g => g.id === ref.trim()) ?? groups.find(g => g.name.toLowerCase() === key)
+  }
   if (action === 'list') {
-    return { list: [...list], text: held.length === 0 ? 'No skill packs yet.' : [`Skill packs (${held.length} of ${PACK_COUNT}):`, ...held.map(p => packLine(p, zones[p.id]))].join('\n') }
+    const answer = (text: string): PackToolOutcome => ({ list: [...list], groups: [...groups], text })
+    const shelves = packShelves(list, groups)
+    // One pack, or one group's packs, with their skills.
+    const askedPack = typeof input.pack === 'string' ? input.pack.trim() : ''
+    if (askedPack !== '') {
+      const byName = held.filter(p => p.name === askedPack)
+      const one = held.find(p => p.id === askedPack) ?? (byName.length === 1 ? byName[0] : undefined)
+      if (one === undefined) return fail(byName.length > 1 ? `Several packs are named "${askedPack}": use its id.` : `No pack "${askedPack}".`)
+
+      return answer(['Skill pack:', packLine(one, zones[one.id])].join('\n'))
+    }
+    const askedGroup = typeof input.group === 'string' ? input.group.trim() : ''
+    if (askedGroup !== '') {
+      const group = findGroup(askedGroup)
+      if (group === undefined) return fail(`No group "${askedGroup}".`)
+      const shelf = shelves.find(one => one.group?.id === group.id)
+
+      return answer([`Group "${group.name}":`, ...(shelf?.packs ?? []).map(({ pack }) => packLine(pack, zones[pack.id]))].join('\n'))
+    }
+    // A search: the packs, the installed skills in no pack and, from the caller, the plugins off here.
+    const asked = skillsAsked(input)
+    if (asked.length > 0) return answer(skillSearchText({ asked, list, groups, installed, off: [] }))
+    // Every pack, without its skills, in the pane's order: the groups, then Other; with no group at all, the plain list.
+    const isGrouped = shelves.some(shelf => shelf.group !== null)
+    const lines = shelves.flatMap(shelf => [
+      ...(isGrouped ? [shelf.group === null ? 'Other (no group):' : `Group "${shelf.group.name}":`] : []),
+      ...shelf.packs.map(({ pack }) => packLine(pack, zones[pack.id], true)),
+    ])
+
+    return answer(
+      held.length === 0
+        ? 'No skill packs yet.'
+        : [`Skill packs (${held.length} of ${PACK_COUNT}); list with pack or group gives their skills, with skills searches skill names:`, ...lines].join('\n'),
+    )
+  }
+  /** Where a typed group puts a pack: none for '', the group with that name, or a new one at the end while there is room for it. */
+  const groupFor = (typed: string): { group?: PackGroup; groups: PackGroup[]; notes: string[] } | PackToolOutcome => {
+    const name = cleanPackName(typed)
+    if (name === '') return { groups: [...groups], notes: [] }
+    const found = findGroup(typed)
+    if (found !== undefined) return { group: found, groups: [...groups], notes: [] }
+    // At the limit the groups with no pack, which the pane hides, make room.
+    const kept = groups.length < PACK_GROUP_COUNT ? groups : groupsInUse(list, groups)
+    if (kept.length >= PACK_GROUP_COUNT) return fail(`All ${PACK_GROUP_COUNT} groups are taken: put the pack in one of them.`, { kind: 'groupsFull' })
+    const made = { id: newId.replace(/^pack-/, 'group-'), name }
+
+    return { group: made, groups: [...kept, made], notes: [`Group "${name}" made, last.`] }
+  }
+  /** A move's place, from 1 to `count`, or why it is not one. */
+  const positionOk = (count: number): number | PackToolOutcome => {
+    const at = input.position
+    if (typeof at !== 'number' || !Number.isInteger(at) || at < 1 || at > count) return fail(`Give a position from 1 to ${count}.`)
+
+    return at
+  }
+  if (typeof input.group === 'string' && (input.pack === undefined || input.pack === '') && (action === 'rename' || action === 'move')) {
+    const inUse = groupsInUse(list, groups)
+    const group = findGroup(input.group)
+    if (group === undefined || !inUse.includes(group)) return fail(`No group "${input.group.trim()}".`)
+    if (action === 'rename') {
+      const name = typeof input.name === 'string' ? cleanPackName(input.name) : ''
+      if (name === '') return fail('Give the group a name.')
+      if (groups.some(g => g.id !== group.id && g.name.toLowerCase() === name.toLowerCase())) return fail(`A group is already named "${name}".`, { kind: 'groupTaken', name })
+
+      // Every stored group stays, those with no pack too (see groupsKept).
+      return { list: [...list], groups: groups.map(g => (g.id === group.id ? { ...g, name } : g)), text: `Renamed group "${group.name}" to "${name}".` }
+    }
+    const at = positionOk(inUse.length)
+    if (typeof at !== 'number') return at
+    const moved = inUse.filter(g => g.id !== group.id)
+    moved.splice(at - 1, 0, group)
+    // The place counts among the groups shown; the stored ones with no pack keep a place after them.
+    const kept = [...moved, ...groups.filter(g => !inUse.includes(g))]
+
+    return { list: [...list], groups: kept, text: `Moved group "${group.name}" to ${at} of ${moved.length}: ${moved.map(g => `"${g.name}"`).join(', ')}.` }
   }
   const given = Array.isArray(input.skills) ? [...new Set(input.skills.map(n => (typeof n === 'string' ? n.trim() : String(n))))] : []
   const badNames = given.filter(n => !SKILL_NAME.test(n))
@@ -1685,10 +2242,11 @@ export const packToolOn = (
       ],
     }
   }
-  const done = (next: (Pack | null)[], pack: Pack, verb: string, notes: string[], deleted?: string): PackToolOutcome => ({
+  const done = (next: (Pack | null)[], pack: Pack, verb: string, notes: string[], more: { deleted?: string; groups?: PackGroup[] } = {}): PackToolOutcome => ({
     list: next,
+    groups: groupsKept(list, next, more.groups ?? groups),
     text: [`${verb}:`, packLine(pack), ...notes].join('\n'),
-    ...(deleted === undefined ? {} : { deleted }),
+    ...(more.deleted === undefined ? {} : { deleted: more.deleted }),
   })
 
   if (action === 'create') {
@@ -1698,9 +2256,11 @@ export const packToolOn = (
     if (free < 0) return fail(`All ${PACK_COUNT} pack slots are taken: delete one first.`)
     if (given.length > 0 && installed.length === 0) return unlisted()
     const { skills, extra } = filled([], usable)
-    const made: Pack = { id: newId, name, skills }
+    const placed = groupFor(typeof input.group === 'string' ? input.group : '')
+    if (!('notes' in placed)) return placed
+    const made: Pack = { id: newId, name, skills, ...(placed.group === undefined ? {} : { groupId: placed.group.id }) }
 
-    return done(list.map((p, i) => (i === free ? made : p)), made, 'Created', leftOut(extra))
+    return done(list.map((p, i) => (i === free ? made : p)), made, 'Created', [...leftOut(extra), ...placed.notes], { groups: placed.groups })
   }
   if (!(PACK_TOOL_ACTIONS as readonly unknown[]).includes(action)) return fail(`Unknown action; use one of: ${PACK_TOOL_ACTIONS.join(', ')}.`)
   const ref = typeof input.pack === 'string' ? input.pack.trim() : ''
@@ -1710,7 +2270,78 @@ export const packToolOn = (
   if (pack === undefined) return fail(byName.length > 1 ? `Several packs are named "${ref}": use its id.` : `No pack "${ref}".`)
   const replaced = (changed: Pack): (Pack | null)[] => list.map(p => (p?.id === pack.id ? changed : p))
 
-  if (action === 'delete') return done(list.map(p => (p?.id === pack.id ? null : p)), pack, 'Deleted', [], pack.id)
+  if (action === 'delete') return done(list.map(p => (p?.id === pack.id ? null : p)), pack, 'Deleted', [], { deleted: pack.id })
+  if (action === 'group') {
+    if (typeof input.group !== 'string') return fail("Give the group: its name, or '' to take the pack out of its group.")
+    const placed = groupFor(input.group)
+    if (!('notes' in placed)) return placed
+    const { groupId: _gone, ...bare } = pack
+    const changed: Pack = placed.group === undefined ? bare : { ...bare, groupId: placed.group.id }
+
+    return done(replaced(changed), changed, placed.group === undefined ? 'Out of its group' : `In group "${placed.group.name}"`, placed.notes, { groups: placed.groups })
+  }
+  if (action === 'move') {
+    // Its group's packs keep their slots among them: only their order there changes.
+    const shelf = packShelves(list, groups).find(one => one.packs.some(({ pack: p }) => p.id === pack.id))
+    if (shelf === undefined) return fail(`No pack "${ref}".`)
+    const at = positionOk(shelf.packs.length)
+    if (typeof at !== 'number') return at
+    const order = shelf.packs.map(one => one.pack).filter(p => p.id !== pack.id)
+    order.splice(at - 1, 0, pack)
+    const next = [...list]
+    shelf.packs.forEach(({ slot }, k) => {
+      next[slot] = order[k] ?? null
+    })
+    const where = shelf.group === null ? 'the packs with no group' : `group "${shelf.group.name}"`
+
+    return done(next, pack, `Moved to ${at} of ${order.length} in ${where}`, [])
+  }
+  if (action === 'split') {
+    if (!Array.isArray(input.skills) || names.length === 0) return fail('Give the skills to move as a list of names.')
+    const moving = names.filter(n => pack.skills.includes(n))
+    const absent = names.filter(n => !pack.skills.includes(n))
+    if (moving.length === 0) return fail(`None of them is in "${pack.name}": ${names.join(', ')}.`)
+    const typed = typeof input.into === 'string' ? input.into.trim() : ''
+    if (typed === '') return fail('Give into: the pack the skills go to, its id or exact name, or a new name.')
+    const intoByName = held.filter(p => p.name === typed)
+    if (intoByName.length > 1) return fail(`Several packs are named "${typed}": use its id.`)
+    const found = held.find(p => p.id === typed) ?? intoByName[0]
+    if (found?.id === pack.id) return fail('into is the same pack.')
+    const notes = [
+      ...(badNames.length > 0 ? [`Not skill names, left out: ${badNames.map(n => JSON.stringify(n.slice(0, 40))).join(', ')}.`] : []),
+      ...(absent.length > 0 ? [`Not in the pack, left out: ${absent.join(', ')}.`] : []),
+    ]
+    if (found === undefined) {
+      const name = nameOk(typed)
+      if (typeof name !== 'string') return name
+      const free = list.indexOf(null)
+      if (free < 0) return fail(`All ${PACK_COUNT} pack slots are taken: split into an existing pack, or delete one first.`)
+      const placed = typeof input.group === 'string' ? groupFor(input.group) : { group: groups.find(g => g.id === pack.groupId), groups: [...groups], notes: [] }
+      if (!('notes' in placed)) return placed
+      const made: Pack = { id: newId, name, skills: moving, ...(placed.group === undefined ? {} : { groupId: placed.group.id }) }
+      const source: Pack = { ...pack, skills: pack.skills.filter(n => !moving.includes(n)) }
+      const next = list.map((p, i) => (p?.id === pack.id ? source : i === free ? made : p))
+
+      return {
+        ...done(next, made, `Split ${moving.length} skill${moving.length === 1 ? '' : 's'} from "${pack.name}" into "${name}"`, [...notes, ...placed.notes], { groups: placed.groups }),
+        carry: { from: pack.id, to: made.id, extra: 0 },
+      }
+    }
+    const { skills, extra } = filled(found.skills, moving)
+    // A skill the target could not take stays where it was: nothing is lost. With none taken nothing moves, and nothing is carried.
+    const taken = moving.filter(n => skills.includes(n))
+    if (taken.length === 0) return fail([`Nothing moved into "${found.name === '' ? found.id : found.name}".`, ...notes, ...extra].join('\n'))
+    if (typeof input.group === 'string' && input.group.trim() !== '') notes.push(`group is for a new pack: "${found.name === '' ? found.id : found.name}" stays where it is.`)
+    const target: Pack = { ...found, skills }
+    const source: Pack = { ...pack, skills: pack.skills.filter(n => !taken.includes(n)) }
+    const next = list.map(p => (p?.id === pack.id ? source : p?.id === found.id ? target : p))
+    const named = found.name === '' ? found.id : found.name
+
+    return {
+      ...done(next, target, `Split ${taken.length} skill${taken.length === 1 ? '' : 's'} from "${pack.name}" into "${named}"`, [...notes, ...extra]),
+      carry: { from: pack.id, to: found.id, extra: found.skills.filter(n => !taken.includes(n)).length },
+    }
+  }
   if (action === 'rename') {
     const name = nameOk(input.name, pack.id)
     if (typeof name !== 'string') return name
@@ -1737,13 +2368,17 @@ export const packToolOn = (
       ...(missing.length > 0 ? [`Not in the pack: ${missing.join(', ')}.`] : []),
     ]
 
-    return done(replaced(changed), changed, 'Removed', notes)
+    const gone = pack.skills.filter(n => !changed.skills.includes(n))
+
+    return { ...done(replaced(changed), changed, 'Removed', notes), ...(gone.length > 0 ? { emptied: { pack: pack.id, skills: gone } } : {}) }
   }
   if (given.length > 0 && installed.length === 0) return unlisted()
   const { skills, extra } = filled(action === 'set' ? [] : pack.skills, usable)
   const changed = { ...pack, skills }
+  // A set may drop skills the pack held: the caller says who picks it.
+  const gone = pack.skills.filter(n => !skills.includes(n))
 
-  return done(replaced(changed), changed, action === 'set' ? 'Set' : 'Added', leftOut(extra))
+  return { ...done(replaced(changed), changed, action === 'set' ? 'Set' : 'Added', leftOut(extra)), ...(gone.length > 0 ? { emptied: { pack: pack.id, skills: gone } } : {}) }
 }
 
 /** A pack's purpose as it is kept: one line, trimmed, cut to fit. */
@@ -1791,6 +2426,20 @@ export const withArmed = (book: Record<string, ArmedEntry>, project: string, ent
   const kept = entry.skills.length === 0 && entry.packs.length === 0 ? rest : [...rest, [project, entry] as const]
 
   return Object.fromEntries(kept.sort((a, b) => b[1].at - a[1].at).slice(0, ARMED_PROJECTS))
+}
+
+/**
+ * The book after a split's carry: every project that picks `from` picks `to`
+ * too, right after its picks, at its own time, so no project moves up the list.
+ * `projects` counts those that did not pick `to` before.
+ */
+export const carriedPicks = (book: Record<string, ArmedEntry>, carry: PackCarry): { book: Record<string, ArmedEntry>; projects: string[] } => {
+  const projects = Object.keys(book).filter(key => book[key]?.packs.includes(carry.from) === true && book[key]?.packs.includes(carry.to) !== true)
+  const next = Object.fromEntries(
+    Object.entries(book).map(([key, entry]) => [key, projects.includes(key) ? { ...entry, packs: [...entry.packs, carry.to] } : entry] as const),
+  )
+
+  return { book: next, projects }
 }
 
 // ------------------------------------------------------------ pack zones
@@ -1844,6 +2493,27 @@ export const zoneBookFrom = (value: unknown): ZoneBook => {
   }
 
   return book
+}
+
+/**
+ * The zone book after a split's carry: in every project where `from` has a
+ * zone, `to` takes it, after its own globs, once each, at most ZONE_GLOBS_MAX.
+ */
+export const carriedZones = (book: ZoneBook, carry: PackCarry): { book: ZoneBook; projects: string[]; cut: Record<string, string[]> } => {
+  const projects = Object.keys(book).filter(key => (book[key]?.[carry.from]?.length ?? 0) > 0)
+  // The globs past ZONE_GLOBS_MAX, by project: said in the answer, never dropped unseen.
+  const cut: Record<string, string[]> = {}
+  const next = Object.fromEntries(
+    Object.entries(book).map(([key, zones]) => {
+      if (!projects.includes(key)) return [key, zones] as const
+      const joined = [...new Set([...(zones[carry.to] ?? []), ...(zones[carry.from] ?? [])])]
+      if (joined.length > ZONE_GLOBS_MAX) cut[key] = joined.slice(ZONE_GLOBS_MAX)
+
+      return [key, { ...zones, [carry.to]: joined.slice(0, ZONE_GLOBS_MAX) }] as const
+    }),
+  )
+
+  return { book: next, projects, cut }
 }
 
 /** The zone book without a deleted pack's zones, in every project; a project left with none goes. */
@@ -1927,10 +2597,18 @@ const isFolderToken = (token: string, roots: readonly string[] | undefined): boo
  * URL, are left out. `roots`: the names at the project root, undefined when
  * it could not be listed.
  */
-export const briefPaths = (brief: string, folder: string, roots?: readonly string[]): string[] => {
+export const briefPaths = (brief: string, folder: string, roots?: readonly string[]): string[] => [...new Set(pathsNamed(brief, folder, roots).map(one => one.path))]
+
+/** The files inside the folder that a brief names by their full path, relative to it. */
+export const fullPathsIn = (brief: string, folder: string): string[] => [
+  ...new Set(pathsNamed(brief, folder, []).flatMap(one => (one.isFull ? [one.path] : []))),
+]
+
+/** What briefPaths finds, in order, and whether each was written as a full path. */
+const pathsNamed = (brief: string, folder: string, roots: readonly string[] | undefined): { path: string; isFull: boolean }[] => {
   const root = projectKeyOf(folder).toLowerCase()
   const isDrive = /^[a-z]:/.test(root)
-  const found = new Set<string>()
+  const found: { path: string; isFull: boolean }[] = []
   for (const raw of markRoot(brief, root).split(new RegExp(`[${BRIEF_SPLIT}]+`))) {
     if (raw.includes('://')) continue
     const token = raw
@@ -1942,7 +2620,7 @@ export const briefPaths = (brief: string, folder: string, roots?: readonly strin
       // Inside the project: counted as an absolute path always was, a Windows one in lower case.
       const inside = token.startsWith(`${ROOT_MARK}/`) ? token.slice(ROOT_MARK.length + 1) : ''
       const path = (isDrive ? inside.toLowerCase() : inside).replace(/\/+$/, '')
-      if (path !== '' && !path.split('/').includes('..')) found.add(path)
+      if (path !== '' && !path.split('/').includes('..')) found.push({ path, isFull: true })
       continue
     }
     const hasExtension = /\.[A-Za-z][\w]{0,7}$/.test(token)
@@ -1959,10 +2637,10 @@ export const briefPaths = (brief: string, folder: string, roots?: readonly strin
       path = key.slice(root.length + 1)
     }
     path = path.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
-    if (path !== '' && !path.split('/').includes('..')) found.add(path)
+    if (path !== '' && !path.split('/').includes('..')) found.push({ path, isFull: isAbsolute })
   }
 
-  return [...found]
+  return found
 }
 
 /** One zone action of the pack tool applied to this project's zones: pure, like packToolOn. */
@@ -2115,19 +2793,17 @@ export const teamRoleOf = (type: string | undefined): TeamRole | undefined =>
 
 /**
  * The model and effort an Agent call runs with: a team role the person moved
- * off its defaults fills what the call left unset; what the call names (Claude
- * escalating a task to Opus) wins. Undefined leaves the call as it came.
+ * off its defaults runs on their choice, whatever the call names. Undefined
+ * leaves the call as it came: a role still on its defaults, which the team
+ * rules let Claude raise for one hard task, or an agent that is not the team's.
  */
 export const chosenFor = (
   call: Pick<AgentCall, 'subagent_type' | 'model' | 'effort'>,
   models: TeamModels,
-): Required<Pick<AgentCall, 'model' | 'effort'>> | undefined => {
+): ModelChoice | undefined => {
   const role = teamRoleOf(call.subagent_type)
-  if (role === undefined) return undefined
-  const chosen = models[role]
-  if (isDefaultChoice(role, chosen)) return undefined
 
-  return { model: call.model ?? chosen.model, effort: call.effort ?? chosen.effort }
+  return role === undefined || isDefaultChoice(role, models[role]) ? undefined : models[role]
 }
 
 /** Opens and closes the block; a brief that already ends with one is not given a second. */
@@ -2246,19 +2922,25 @@ export const teamDelegation = (models: TeamModels): string => {
   }
   // "The costliest" only while the reviewer alone runs on the most: the highest model, ties by effort.
   const reviewerNote = isCostliest(models, 'reviewer') ? 'the costliest, so only for ' : 'only for '
-  // Below high, the reviewer's effort goes up for the one call where a miss costs most: said as the user's ask, since the
-  // Agent tool sets effort only when the user or their instructions ask, never on Claude's own judgment.
-  const raise =
-    models.reviewer.effort === 'low' || models.reviewer.effort === 'medium'
-      ? ' The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, data integrity or a public interface.'
-      : ''
+  // On its defaults, the reviewer's effort goes up for the one call where a miss costs most: said as the user's ask, since
+  // the Agent tool sets effort only when the user or their instructions ask, never on Claude's own judgment.
+  const raise = isDefaultChoice('reviewer', models.reviewer)
+    ? ' The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, data integrity or a public interface.'
+    : ''
+  // A moved role runs on the person's choice whatever the call says (chosenFor), so naming another model would only mislead.
+  const moved = TEAM_ROLES.filter(role => !isDefaultChoice(role, models[role])).map(role => `the ${role}`)
+  const chosenNote =
+    moved.length === 0
+      ? ''
+      : ` The user chose the model and effort of ${moved.length === 1 ? '' : `${moved.slice(0, -1).join(', ')} and `}${moved.at(-1)}: ` +
+        `they apply on their own, so name neither in ${moved.length === 1 ? 'that call' : 'those calls'}.`
 
   return (
     "**The user's agent team.** The user set up a team for this work: `agent-team:explorer` (" +
     `${runs('explorer')}, cheap read-only search), \`agent-team:implementer\` (${runs('implementer')}, makes an agreed ` +
     `change and verifies it), \`agent-team:tester\` (${runs('tester')}, writes and runs tests) and ` +
     `\`agent-team:reviewer\` (${runs('reviewer')}, reviews a finished diff; ${reviewerNote}` +
-    `non-trivial changes).${raise} The team is offered, not required: a spawn rebuilds its context, so use a member, without ` +
+    `non-trivial changes).${raise}${chosenNote} The team is offered, not required: a spawn rebuilds its context, so use a member, without ` +
     'asking first, where it pays off: reading or searching more than three files you will not edit, independent pieces of a change ' +
     'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
     "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
@@ -2773,90 +3455,6 @@ export const plusTokens = (a: Tokens | undefined, b: Tokens | undefined): Tokens
 /** What a row worked in all its rounds, up to its end or `at`. */
 export const workedOf = (a: AgentRow, at: number): number => (a.workedMs ?? 0) + Math.max(0, (a.endedAt ?? at) - a.startedAt)
 
-/** Spans a lane keeps: enough for a session's shape, bounded state. */
-const SPANS_MAX = 12
-
-/** Spans with one more, the newest last and the oldest dropped past SPANS_MAX. */
-export const withSpan = (spans: readonly [number, number][] | undefined, start: number, end: number): [number, number][] =>
-  [...(spans ?? []), [start, end] as [number, number]].slice(-SPANS_MAX)
-
-/** Team agents the timeline shows, the latest started: the rest scroll off with the rows. */
-const LANES_MAX = 6
-/** The shortest stretch the timeline spans: a quick session still reads as one. */
-const LANES_MIN_MS = 60_000
-
-export type Lane = { key: string; role: Role; cells: string; isAsking: boolean; busyMs: number }
-
-/** The time `spans` cover between `from` and `to`, each moment counted once. */
-const coveredMs = (spans: readonly [number, number][], from: number, to: number): number => {
-  const clipped = spans
-    .map(([start, end]) => [Math.max(start, from), Math.min(end, to)] as [number, number])
-    .filter(([start, end]) => end > start)
-    .sort((a, b) => a[0] - b[0])
-  let total = 0
-  let reach = from
-  for (const [start, end] of clipped) {
-    if (end <= reach) continue
-    total += end - Math.max(start, reach)
-    reach = end
-  }
-
-  return total
-}
-
-/**
- * The session's shape as lanes of `cells` characters, Claude's first, then the
- * last team agents by their start: a cell is `█` where a turn or a round of the
- * lane ran in its stretch of time, `·` where none did. The stretch runs from the
- * first team agent's first span to `at`, a minute at least: Claude's turns before
- * it fall outside, so a long session does not squeeze the team's work into a few
- * cells. Undefined until a team agent ran: the timeline is for seeing agents in
- * series or side by side. Each lane carries its working time inside the stretch,
- * and `parallel` counts the team runs that overlapped another, out of `runs`.
- */
-export const timelineOf = (
-  squad: Team,
-  at: number,
-  cells: number,
-): { from: number; to: number; lanes: Lane[]; parallel: number; runs: number } | undefined => {
-  const agents = squad.agents.filter(a => TEAM_TYPES.has(a.type)).slice(-LANES_MAX)
-  if (agents.length === 0 || cells <= 0) return undefined
-  const m = squad.main
-  const mainSpans: [number, number][] = [...(m.turns ?? []), ...(m.status === 'working' ? [[m.since, at] as [number, number]] : [])]
-  const agentSpans = (a: AgentRow): [number, number][] => [...(a.earlier ?? []), [a.startedAt, a.endedAt ?? at]]
-  const to = at
-  const from = Math.min(to - LANES_MIN_MS, ...agents.flatMap(agentSpans).map(([start]) => start))
-  const width = (to - from) / cells
-  const lane = (spans: readonly [number, number][]): string =>
-    Array.from({ length: cells }, (_, i) => {
-      const lo = from + i * width
-      const hi = lo + width
-
-      return spans.some(([start, end]) => start < hi && end > lo) ? '█' : '·'
-    }).join('')
-  const ordered = [...agents].sort((a, b) => (a.earlier?.[0]?.[0] ?? a.startedAt) - (b.earlier?.[0]?.[0] ?? b.startedAt))
-  const overlaps = (a: AgentRow, b: AgentRow): boolean =>
-    agentSpans(a).some(([s1, e1]) => agentSpans(b).some(([s2, e2]) => s1 < e2 && s2 < e1))
-  const parallel = agents.filter(a => agents.some(b => b !== a && overlaps(a, b))).length
-
-  return {
-    from,
-    to,
-    lanes: [
-      { key: 'main', role: 'main', cells: lane(mainSpans), isAsking: false, busyMs: coveredMs(mainSpans, from, to) },
-      ...ordered.map(a => ({
-        key: `${a.role}-${a.id}`,
-        role: a.role,
-        cells: lane(agentSpans(a)),
-        isAsking: isAsking(a),
-        busyMs: coveredMs(agentSpans(a), from, to),
-      })),
-    ],
-    parallel,
-    runs: agents.length,
-  }
-}
-
 /** How a row stood when it was logged: another key means it moved since. */
 const rowKey = (a: AgentRow): string => `${a.rounds ?? 0}|${a.status}|${a.endedAt ?? 0}|${a.closedByList === true ? 'list' : ''}`
 
@@ -3155,17 +3753,6 @@ export const ledgerSummary = (text: string): string => {
   return lines.join('\n')
 }
 
-/** The same spend as one line, for places with room for it. */
-export const spendLine = (squad: Team): string => {
-  const all = sessionTokensOf(squad)
-  if (all === '') return ''
-  const total = Object.values(squad.totals).reduce((sum, one) => sum + (one?.tokens ?? 0), 0)
-  const team = total - (squad.totals.main?.tokens ?? 0)
-  const share = total === 0 || team === 0 ? '' : ` · ${t('spend.share', { percent: percentText(Math.round((team / total) * 100)) })}`
-
-  return t('spend.line', { all: `${all}${share}` })
-}
-
 // ------------------------------------------------------------ plugins turned off here, and the project's setup
 
 /** A skill plugin installed on this machine, as `claude plugin` names it (`name@marketplace`), and where its files are. */
@@ -3211,6 +3798,32 @@ export const pluginNameOf = (text: string): string | undefined => {
   } catch {
     return undefined
   }
+}
+
+/** Longest skill description kept for a plugin that is off: enough for the pack tool's search. */
+export const OFF_ABOUT_MAX = 300
+
+/**
+ * A SKILL.md's `description` from its frontmatter, on one line and cut to
+ * OFF_ABOUT_MAX; '' without one. A folded or literal block (`>`, `|`) is read
+ * from its indented lines.
+ */
+export const skillDescriptionOf = (text: string): string => {
+  const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
+  if (head === undefined) return ''
+  const lines = head.split(/\r?\n/)
+  const at = lines.findIndex(line => /^description:/.test(line))
+  if (at < 0) return ''
+  const first = (lines[at] ?? '').replace(/^description:[ \t]*/, '').trim()
+  const block: string[] = []
+  for (const line of lines.slice(at + 1)) {
+    if (!/^\s+\S|^\s*$/.test(line)) break
+    block.push(line.trim())
+  }
+  const said = first === '' || /^[>|][+-]?$/.test(first) ? block.join(' ') : first
+  const plain = said.replace(/^(['"])(.*)\1$/, '$2')
+
+  return shortAbout(plain, OFF_ABOUT_MAX)
 }
 
 /** A SKILL.md's `name` from its frontmatter; undefined without one. */
@@ -3265,7 +3878,7 @@ export const NO_PLUGINS: PluginsSeen = { isRead: false, on: [], off: [], hidden:
  * plugin by that name (a copy from another marketplace may be the one on).
  */
 export const pluginsSeen = (
-  installed: readonly (InstalledPlugin & { skills: string[] })[],
+  installed: readonly (InstalledPlugin & { skills: string[]; about?: Record<string, string> })[],
   enabled: Record<string, boolean>,
   sessionSkills: readonly string[],
   hidden: readonly string[] = [],
@@ -3280,7 +3893,11 @@ export const pluginsSeen = (
     on: withSkills.filter(p => !isOff(p)).map(p => p.id).sort(),
     off: withSkills
       .filter(isOff)
-      .map(p => ({ id: p.id, name: p.name, skills: [...new Set(p.skills)].sort().map(s => `${p.name}:${s}`) }))
+      .map(p => {
+        const about = Object.fromEntries(Object.entries(p.about ?? {}).flatMap(([skill, text]) => (text === '' ? [] : [[`${p.name}:${skill}`, text]])))
+
+        return { id: p.id, name: p.name, skills: [...new Set(p.skills)].sort().map(s => `${p.name}:${s}`), ...(Object.keys(about).length === 0 ? {} : { about }) }
+      })
       .sort(byId),
     // Only skills the session lists (when it lists any) and none an off plugin already accounts for: a leftover key counts nothing.
     hidden: hidden.filter(n => !n.includes(':') && (sessionSkills.length === 0 || sessionSkills.includes(n))),
@@ -3545,6 +4162,36 @@ export const isProjectRoot = (found: readonly { name: string }[], rootNames: rea
   rootNames.includes('.git') ||
   rootNames.some(name => markers.some(marker => matchesMarker(name, marker, isCaseless)))
 
+/**
+ * Kept in `$.store`: the projects a split carried picks or zones to, by
+ * `projectKeyOf`, with the names of the packs that came, so each one's next
+ * session offers to review its packs. At most ARMED_PROJECTS, newest kept.
+ */
+export const PACK_REVIEW_KEY = 'packReview'
+export type ReviewMark = { packs: string[]; at: number }
+
+/** The review marks read back from the store, whatever it held. */
+export const reviewBookFrom = (value: unknown): Record<string, ReviewMark> => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
+  const book: Record<string, ReviewMark> = {}
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (entry === null || typeof entry !== 'object') continue
+    const { packs, at } = entry as Record<string, unknown>
+    const names = Array.isArray(packs) ? packs.filter((n): n is string => typeof n === 'string' && n !== '') : []
+    if (names.length > 0) book[key] = { packs: names, at: typeof at === 'number' && Number.isFinite(at) ? at : 0 }
+  }
+
+  return book
+}
+
+/** The marks with `projects` marked for the pack `name`, after the packs already named, once each. */
+export const withReviews = (book: Record<string, ReviewMark>, projects: readonly string[], name: string, at: number): Record<string, ReviewMark> => {
+  const next = { ...book }
+  for (const key of projects) next[key] = { packs: [...new Set([...(book[key]?.packs ?? []), name])], at }
+
+  return Object.fromEntries(Object.entries(next).sort((a, b) => b[1].at - a[1].at).slice(0, ARMED_PROJECTS))
+}
+
 /** Kept in `$.store`: each project's setup, by `projectKeyOf`. */
 export const SETUP_KEY = 'projectSetup'
 export type SetupRecord = { fingerprint: string; at: number; dismissedFingerprint?: string; never?: true; steps?: SetupStep[] }
@@ -3634,11 +4281,12 @@ const SETUP_TEXT = {
     map: 'Send the explorer to map the project: stack, engines, tools and test commands.',
     docs:
       "Docs: have the explorer also read the project's docs: CLAUDE.md, CLAUDE.local.md, AGENTS.md, README and CONTRIBUTING in full; from docs/ only the index and the ADR titles, opening only what covers the stack, the layout or decisions. Check them against the code instead of taking them as given: tell me where they disagree with the project (commands that no longer exist, folders that moved, a decision the code does not follow, a stack that changed), and use only what holds to pick packs, zones and skills.",
-    compare: 'Compare it with my skill packs and the installed skills, the Inactive ones included (use skill_packs list).',
+    compare: 'Compare it with my skill packs and the installed skills, the Inactive ones included (use skill_packs list and skill_packs audit).',
     packs:
       "Packs: propose which pack(s) to pick for this project, each suggested pack's zone in this project (the folders its skills cover, as globs from the root, web/src/**, " +
       'to set with skill_packs zone) and what it is for (skill_packs about, one line up to 80 characters). ' +
-      'Packs are reusable task groups shared by every project: pick existing packs first, and create a pack only for a reusable task no pack covers.',
+      'Packs are reusable task groups shared by every project: pick existing packs first, and create a pack only for a reusable task no pack covers. ' +
+      `If the audit shows messy packs (many skills in no pack, packs over ${PACK_AUDIT_MAX} skills or without an about), say so and suggest Organize packs in the pane (or /agent-team packs); do not reorganize the packs here.`,
     plugins:
       'Plugins: propose which disabled plugins to enable at local scope (enabledPlugins in .claude/settings.local.json, the option for a whole plugin installed from a marketplace), ' +
       'and which missing skills or plugins are worth installing (search with SearchSkills and SearchPlugins).',
@@ -3655,11 +4303,12 @@ const SETUP_TEXT = {
     map: 'Manda al explorer a mapear el proyecto: stack, motores, herramientas y comandos de test.',
     docs:
       'Documentación: que el explorer lea también la documentación del proyecto: CLAUDE.md, CLAUDE.local.md, AGENTS.md, README y CONTRIBUTING enteros; de docs/ solo el índice y los títulos de los ADR, abriendo solo lo que trate de stack, estructura o decisiones. Contrástala con el código en vez de darla por buena: avísame de dónde no cuadra con el proyecto (comandos que ya no existen, carpetas que se movieron, una decisión que el código no sigue, un stack que cambió), y usa solo lo que se sostenga para elegir packs, zonas y skills.',
-    compare: 'Compáralo con mis packs de skills y las skills instaladas, también las del pack Inactivas (usa skill_packs list).',
+    compare: 'Compáralo con mis packs de skills y las skills instaladas, también las del pack Inactivas (usa skill_packs list y skill_packs audit).',
     packs:
       'Packs: propón qué pack(s) elegir para este proyecto, la zona de cada pack que propongas en este proyecto (las carpetas que cubren sus skills, como globs desde la raíz, web/src/**, ' +
       'que fijarás con skill_packs zone) y para qué sirve (skill_packs about, una línea de hasta 80 caracteres). ' +
-      'Los packs son grupos de tareas reutilizables que comparten todos los proyectos: elige primero packs existentes, y crea un pack solo para una tarea reutilizable que ningún pack cubra.',
+      'Los packs son grupos de tareas reutilizables que comparten todos los proyectos: elige primero packs existentes, y crea un pack solo para una tarea reutilizable que ningún pack cubra. ' +
+      `Si el audit muestra packs desordenados (muchas skills sin pack, packs de más de ${PACK_AUDIT_MAX} skills o sin about), dilo y sugiere Organizar packs en el panel (o /agent-team packs); no reorganices los packs aquí.`,
     plugins:
       'Plugins: propón qué plugins apagados activar con scope local (enabledPlugins en .claude/settings.local.json, la opción para un plugin entero instalado desde un marketplace), ' +
       'y qué skills o plugins que faltan merece la pena instalar (búscalos con SearchSkills y SearchPlugins).',
@@ -3684,6 +4333,41 @@ export const setupPrompt = (language: 'en' | 'es', steps: readonly SetupStep[] =
   const lines = [text.map, ...chosen.filter(step => step === 'docs').map(step => text[step]), text.compare, ...chosen.filter(step => step !== 'docs').map(step => text[step]), text.wait, text.idempotent]
 
   return [text.head, ...lines.map((line, i) => `${i + 1}. ${line}`)].join('\n')
+}
+
+/** The organizer's prompt, by language: the global part of setup, over every pack, for every project. */
+const ORGANIZE_TEXT = {
+  en: {
+    head: 'Organize my skill packs for the agent team, changing nothing until I say yes:',
+    lines: [
+      "Run skill_packs audit and skill_packs list. Read each skill's description in your skill list; for a plugin that is off here, use skill_packs list with plugin.",
+      `Propose one whole plan, as a table with a row per change: create a pack, skill_packs split to move skills into another pack (new or existing), a pack's group, an about. Packs are reusable task groups shared by every project: one theme each, about ${PACK_AUDIT_MAX} skills at most, each skill in one pack.`,
+      `Give every pack an about (one line, up to ${PACK_ABOUT_MAX} characters) with the words an agent would search for, in English and in my language.`,
+      'A skill that serves only one project never goes in a pack: leave it out and say which.',
+      'For each pack you take skills from, say how many projects pick it: split carries their picks and zones to the target, so they keep those skills; say when a target brings them skills they did not have.',
+      'Wait for my OK on the whole plan, or on the rows I keep. Then apply it with skill_packs: always split to move skills, never remove and add; a pack left empty, delete asks me in the pane.',
+      'When it is done, run skill_packs audit again and tell me what is left.',
+    ],
+  },
+  es: {
+    head: 'Organiza mis packs de skills para el equipo de agentes, sin cambiar nada hasta que yo diga que sí:',
+    lines: [
+      'Ejecuta skill_packs audit y skill_packs list. Lee la descripción de cada skill en tu lista de skills; para un plugin apagado aquí, usa skill_packs list con plugin.',
+      `Propón un plan entero, como una tabla con una fila por cambio: crear un pack, skill_packs split para mover skills a otro pack (nuevo o existente), el grupo de un pack, un about. Los packs son grupos de tareas reutilizables que comparten todos los proyectos: un tema cada uno, unas ${PACK_AUDIT_MAX} skills como mucho, cada skill en un solo pack.`,
+      `Dale a cada pack un about (una línea de hasta ${PACK_ABOUT_MAX} caracteres) con las palabras que buscaría un agente, en inglés y en mi idioma.`,
+      'Una skill que solo sirve a un proyecto nunca va en un pack: déjala fuera y di cuál.',
+      'Para cada pack del que saques skills, di cuántos proyectos lo eligen: split lleva sus picks y sus zonas al pack de destino, así que conservan esas skills; avisa cuando un destino les traiga skills que no tenían.',
+      'Espera mi OK al plan entero, o a las filas que yo deje. Después aplícalo con skill_packs: mueve skills siempre con split, nunca con remove y add; un pack que quede vacío, delete me lo pregunta en el panel.',
+      'Al terminar, vuelve a ejecutar skill_packs audit y dime qué queda.',
+    ],
+  },
+} as const
+
+/** The prompt Organize packs fills, in the pane's language; its lines numbered in order. */
+export const organizePrompt = (language: 'en' | 'es'): string => {
+  const text = ORGANIZE_TEXT[language]
+
+  return [text.head, ...text.lines.map((line, i) => `${i + 1}. ${line}`)].join('\n')
 }
 
 // ------------------------------------------------------------ the lead's own context
@@ -3764,10 +4448,10 @@ export const costNote = (a: AgentRow): string => {
 export const TESTS_RULE =
   'To rerun tests without writing new ones, run them yourself in the background and read only the summary and failures; send the tester only to write or fix tests.'
 
-/** One line per role whose effort the person moved from its default: what to pass the Agent tool. */
-export const effortLines = (choices: TeamModels): string[] =>
-  TEAM_ROLES.flatMap(role =>
-    choices[role].effort === DEFAULT_MODELS[role].effort ? [] : [`Spawn agent-team:${role} with effort "${choices[role].effort}" (the person's choice).`],
+/** One line per role the person moved off its defaults: what it runs on, which the Agent call need not say. */
+export const choiceLines = (choices: TeamModels): string[] =>
+  TEAM_ROLES.filter(role => !isDefaultChoice(role, choices[role])).map(
+    role => `agent-team:${role} runs on ${MODEL_NAME[choices[role].model]} at ${choices[role].effort} effort, the person's choice: it applies on its own, so name neither in the call.`,
   )
 
 /** What each skill's file said when it was expanded: `fork` runs it anew each time, `inline` only adds its text. */
@@ -3856,6 +4540,14 @@ export const rootPath = (path: string, folder: string): string | undefined => {
 
   return rel === '' || rel.split('/').includes('..') ? undefined : rel.toLowerCase()
 }
+
+/**
+ * Paths named from an agent's own folder, as the project at `folder` sees them
+ * (rootPath), which is how its edits are kept: a worktree's copy of a file is
+ * then another file, and one file named from two folders is one.
+ */
+export const pathsFrom = (paths: readonly string[], own: string, folder: string): string[] =>
+  paths.flatMap(path => rootPath(`${own.replace(/[\\/]+$/, '')}/${path}`, folder) ?? [])
 
 /** Whether two path lists touch: the same path, or one inside a folder the other names. */
 export const pathsOverlap = (a: readonly string[], b: readonly string[]): boolean =>

@@ -2,7 +2,7 @@ import { mock, test as engineTest } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, AgentSpawnInput, CommandInfo, EngineInterface, FsEntry, HttpInit, HttpResponse, On, ProcessRunInit, ToolCallResult, ToolSpec } from 'claude-code'
 
-import { COVER_CLASS } from '../hooks/state'
+import { COVER_CLASS, packGroupsFrom, packsFrom } from '../hooks/state'
 
 /**
  * How long one test may run: the engine's 5 s default was tight on GitHub's
@@ -133,6 +133,10 @@ export type World = {
   failWrite: ((path: string) => boolean) | undefined
   /** Makes a `$.store.set` of this key fail, once the test says. */
   failStoreSet: ((key: string) => boolean) | undefined
+  /** Makes a `$.store.get` of this key fail, once the test says. */
+  failStoreGet: ((key: string) => boolean) | undefined
+  /** Each store key's version, as a versioned read answers it; a write bumps it. A test that writes `stored` itself, as another window would, bumps it too. */
+  versions: Record<string, number>
   /** Makes a `$.fs.read` of this path fail, once the test says. */
   failRead: ((path: string) => boolean) | undefined
   /** Makes a `$.fs.list` of this folder fail, once the test says. */
@@ -165,7 +169,7 @@ export type World = {
   commands: CommandInfo[]
   /** Each prompt that reached the bottom of `prompt.submit`: its text and the context hooks added. */
   submitted: { text: string; context: readonly string[]; asUser?: boolean }[]
-  /** What `$.session.root()` answers: the folder the session started in until the test moves it, as `/cd` does. */
+  /** What `$.session.root()` and `$.session.cwd()` answer: the folder the session started in until the test moves it, as `/cd` does. */
   root: string
   /** The input of each spawn that reached the engine, as the plugin's hooks left it. */
   spawned: AgentSpawnInput[]
@@ -227,6 +231,8 @@ export const boot = (
     refusedLooks: [],
     failWrite: undefined,
     failStoreSet: undefined,
+    failStoreGet: undefined,
+    versions: {},
     failRead: undefined,
     failList: undefined,
     removed: [],
@@ -252,19 +258,26 @@ export const boot = (
   }
   // The store as a plain record the test can read back after the plugin writes.
   on('store.get', async (_, e) => {
+    if (world.failStoreGet?.(e.key) === true) throw new Error('store is busy')
     const value = world.stored[e.key]
+    const version = world.versions[e.key] ?? 0
     await world.onStoreGet?.(e.key)
 
-    return { value }
+    // A versioned read answers its version beside the value, what stood when it was read: a write after it moves the version on.
+    return (e.isVersioned === true ? { value, version } : { value }) as never
   })
   on('store.set', (_, e) => {
     if (world.failStoreSet?.(e.key) === true) throw new Error('store is full')
+    const version = world.versions[e.key] ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } } as never
     world.stored[e.key] = e.value
+    world.versions[e.key] = version + 1
 
-    return { value: undefined }
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } } as never
   })
   on('store.delete', (_, e) => {
     delete world.stored[e.key]
+    world.versions[e.key] = (world.versions[e.key] ?? 0) + 1
 
     return { value: undefined }
   })
@@ -307,6 +320,7 @@ export const boot = (
     return { cwd: e.cwd }
   })
   on('session.root', () => ({ value: world.root }))
+  on('session.cwd', () => ({ value: world.root }))
   on('agent.list', async () => {
     await world.onList?.()
 
@@ -685,3 +699,18 @@ export const drawingLeaves = async ($: Engine): Promise<Map<string, string>> => 
 
 /** The drawing's markup as the desktop draws it: its images, the header with the usage first, one after another. */
 export const drawing = async ($: Engine): Promise<string> => [...(await drawingLeaves($)).values()].join('')
+
+/** What the store's one entry for the packs and their groups holds, as the plugin wrote it. */
+const shelfOf = (world: Pick<World, 'stored'>): { shape?: unknown; packs?: unknown; groups?: unknown } => (world.stored.packShelf ?? {}) as { shape?: unknown; packs?: unknown; groups?: unknown }
+
+/** The packs the store holds now, one per slot, empty slots as null. */
+export const storedPacks = (world: Pick<World, 'stored'>): ReturnType<typeof packsFrom> => packsFrom(shelfOf(world).packs)
+
+/** The pack groups the store holds now, in order. */
+export const storedGroups = (world: Pick<World, 'stored'>): ReturnType<typeof packGroupsFrom> => packGroupsFrom(shelfOf(world).groups)
+
+/** Another window on this version writes the packs, the groups or both: the entry's version moves on, as the engine's store does. */
+export const writeShelf = (world: World, change: { packs?: unknown; groups?: unknown }): void => {
+  world.stored.packShelf = { shape: 1, packs: [], groups: [], ...shelfOf(world), ...change }
+  world.versions.packShelf = (world.versions.packShelf ?? 0) + 1
+}

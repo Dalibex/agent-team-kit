@@ -70,7 +70,11 @@ What you see:
   kept in the store (`soundOn`, `notifyOn`, `motionOn`, `restAfter`); the
   switches start on and the rest at 2 minutes. The
   hooks are not told the viewer's reduce-motion setting (only a `Client`
-  surface is), so turn the animations off by hand if you prefer less motion.
+  surface is), but the desktop app applies it to the drawing by itself (seen
+  in version 20.12914): it stops every looping animation and leaves only the
+  short fade when a figure changes. If the figures stand still with 🎞 on,
+  look at the app's own reduce-motion setting and at your system's animation
+  effects. Either one stops them.
   On the terminal they sit on the title's line.
 - Above the team, in the drawing's header under the title and in its neon
   pixel style, the usage gauges side by side: the 5-hour and weekly windows (LED bars, with the time each
@@ -123,19 +127,9 @@ What you see:
     each role's button carries ● while one of its agents runs, `?N` while
     some ask, otherwise its runs this session. A role's sub-tab shows one
     line with its model, effort, runs, tokens and rounds, then only its rows
-    (Claude's: its turns and tokens, then its own row). **Todo** ends with
-    has three sections (Team, Team actions and
-    Timeline), each folded or unfolded with its header's arrow (all start
-    unfolded). Once a team agent has run,
-    a **Timeline** section under Team actions draws the session as text
-    lanes, Claude's first and then the last 6 team agents by their start:
-    each cell is a ━ in the lane's colour where a turn or a round of that
-    lane ran in its stretch of time and a dim ━ where none did, so the lanes
-    line up in any font, with ? after an agent that is asking. The
-    lanes span from the first team agent's first round to now, a minute at
-    least, so Claude's earlier turns fall outside, and are as wide as the pane allows (10 to 48 cells). They show
-    whether agents ran one after another or side by side. Each agent keeps
-    its current round and the 12 before it, and Claude its last 12 turns. **Team** holds the Delegate switch and the
+    (Claude's: its turns and tokens, then its own row). **Todo**
+    has two sections (Team and Team actions), each folded or unfolded with
+    its header's arrow (Team starts unfolded, Team actions folded). **Team** holds the Delegate switch and the
     Models block (see The team, below). **Team actions** has one line per
     member: Claude, then the recent agents, the
     whole history of 16. A working one reads "working…" with
@@ -157,7 +151,7 @@ What you see:
     its task (the tab's button adds `?N` for them, the terminal's team line a
     "?", the session log the status "asking"), and unfolding it lists its questions above the brief; a long
     run's system notification says it is asking rather than finished.
-  - **Skills**: twenty-four pack slots, two to a row. An empty one (＋) makes a
+  - **Skills**: up to forty-eight packs, two to a row, and one ＋ that makes a
     pack and opens it: its name in a text field, saved as it is typed (one
     line, up to 24 characters), and its skills, up to 99: the filled slots and
     one empty slot (＋) that adds a skill with the picker, twenty slots a page
@@ -190,13 +184,21 @@ What you see:
     merges it over every source; a key naming a skill the session does not
     have is ignored. Packs and slots are kept in the
     plugin's store, which is yours and not a project's, so they are the same
-    everywhere. The packs live under the `skillPacks2` key, without padding;
-    when it is absent, the first read copies the 0.9.3 `skillPacks` key there.
-    `skillPacks` is never written or deleted again, so a window still on
-    0.9.3 keeps working on its own copy and cannot cut a pack of more than 24
-    skills. Changes to the packs, from the pane or the tool, are written one
-    at a time, each over what the last one wrote; the picks are kept per project folder (`armedByProject`, the
-    40 most recent projects). While something is picked, the kit adds one
+    everywhere. The packs and their groups live in one entry, `packShelf`
+    (`{ shape, packs, groups }`). When it is absent, the first read moves
+    there what an earlier version kept: `skillPacks2` with `packGroups`, or
+    the 0.9.3 `skillPacks`. Those keys are never written or deleted again, so
+    a window still on an older version works on its own copy of the packs;
+    the picks and zones have one key for every version, so a pack deleted in
+    such a window loses them everywhere. An entry with a
+    later `shape` than this version knows is neither read nor written over:
+    the pane keeps its copy and refuses the change. Changes to the packs, from
+    the pane or the tool, are written one at a time by compare-and-set, each
+    over what the store holds then, a pack and its group in one write; the picks are kept per project folder (`armedByProject`, the
+    40 most recent projects): the nearest folder with a `.git` at or above
+    the session's, the home folder's own repository aside, or the session's
+    folder itself when it is in no repository or already had picks, zones, a
+    setup or a handover of its own. While something is picked, the kit adds one
     note per kind to a prompt (see when below): the loose skills are to be
     loaded (unless already loaded), the packs' skills are offered one per
     line with their description (cut to about 120 characters; the bare name
@@ -362,8 +364,8 @@ What you see:
     left out).
   - **Inactive pack**: "Inactive" beside "Loose skills" opens a read-only
     list of the skills of installed plugins that are off for this session,
-    grouped by plugin, each plugin with Enable. It is not one of the
-    twenty-four packs and cannot be picked. The plugins come from
+    grouped by plugin, each plugin with Enable. It is not one of your
+    packs and cannot be picked. The plugins come from
     `plugins/installed_plugins.json` (installs scoped to another project left
     out) and the synced ones in `plugins/synced/` (`name@synced`); their
     skills from each `skills/*/SKILL.md` frontmatter; on and off from
@@ -452,8 +454,11 @@ The team: the four agents ship in `agents/` (`agent-team:explorer`,
 with its model, effort and the Skill tool. The explorer also has
 `omitClaudeMd: true` (Claude Code 2.1.271 or later), so it starts without
 your user, project and local `CLAUDE.md` files. Their prompts read the brief's Goal
-and Why first, load only the picked skills their task needs (not the
-skill-loading lists of the person's CLAUDE.md, which are for the lead), stop
+and Why first, then load skills in a set order, eight at most: the ones the
+brief names, the project's own guide, one per kind of file in the change and
+the one for its subject (not the skill-loading lists of the person's
+CLAUDE.md, which are for the lead; the explorer loads only one that clearly
+applies). They stop
 with a `QUESTIONS:` block when they lack something, and report in a short,
 fixed form. The implementer, tester and reviewer prompts also tell the agent
 to make the tool calls that do not depend on each other in one response, and
@@ -483,7 +488,7 @@ workflow agents, other types and a brief that already ends with the block are
 left alone. A `tool.describe` hook on the Agent tool puts the team's
 paragraph, which presents the team as offered and says when an agent pays
 off, in place of the engine's advice not to delegate unasked (or appends it, if the engine words it
-otherwise). When the reviewer's effort is low or medium, the paragraph also
+otherwise). While the reviewer is on its defaults, the paragraph also
 tells Claude to pass `effort: "high"` on the reviewer's call when the change
 touches security, data integrity or a public interface. The Delegate switch stores `delegation` and drops the cached
 answer, so a change reaches the next conversation without breaking the
@@ -508,14 +513,14 @@ shows the choices another one made.
 Only Agent tool calls are covered: a workflow script's `agent()` and a
 plugin's `$.agent.spawn` run on the agent file's settings. A model that takes
 no effort setting may ignore the chosen effort. A `tool.call` hook on the Agent tool
-fills the call's `model` and `effort` from the role's choice when the role
-was moved off its defaults; precedence: what the call names itself wins (Claude
-passing `model: "opus"` for one task, as the team rules allow), then the
-pane's choice, then the agent file. A role on its defaults, other agent types
-and forks are called as Claude wrote them. The agent's row shows the model it
+sets the call's `model` and `effort` to the role's choice when the role was
+moved off its defaults, whatever the call names: what you picked is what runs.
+A role on its defaults is called as Claude wrote it, so Claude can still pass
+`model: "opus"` for one hard task, as the team rules allow; so are other agent
+types and forks. The agent's row shows the model it
 ran on. The team's paragraph in the Agent tool names each role's chosen model
-(and its effort where that was moved), read from the store when the tool is
-described; on the defaults it is the text earlier versions sent. A change
+(and its effort where that was moved) and tells Claude to name neither for the
+roles you moved, read from the store when the tool is described; on the defaults it is the text earlier versions sent. A change
 drops the cached text, so it reaches the next conversation.
 
 Session log: each time a team agent ends, and at the session's end for what
@@ -697,15 +702,16 @@ otherwise, give narrower briefs.
 
 Reports: each agent file ends with a report format: lead with the result,
 about 200 words for the explorer (its `path:line` list aside), 250 for the
-implementer and the tester, 400 for the reviewer's findings, only what the
+implementer and the tester, no cap for the reviewer's findings, only what the
 lead must decide or check, and only the count lines and failures of command
 output. The tester runs suites with their output in a file and reads the
 summary and failures from it.
 
 Pack tool: the pane registers a tool, `mcp__agent-team__skill_packs`, with
 which Claude lists and edits the same packs as the Skills tab: `list`,
-`create` (a name and, optionally, skills), `rename`, `add`, `remove` and
-`set` (a list of skills) and `delete` (which asks you on a pane card). A pack is named by its id or exact
+`audit`, `create` (a name and, optionally, skills), `rename`, `add`, `remove`
+and `set` (a list of skills), `split` and `delete` (which asks you on a pane
+card). A pack is named by its id or exact
 name, and two packs may not share a name. Skills the session does not have,
 already in the pack or past 99 are left out and named in the answer, and so
 are names that are not skill names (letters, digits, `_`, `.`, `:` and `-`,
@@ -713,9 +719,9 @@ up to 100 characters); the rest of the call goes through. When the session's
 skill list cannot be read, a call that adds skills (`add`, `set` with
 skills, `create` with skills) is refused and says so. Only the main session may use the
 tool: a subagent's call is refused. Every other change (`create`, `rename`, `add`,
-`remove`, `set`, `zone`, `about`) goes through Claude Code's own permission prompt
+`remove`, `set`, `split`, `zone`, `about`, `group`, `move`) goes through Claude Code's own permission prompt
 and is applied only once it is allowed (the pane serves it at `tool.run`); a
-rule that denies refuses it. `list`, `enable` and `delete` need no prompt: the pane
+rule that denies refuses it. `list`, `audit`, `enable` and `delete` need no prompt: the pane
 serves them before the permission check, and `enable` and `delete` still obey a deny
 rule. Packs are shared by every project, so `delete` deletes nothing itself,
 even in auto or bypass mode: it checks the pack exists (an unknown id or name
@@ -724,6 +730,58 @@ with its number of skills and of projects that pick it or give it a zone, and
 Delete and Keep. Delete runs the pane's own delete (the pack, its pick and its
 zones go); Keep drops the card. Either way your next prompt tells Claude
 which.
+
+Split: `split` takes `pack`, `skills` and `into`, and moves those skills from
+the pack to `into`, an existing pack by id or exact name, or a new pack by a
+new name (in the source's group, or in `group` when given). Picks and zones
+are per project, so the pane carries them in code: every project that picks
+the source pack picks `into` too, and in every project where the source has a
+zone, `into` gets those globs after its own, up to 8. The answer says how many
+projects were carried, and when `into` already held other skills, that those
+projects now get them too. Each carried project other than the one you are in
+is marked under `packReview` in the store; its next session shows a card,
+"Your packs were reorganized: X came to this project. Review its packs?", with Review, which puts the setup prompt with only its Packs step in
+the prompt box, and Not now. Either one clears the mark. A `remove` from a
+pack other projects pick says how many and points to `split`. A pick change,
+from the pane or a carry, applies over what the store holds for the project,
+and each prompt reads the packs and the picks again, so a window open in
+another project does not write its old picks over a carry.
+
+Audit: `audit` changes nothing and lists what to tidy: the installed skills
+in no pack, by plugin (built-in skills and those in the project's own
+`.claude/skills` are left out, since they never go in a pack), skills in more
+than one pack, packs over 12 skills with how many projects pick them or give
+them a zone, packs without an about, and pack skills the session does not
+have. Organize packs, at the foot of the Skills tab in edit mode, and
+`/agent-team packs` put a prompt in your prompt box (never over a draft): with
+it Claude runs the audit, reads the skill descriptions, proposes one plan as a
+table (packs to create or split, groups, abouts with search words in English
+and your language), waits for your OK, applies it with `split` and audits
+again. The setup prompt runs the audit too, and when the packs are messy it
+suggests Organize packs instead of reorganizing them.
+
+Pack groups: once a pack is in a group, the Skills tab shows the packs under
+a heading per group, in the groups' order, and the packs with no group under
+"Other" last, with one ＋ for a new pack. Inside a group the packs keep the order
+of their slots. A heading folds its packs, and the pane remembers the folded
+groups across sessions (`packGroupsFolded`). Its box picks every pack of the
+group for this project, or unpicks them all once all are picked; it shows ☑
+for all, ☐ for none and ⊟ for some. Keys 1 to 9 press the first nine packs
+shown. In the pane, an open pack has a Group picker (Other, the groups, or a
+new group named in a field) and Earlier and Later buttons that order it among
+its group's packs. In edit mode each group heading has ▲ and ▼ to order the
+groups, ✎ to rename the group in place, and Ungroup, which takes a second
+press and leaves the group's packs under Other. Claude sets groups with the
+pack tool: `group` puts a pack in a group by
+name, in any case, and makes the group at the end of the list when none has
+that name (`''` takes the pack out); `create` takes the same `group`;
+`move` puts a pack at a position among its group's packs, or a group at a
+position among the groups; `rename` with a `group` renames it. A group with
+no pack left is deleted. `list` shows the packs grouped in the pane's order.
+The groups are kept in the store beside the packs; packs saved before
+groups existed have none and show as before, with no heading, until a group
+is made. The text Claude reads with your prompts lists the picked packs
+without their groups.
 
 How much Claude may change packs without you is set by permission rules on
 the tool, in your `settings.json` (`delete` always asks on the card, unless a
@@ -736,8 +794,11 @@ the tool, in your `settings.json` (`delete` always asks on the card, unless a
   Claude entirely, `list` included, and the pane works as before:
   `"permissions": { "deny": ["mcp__agent-team__skill_packs"] }`
 
-`list` also names the skill plugins that
-are off here, with their skills, and your prompt names them once per
+`list` names every pack without its skills; with `pack` or `group` it gives
+those packs with their skills, with `plugin` an off plugin's, and with
+`skills` it searches names, descriptions, pack names and abouts, the skills in
+no pack and the plugins off here. The plain `list` also names the skill plugins that
+are off here, with how many skills each has, and your prompt names them once per
 conversation (again after a change, a compaction, a `/clear`, a resume or a
 new session); a picked
 pack holding skills that are off adds one line naming them. `enable` (a
@@ -796,7 +857,10 @@ quotes only agents that started since.
 
 File clashes: every subagent's successful edits (Edit, MultiEdit, Write,
 NotebookEdit) are kept on its row, relative to the project folder, and a new
-spawn keeps the paths its brief names. A subagent that edits a file another
+spawn keeps the paths its brief names the same way. An agent in a folder of
+its own (the call's `cwd`, or the worktree the engine gives it, read from
+`$.agent.list()`) names files from there, so its copy of a file is not the
+project's. A subagent that edits a file another
 running agent has edited reads one line naming that agent, once per file and
 agent. A new spawn whose brief names a path a running agent's brief named or
 its edits touched (a folder covers what is under it) gets a row warning naming
@@ -841,6 +905,24 @@ the chip asks only for /reload-plugins, with no button, even when the daily
 check finds the release again, until the plugins are reloaded. A step that fails
 stops the update and says why; while it runs, the chip says so and a second
 press does nothing. The mod calls no model and costs no tokens.
+
+Windows on different versions: each start keeps its version in the store
+(`runningVersion`) when no newer one is there. A window reads it at the start
+and before each prompt you type. When a newer version started after this
+window's code was loaded, the strip says which, with a button that runs
+`/reload-plugins`, and a toast says it once. A newer version that ran before,
+as when you go back to an older release, says nothing.
+
+Team rules after an update: each start compares the block in your global
+`CLAUDE.md` with the rules this version ships. A text an earlier version
+shipped raises a card with "Update rules", which does what `/agent-team rules`
+does; a block with your own edits raises one that says so, with "Replace my
+edits" and "Keep mine". The press reads the file again, and a block that
+changed meanwhile only changes the card. The store keeps the rules each
+version found up to date or was answered about (`rulesSeen`, the last 20), so
+"Not now" and edits made over rules that were up to date raise nothing until
+the plugin ships other rules, and a window on an older version does not take
+a newer one's rules for your edits.
 
 Resources: the drawing is a few SVG leaves drawn as sandboxed interactive
 frames, each with a fixed size. The desktop app rebuilds a plain image on

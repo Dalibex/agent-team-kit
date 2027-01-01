@@ -23,7 +23,7 @@ import {
   setupRootOf,
   setupStateIn,
   setupStateOf,
-  skillNameOf,
+  skillDescriptionOf, skillNameOf,
   worktreeSetupOf,
   TESTS_RULE,
 } from '../hooks/state'
@@ -129,6 +129,12 @@ test('the installed plugins are read for this project, with their skills from SK
   expect(installedFrom('not json', '/')).toEqual([])
   expect(skillNameOf('---\nname: "quoted"\n---\n')).toBe('quoted')
   expect(skillNameOf('# no frontmatter')).toBeUndefined()
+  // the description, for the pack tool's search: plain, quoted, or a folded block
+  expect(skillDescriptionOf('---\nname: a\ndescription: Runs cron jobs\n---\n')).toBe('Runs cron jobs')
+  expect(skillDescriptionOf('---\ndescription: "Quoted: yes"\nname: a\n---\n')).toBe('Quoted: yes')
+  expect(skillDescriptionOf('---\nname: a\ndescription: >\n  Folded over\n  two lines\nlicense: MIT\n---\n')).toBe('Folded over two lines')
+  expect(skillDescriptionOf('---\nname: a\n---\n')).toBe('')
+  expect(skillDescriptionOf('no frontmatter')).toBe('')
   // local over project over user
   expect(enabledFrom([{ enabledPlugins: { 'a@m': true, 'b@m': false } }, {}, { enabledPlugins: { 'a@m': false } }])).toEqual({ 'a@m': false, 'b@m': false })
   const seen = pluginsSeen(
@@ -158,7 +164,7 @@ test('the Inactive pack lists the skills of the plugins off here, by plugin, rea
   expect(await find($, { type: 'Text', text: /rust-guides|web@kit/ })).toBeUndefined()
   // nothing there to pick or edit, and the packs stay as they were
   expect(await find($, { type: 'Button', key: 'pack-pick' })).toBeUndefined()
-  expect(world.stored.skillPacks2).toBeUndefined()
+  expect(world.stored.packShelf).toBeUndefined()
 })
 
 // ------------------------------------------------------------ the model's notes and the enable request
@@ -186,6 +192,29 @@ test('a picked pack with skills that are off names them, and the off plugins are
   await press($, 'skills-edit', 'pack-btn-0')
   expect(String((await find($, { type: 'Button', key: 'pack-slot-1' }))?.props.label)).toBe('○ blender-core')
   expect(await find($, { type: 'Button', key: 'pack-enable-blender-skills@dalibex-skills' })).toBeDefined()
+})
+
+test('the pack tool lists the plugins off here by name and count, and gives one plugin\'s skills when asked', async ($, on) => {
+  const world = boot(on, { env: { HOME }, store: PICKED })
+  await startOn($, world)
+  const listed = answered(await packTool($, { action: 'list' }))
+  expect(listed).toContain('Skill plugins off here (enable asks the person; list with plugin gives their skills):\n- blender-skills@dalibex-skills (2)\n- superpowers@synced (')
+  expect(listed).not.toContain('blender-skills:blender-core')
+  expect(answered(await packTool($, { action: 'list', plugin: 'blender-skills@dalibex-skills' }))).toBe(
+    'Skill plugin blender-skills@dalibex-skills, off here (enable asks the person): blender-skills:blender-core, blender-skills:blender-export',
+  )
+  expect(answered(await packTool($, { action: 'list', plugin: 'nope@x' }))).toBe('No plugin "nope@x" is off here.')
+  // a search by skill names the packs and the plugins off here that hold it, and nothing else
+  expect(answered(await packTool($, { action: 'list', skills: ['blender-export'] }))).toBe(
+    'Off here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-export"',
+  )
+  // an off plugin's skill is found by the description its SKILL.md gives
+  expect(answered(await packTool($, { action: 'list', skills: ['basics'] }))).toBe(
+    'Off here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-core" (Blender basics)',
+  )
+  expect(answered(await packTool($, { action: 'list', skills: ['blender-core'] }))).toBe(
+    'Packs holding blender-core:\n- id p1, "Art": "blender-skills:blender-core"\nOff here, enable asks the person:\n- blender-skills@dalibex-skills: "blender-skills:blender-core"',
+  )
 })
 
 test('a skill off in skillOverrides is not offered nor sent to agents, is named once, greyed in its pack and listed in Inactive', async ($, on) => {
@@ -954,8 +983,8 @@ test('the full rules go to a new interactive conversation only when CLAUDE.md ho
   world.files[file] = SLIM
   const slim = await leadOf($, 'startup')
   expect(slim).toContain(RULES_TEXT)
-  expect(slim).toContain('Spawn agent-team:tester with effort "high" (the person\'s choice).')
-  expect(slim).not.toContain('agent-team:implementer with effort')
+  expect(slim).toContain("agent-team:tester runs on Sonnet at high effort, the person's choice: it applies on its own")
+  expect(slim).not.toContain('agent-team:implementer runs on')
   expect(slim).toContain(TESTS_RULE)
   expect(await leadOf($, 'clear')).toContain(RULES_TEXT)
   expect(await leadOf($, 'compact')).toContain(RULES_TEXT)
@@ -1054,6 +1083,21 @@ test('the fallback send of the setup prompt as the person records the fingerprin
   expect(world.submitted[0]?.text).toBe(setupPrompt('es'))
   expect(Object.keys(world.stored.projectSetup as object)).toEqual(['/'])
   expect(await find($, { type: 'Button', key: 'setup-run' })).toBeUndefined()
+})
+
+test("a setup marked while the store cannot be read does not lose the other projects' setups", async ($, on) => {
+  const others = { '/one': { fingerprint: 'a', at: 1 }, '/two': { fingerprint: 'b', at: 2, never: true } }
+  const world = boot(on, { env: { HOME }, store: { projectSetup: others } })
+  world.files['/package.json'] = '{}'
+  await desktopStart($, world)
+  world.failStoreGet = key => key === 'projectSetup'
+  await $.prompt.submit({ text: setupPrompt('es'), asUser: true, origin: { kind: 'plugin', name: 'agent-team', asUser: true } } as never)
+  await world.clock.advance(10)
+  expect(world.stored.projectSetup).toEqual(others)
+  world.failStoreGet = undefined
+  await $.prompt.submit({ text: setupPrompt('es'), asUser: true, origin: { kind: 'plugin', name: 'agent-team', asUser: true } } as never)
+  await world.clock.advance(10)
+  expect(Object.keys(world.stored.projectSetup as object).sort()).toEqual(['/', '/one', '/two'])
 })
 
 for (const answer of [{ isFilled: false, refusal: 'dialog' }, { isFilled: false }]) {

@@ -19,6 +19,18 @@ export type UpdateRecord = {
   toasted?: string
 }
 
+/** Kept in `$.store` across sessions: the newest version of the plugin a session has started on, and when one last did. */
+export const RUNNING_KEY = 'runningVersion'
+export type Running = { version: string; at: number }
+
+/** The running version read back from the store, or undefined when it holds none. */
+export const runningFrom = (value: unknown): Running | undefined => {
+  if (value === null || typeof value !== 'object') return undefined
+  const { version, at } = value as Record<string, unknown>
+
+  return typeof version === 'string' && parseVersion(version) !== undefined && typeof at === 'number' ? { version, at } : undefined
+}
+
 /** A version as three numbers, or undefined when it does not start with `X.Y.Z` (a leading `v` is allowed). */
 export const parseVersion = (text: string): [number, number, number] | undefined => {
   const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(text.trim())

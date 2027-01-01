@@ -78,7 +78,7 @@ and [Create custom subagents](https://code.claude.com/docs/en/sub-agents).
 | 🔦 | `explorer` | Haiku | Searches and reads code, never edits. Sent to read, search or summarise more than three files, or a long one, that Claude will not edit. |
 | 🔨 | `implementer` | Sonnet | Makes an agreed change and verifies it with tests or a build. Sent for independent pieces that run in parallel. |
 | 🧪 | `tester` | Sonnet | Writes and runs tests; reports bugs in production code instead of fixing them. Sent when a suite run would flood Claude's context. |
-| 🔍 | `reviewer` | Opus | Reviews a finished diff before a commit; the costliest, so only for non-trivial changes. |
+| 🔍 | `reviewer` | Opus | Reviews a finished diff before a commit; the costliest by default, so only for non-trivial changes. |
 
 - ✂️ **Short reports.** Each agent leads with its result, keeps to a word
   budget and quotes only the count lines and failures of command output.
@@ -92,7 +92,8 @@ and [Create custom subagents](https://code.claude.com/docs/en/sub-agents).
   continued.
 - 🎛️ **Models and effort.** The Models block in the Team tab sets each
   role's model and effort, from the next agent on; "Reset" brings back the
-  defaults. A model Claude names for one task still wins.
+  defaults. What you pick there wins over a model Claude names; only for a
+  role on its defaults can Claude ask for Opus for one hard task.
 - 🤝 **Delegation.** Out of the box, Claude Code's Agent tool tells Claude
   not to delegate unless asked. The plugin replaces that paragraph with one
   that presents the team as offered, says when an agent pays off and points
@@ -187,7 +188,7 @@ text.
 Instead of typing `/skill` before each request, pick skills in the Skills
 tab:
 
-- **Packs**: twenty-four packs, each with a name you type and up to 99
+- **Packs**: up to forty-eight packs, each with a name you type and up to 99
   skills, shown twenty a page. When a pack is picked, every request you send
   offers its skills to Claude with what each one does, and Claude loads
   those that fit the request. The full list goes once and again when it
@@ -227,8 +228,10 @@ agent actually loaded, so you can tell whether a pack is too broad.
 ## 📜 Team rules
 
 `/agent-team rules` adds the team rules to your global `CLAUDE.md`, and
-`/agent-team rules off` removes them. Run it again after an update to bring
-them up to date. To keep them out of your `CLAUDE.md`, `/agent-team rules
+`/agent-team rules off` removes them. When an update brings new rules, the
+pane shows a card with an **Update rules** button that replaces the block and
+leaves a copy of the file beside it. If you edited the block, the card says so
+and lets you keep yours. To keep them out of your `CLAUDE.md`, `/agent-team rules
 slim` shows, and `/agent-team rules slim yes` writes, a one-line pointer in
 place of the block (with a backup, and a warning when it replaces your own
 edits); the plugin then gives Claude the full rules at the start of each
@@ -288,7 +291,9 @@ claude plugin marketplace update agent-team-kit
 claude plugin update agent-team@agent-team-kit
 ```
 
-then run `/reload-plugins` in Claude Code, or open a new session. You can
+then run `/reload-plugins` in Claude Code, or open a new session. Your packs,
+picks and settings carry over. A window left open on the older version says so
+at its next prompt, with a **Reload plugins** button. You can
 also enable auto-update for the `agent-team-kit` marketplace in `/plugin` →
 Marketplaces.
 

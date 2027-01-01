@@ -132,20 +132,22 @@ test('a session whose store holds choices draws them and runs on them', async ($
 
 // ------------------------------------------------------------ the Agent call
 
-test('a role moved off its defaults fills what the call left unset', () => {
-  const models = { ...DEFAULT_MODELS, tester: { model: 'opus', effort: 'high' } } as const
+test("a role moved off its defaults runs on the person's choice, whatever the call names", () => {
+  const models = { ...DEFAULT_MODELS, tester: { model: 'opus', effort: 'high' }, reviewer: { model: 'opus', effort: 'xhigh' } } as const
   expect(chosenFor({ subagent_type: 'agent-team:tester' }, models)).toEqual({ model: 'opus', effort: 'high' })
-  // Claude's own model for the call wins; the effort it left unset is the chosen one
-  expect(chosenFor({ subagent_type: 'agent-team:tester', model: 'sonnet' }, models)).toEqual({ model: 'sonnet', effort: 'high' })
-  expect(chosenFor({ subagent_type: 'agent-team:tester', model: 'haiku', effort: 'low' }, models)).toEqual({ model: 'haiku', effort: 'low' })
+  expect(chosenFor({ subagent_type: 'agent-team:tester', model: 'sonnet' }, models)).toEqual({ model: 'opus', effort: 'high' })
+  expect(chosenFor({ subagent_type: 'agent-team:tester', model: 'haiku', effort: 'low' }, models)).toEqual({ model: 'opus', effort: 'high' })
+  // only the effort was moved: the model shown beside it is the person's too
+  expect(chosenFor({ subagent_type: 'agent-team:reviewer', model: 'sonnet' }, models)).toEqual({ model: 'opus', effort: 'xhigh' })
   // a role on its defaults, another agent type, the old bare names or no type: the call is left as it came
-  expect(chosenFor({ subagent_type: 'agent-team:reviewer' }, models)).toBeUndefined()
+  expect(chosenFor({ subagent_type: 'agent-team:implementer' }, models)).toBeUndefined()
+  expect(chosenFor({ subagent_type: 'agent-team:implementer', model: 'opus' }, models)).toBeUndefined()
   expect(chosenFor({ subagent_type: 'general-purpose' }, models)).toBeUndefined()
   expect(chosenFor({ subagent_type: 'tester' }, models)).toBeUndefined()
   expect(chosenFor({}, models)).toBeUndefined()
 })
 
-test('the Agent call carries the chosen model and effort; an explicit model from Claude wins', async ($, on) => {
+test('the Agent call carries the chosen model and effort, also when Claude names others', async ($, on) => {
   const world = boot(on)
   await start($)
   await openActions($)
@@ -157,13 +159,13 @@ test('the Agent call carries the chosen model and effort; an explicit model from
   expect(plain.model).toBe('opus')
   expect(plain.effort).toBe('high')
 
-  const escalated = await callAgent($, world, { subagent_type: 'agent-team:implementer', model: 'sonnet' })
-  expect(escalated.model).toBe('sonnet')
-  expect(escalated.effort).toBe('high')
+  const named = await callAgent($, world, { subagent_type: 'agent-team:implementer', model: 'sonnet' })
+  expect(named.model).toBe('opus')
+  expect(named.effort).toBe('high')
 
   const both = await callAgent($, world, { subagent_type: 'agent-team:implementer', model: 'haiku', effort: 'low' })
-  expect(both.model).toBe('haiku')
-  expect(both.effort).toBe('low')
+  expect(both.model).toBe('opus')
+  expect(both.effort).toBe('high')
 })
 
 test('a role on its defaults and other agent types are called as Claude wrote it', async ($, on) => {
@@ -175,6 +177,10 @@ test('a role on its defaults and other agent types are called as Claude wrote it
   const reviewer = await callAgent($, world, { subagent_type: 'agent-team:reviewer' })
   expect('model' in reviewer).toBe(false)
   expect('effort' in reviewer).toBe(false)
+  // the team rules let Claude raise a role nobody moved, for one hard task
+  const raised = await callAgent($, world, { subagent_type: 'agent-team:implementer', model: 'opus' })
+  expect(raised.model).toBe('opus')
+  expect('effort' in raised).toBe(false)
 
   for (const type of ['general-purpose', 'tester', 'Explore']) {
     const other = await callAgent($, world, { subagent_type: type })
@@ -327,13 +333,18 @@ test('a moved role is named with its chosen model, and its effort when that move
   // off Opus the reviewer is no longer called the costliest
   expect(text).toContain('`agent-team:reviewer` (Sonnet, reviews a finished diff; only for non-trivial changes)')
   expect(text).not.toContain('Haiku')
+  // the choice applies on its own: Claude is told not to name a model for those roles, and only for those
+  expect(text).toContain('The user chose the model and effort of the explorer, the tester and the reviewer: they apply on their own, so name neither in those calls.')
+  expect(teamDelegation({ ...DEFAULT_MODELS, implementer: { model: 'opus', effort: 'xhigh' } })).toContain(
+    'The user chose the model and effort of the implementer: they apply on their own, so name neither in that call.',
+  )
 })
 
-test('a reviewer already set to high effort or above is not told to raise it', () => {
-  for (const effort of ['high', 'xhigh', 'max'] as const) {
-    expect(teamDelegation({ ...DEFAULT_MODELS, reviewer: { model: 'opus', effort } })).not.toContain('effort: "high"')
+test('only a reviewer on its defaults is asked for more effort on a delicate change', () => {
+  expect(teamDelegation(DEFAULT_MODELS)).toContain('The user asks that the reviewer\'s call pass `effort: "high"`')
+  for (const effort of ['low', 'high', 'xhigh', 'max'] as const) {
+    expect(teamDelegation({ ...DEFAULT_MODELS, reviewer: { model: 'opus', effort } }), effort).not.toContain('effort: "high"')
   }
-  expect(teamDelegation({ ...DEFAULT_MODELS, reviewer: { model: 'opus', effort: 'low' } })).toContain('The user asks that the reviewer\'s call pass `effort: "high"`')
 })
 
 test('the Agent tool is described with the models in the store, even before the session read them', async ($, on) => {
@@ -396,13 +407,13 @@ test("a store that cannot be read gives the Agent call this window's choice, and
   expect(sent.model).toBe('opus')
 })
 
-test('an explicit model the pane does not offer survives the rewrite, and a fork is called as written', async ($, on) => {
+test('a model the pane does not offer gives way to the choice too, and a fork is called as written', async ($, on) => {
   const world = boot(on)
   await start($)
   await openActions($)
   await press($, 'model-implementer')
   const fable = await callAgent($, world, { subagent_type: 'agent-team:implementer', model: 'fable' })
-  expect(fable.model).toBe('fable')
+  expect(fable.model).toBe('opus')
   expect(fable.effort).toBe('medium')
   const fork = await callAgent($, world, { subagent_type: 'fork' })
   expect('model' in fork).toBe(false)

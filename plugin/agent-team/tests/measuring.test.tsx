@@ -126,6 +126,14 @@ test('with measuring on, a session without the team still writes its line: the c
   expect((line.estimatedSavings as { usd: number }).usd).toBe(0)
 })
 
+test('with measuring on, a session that ends without a turn or a cost writes no ledger line', async ($, on) => {
+  // An old session reopened and closed again ends with nothing to measure: its line would only skew the counts.
+  const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
+  await start($)
+  await endSession($)
+  expect(world.written.filter(path => path === LEDGER)).toEqual([])
+})
+
 test('with measuring on, the ledger prices one-hour cache writes at 2 × input and keeps them in the tokens', async ($, on) => {
   const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
   await start($)
@@ -161,6 +169,7 @@ test('with measuring on, a session with the team writes each role\'s runs, round
 test('a ledger write that fails is logged to the debug log, and the session end goes on', async ($, on) => {
   const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
   await start($)
+  await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 100))
   world.failWrite = path => path === LEDGER
   await endSession($)
   expect(world.files[LEDGER]).toBeUndefined()
@@ -178,6 +187,7 @@ test('with measuring on, the ledger counts the pane\'s functions the session use
   await $.tool.call({ tool: PACKS, action: 'list' } as never)
   await $.tool.call({ tool: USAGE } as never)
   await $.tool.call({ tool: USAGE } as never)
+  await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 100))
   await endSession($)
 
   const [line] = ledgerOf(world)
@@ -187,6 +197,7 @@ test('with measuring on, the ledger counts the pane\'s functions the session use
 test('a session that used none of them writes an empty count', async ($, on) => {
   const world = boot(on, { env, store: { [MEASURE_KEY]: true } })
   await start($)
+  await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 100))
   await endSession($)
   expect(ledgerOf(world)[0]?.uses).toEqual({})
 })
@@ -198,6 +209,7 @@ test('with measuring off the functions are not counted: a later switch-on starts
   await onTab($, 'usage')
   await openUsageFolds($)
   await press($, 'toggle-measure')
+  await finish($, undefined, 'answer', usage('claude-opus-5-5', 1000, 100))
   await endSession($)
   expect(ledgerOf(world)[0]?.uses).toEqual({})
 })

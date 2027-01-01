@@ -12,7 +12,7 @@ import {
   isOverCost,
   questionsOf,
 } from '../hooks/state'
-import { boot, finish, PANE, spawn, start, test, usage, openActions } from './support'
+import { boot, finish, openActions, PANE, spawn, start, storedPacks, test, usage } from './support'
 
 const ENGLISH = { LANG: 'en_US.UTF-8' } as const
 
@@ -377,7 +377,7 @@ test('deleting a pack removes its zones from every project of the book and drops
   await openActions($)
   expect(answered(await deleteByCard($, 'p1'))).toContain('Asked the person to delete')
   expect(world.stored.packZones).toEqual({ '/a': { p2: ['api/**'] }, '/c': { p2: ['svc/**'] }, '/d/with space': { p3: ['docs/**'] } })
-  expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
+  expect(storedPacks(world)[0]).toBeNull()
   expect(answered(await packTool($, { action: 'list' }))).toContain('zone here: api/**')
 })
 
@@ -401,7 +401,7 @@ test('deleting a pack with no zones anywhere writes nothing to the zone book', a
   await $.session.start({ cwd: '/a', surface: 'desktop', isInteractive: true })
   await openActions($)
   expect(answered(await deleteByCard($, 'p3'))).toContain('Asked the person to delete')
-  expect((world.stored.skillPacks2 as unknown[])[2]).toBeNull()
+  expect(storedPacks(world)[2]).toBeNull()
   expect(writes).toBe(0)
   expect(world.stored.packZones).toEqual({ '/a': { p1: ['web/**'] }, '/b': { p2: ['api/**'] } })
 })
@@ -415,7 +415,7 @@ test('a zone book write that fails leaves the book as it was and the delete done
   const ran = (await deleteByCard($, 'p1')) as { isError?: boolean }
   expect(answered(ran)).toContain('Asked the person to delete')
   expect(ran.isError).not.toBe(true)
-  expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
+  expect(storedPacks(world)[0]).toBeNull()
   expect(world.stored.packZones).toEqual(book)
   // the pack tool still works afterwards
   expect(answered(await packTool($, { action: 'list' }))).toContain('Backend')

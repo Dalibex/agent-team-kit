@@ -7,7 +7,7 @@ import { LEVEL_COLOR } from '../hooks/look'
 import { TESTS_RULE, compactNotes, EMPTY, hasCommandOutput, packContext, packsFrom, roundNote, teamRowAddressed, textHash } from '../hooks/state'
 import { contextLimitOf, contextOfUsage } from '../hooks/usage'
 import type { AgentRow } from '../types'
-import { boot, PANE, shows, spawn, start } from './support'
+import { boot, PANE, shows, spawn, start, storedPacks, writeShelf } from './support'
 
 /** Sends a prompt the way the person's Enter does. */
 const ask = ($: Engine, text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
@@ -45,8 +45,8 @@ test('the pack tool is registered at session start with a short description and 
   await openActions($)
   const tool = world.tools.find(one => one.name === 'skill_packs')
   expect(tool).toBeDefined()
-  expect((tool?.description ?? '').length).toBeLessThan(400)
-  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","delete","enable","zone","about"]')
+  expect((tool?.description ?? '').length).toBeLessThan(450)
+  expect(JSON.stringify(tool?.inputSchema)).toContain('"enum":["list","create","rename","add","remove","set","split","audit","delete","enable","zone","about","group","move"]')
 })
 
 test('the pack tool creates, lists, adds, removes, sets, renames and deletes packs in the store the pane reads', async ($, on) => {
@@ -57,31 +57,35 @@ test('the pack tool creates, lists, adds, removes, sets, renames and deletes pac
 
   const made = await packTool($, { action: 'create', name: '  Web   work ', skills: ['code-review'] })
   expect(answered(made)).toContain('Created:')
-  const id = packsFrom(world.stored.skillPacks2)[0]?.id ?? ''
-  expect(packsFrom(world.stored.skillPacks2)[0]).toEqual({ id, name: 'Web work', skills: ['code-review'] })
+  const id = storedPacks(world)[0]?.id ?? ''
+  expect(storedPacks(world)[0]).toEqual({ id, name: 'Web work', skills: ['code-review'] })
   // the pane shows it at once
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(String((await ui.find({ type: 'Button', key: 'pack-btn-0' }))?.props.label)).toBe('Web work (1)')
   await ui.unmount()
 
   await packTool($, { action: 'add', pack: 'Web work', skills: ['frontend-design:frontend-design', 'code-review'] })
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review', 'frontend-design:frontend-design'])
+  expect(storedPacks(world)[0]?.skills).toEqual(['code-review', 'frontend-design:frontend-design'])
+  // the list names the pack without its skills; asked for the pack, it gives them exactly
   const listed = answered(await packTool($, { action: 'list' }))
-  expect(listed).toContain(`- id ${id}, "Web work" (2): "code-review", "frontend-design:frontend-design"`)
+  expect(listed).toContain(`- id ${id}, "Web work" (2)`)
+  expect(listed).not.toContain('"code-review"')
+  expect(answered(await packTool($, { action: 'list', pack: 'Web work' }))).toBe(`Skill pack:\n- id ${id}, "Web work" (2): "code-review", "frontend-design:frontend-design"`)
+  expect(answered(await packTool($, { action: 'list', pack: 'ghost' }))).toBe('No pack "ghost".')
 
   await packTool($, { action: 'remove', pack: id, skills: ['code-review'] })
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['frontend-design:frontend-design'])
+  expect(storedPacks(world)[0]?.skills).toEqual(['frontend-design:frontend-design'])
   await packTool($, { action: 'set', pack: id, skills: ['code-review'] })
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review'])
+  expect(storedPacks(world)[0]?.skills).toEqual(['code-review'])
   await packTool($, { action: 'rename', pack: id, name: 'Review' })
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Review')
+  expect(storedPacks(world)[0]?.name).toBe('Review')
 
   // a delete asks the person on a card in the pane; their Delete deletes it
   const deleted = answered(await packTool($, { action: 'delete', pack: 'Review' }))
   expect(deleted).toContain('"Review"')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Review')
+  expect(storedPacks(world)[0]?.name).toBe('Review')
   await pressPane($, `pack-delete-yes-${id}`)
-  expect(packsFrom(world.stored.skillPacks2)[0]).toBeNull()
+  expect(storedPacks(world)[0]).toBeNull()
 })
 
 test('the pack tool leaves out skills the session does not have, says which, and does the rest', async ($, on) => {
@@ -91,7 +95,7 @@ test('the pack tool leaves out skills the session does not have, says which, and
   await openActions($)
   const made = answered(await packTool($, { action: 'create', name: 'Mixed', skills: ['code-review', 'gone'] }))
   expect(made).toContain('Not installed in this session, left out: gone.')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review'])
+  expect(storedPacks(world)[0]?.skills).toEqual(['code-review'])
 })
 
 test('the pack tool keeps a skill that ships with Claude Code', async ($, on) => {
@@ -101,14 +105,14 @@ test('the pack tool keeps a skill that ships with Claude Code', async ($, on) =>
   await openActions($)
   const made = answered(await packTool($, { action: 'create', name: 'Mods', skills: ['plugin-authoring'] }))
   expect(made).not.toContain('Not installed')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['plugin-authoring'])
+  expect(storedPacks(world)[0]?.skills).toEqual(['plugin-authoring'])
   const added = answered(await packTool($, { action: 'add', pack: 'Mods', skills: ['code-review'] }))
   expect(added).not.toContain('Not installed')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['plugin-authoring', 'code-review'])
+  expect(storedPacks(world)[0]?.skills).toEqual(['plugin-authoring', 'code-review'])
 })
 
 test('the pack tool refuses what it cannot do, with a reason', async ($, on) => {
-  const full = Array.from({ length: 24 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
+  const full = Array.from({ length: 48 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, skills: [] }))
   const world = boot(on, { store: { skillPacks: [{ id: 'a', name: 'Same', skills: [] }, { id: 'b', name: 'Same', skills: [] }] } })
   await start($)
   await openActions($)
@@ -116,8 +120,8 @@ test('the pack tool refuses what it cannot do, with a reason', async ($, on) => 
   expect(answered(await packTool($, { action: 'delete', pack: 'nope' }))).toContain('No pack "nope".')
   expect(answered(await packTool($, { action: 'create', name: 'Same' }))).toContain('A pack is already named "Same".')
   expect(answered(await packTool($, { action: 'create', name: '   ' }))).toContain('Give the pack a name.')
-  world.stored.skillPacks2 = full
-  expect(answered(await packTool($, { action: 'create', name: 'One more' }))).toContain('All 24 pack slots are taken')
+  writeShelf(world, { packs: full })
+  expect(answered(await packTool($, { action: 'create', name: 'One more' }))).toContain('All 48 pack slots are taken')
 })
 
 /** Presses one button of the pane, on the desktop. */
@@ -150,7 +154,7 @@ test('the tool\'s delete deletes nothing: it raises a card with the pack, its sk
   const ran = answered(await packTool($, { action: 'delete', pack: 'Web' }))
   expect(ran).toContain('Asked the person to delete the pack "Web" in the agent-team pane')
   expect(ran).toContain('Wait for them.')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Web')
+  expect(storedPacks(world)[0]?.name).toBe('Web')
   expect(await findPane($, { type: 'Text', text: /^Claude pide borrar el pack "Web"$/ })).toBeDefined()
   expect(await findPane($, { type: 'Text', text: /^Skills: 2 · proyectos que lo eligen o le dan una zona: 3$/ })).toBeDefined()
   expect(await findPane($, { type: 'Button', key: 'pack-delete-yes-p1' })).toBeDefined()
@@ -166,7 +170,7 @@ test('Delete on the card deletes the pack through the pane\'s own path, and the 
   await openActions($)
   await packTool($, { action: 'delete', pack: 'p1' })
   await pressPane($, 'pack-delete-yes-p1')
-  expect(packsFrom(world.stored.skillPacks2)[0]).toBeNull()
+  expect(storedPacks(world)[0]).toBeNull()
   expect(world.stored.packZones).toEqual({})
   expect(await findPane($, { type: 'Button', key: 'pack-delete-yes-p1' })).toBeUndefined()
   await ask($, 'hola')
@@ -182,7 +186,7 @@ test('Keep on the card drops it and keeps the pack, and the model hears so on th
   await openActions($)
   await packTool($, { action: 'delete', pack: 'p1' })
   await pressPane($, 'pack-delete-no-p1')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Web')
+  expect(storedPacks(world)[0]?.name).toBe('Web')
   expect(await findPane($, { type: 'Button', key: 'pack-delete-yes-p1' })).toBeUndefined()
   await ask($, 'hola')
   expect(world.submitted.at(-1)?.context).toContain('The person kept the pack "Web": it was not deleted.')
@@ -207,7 +211,7 @@ test('a pack deleted in the pane takes its delete card with it, and no note foll
   await pressPane($, 'pack-btn-0')
   await pressPane($, 'pack-delete')
   await pressPane($, 'pack-delete')
-  expect(packsFrom(world.stored.skillPacks2)[0]).toBeNull()
+  expect(storedPacks(world)[0]).toBeNull()
   expect(await findPane($, { type: 'Button', key: 'pack-delete-yes-p1' })).toBeUndefined()
   await ask($, 'hola')
   expect((world.submitted.at(-1)?.context ?? []).some(line => line.includes('the pack'))).toBe(false)
@@ -218,7 +222,7 @@ test('a card answered for a pack another window deleted is dropped with no note'
   await start($)
   await openActions($)
   await packTool($, { action: 'delete', pack: 'p1' })
-  world.stored.skillPacks2 = [null]
+  writeShelf(world, { packs: [null] })
   await pressPane($, 'pack-delete-no-p1')
   expect(await findPane($, { type: 'Button', key: 'pack-delete-yes-p1' })).toBeUndefined()
   await ask($, 'hola')
@@ -442,7 +446,7 @@ test('the pack tool refuses a subagent: the packs are the main session\'s', asyn
   await openActions($)
   const ran = await packTool($, { action: 'create', name: 'Sneaky', agentId: 'implementer-1' })
   expect(answered(ran)).toContain('Only the main session can use skill_packs')
-  expect(packsFrom(world.stored.skillPacks2 ?? []).every(one => one === null)).toBe(true)
+  expect(storedPacks(world).every(one => one === null)).toBe(true)
 })
 
 test('a pack change is served at tool.run, after the permission check: a deny or an unanswered ask stops it, an allow lets it through, and listing needs no permission', async ($, on) => {
@@ -453,23 +457,28 @@ test('a pack change is served at tool.run, after the permission check: a deny or
   world.packCheck = { decision: 'deny', reason: 'Denied by rule mcp__agent-team__skill_packs.' }
   // a denied call never reaches tool.run, so nothing changes (it would, were the change served at tool.call, ahead of the check)
   expect(answered(await packTool($, { action: 'delete', pack: 'p1' }))).toContain('Denied by rule mcp__agent-team__skill_packs.')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Web')
+  expect(storedPacks(world)[0]?.name).toBe('Web')
   // listing is served at tool.call and needs no permission
   expect(answered(await packTool($, { action: 'list' }))).toContain('"Web"')
+  // so is the audit, which changes nothing either
+  expect(answered(await packTool($, { action: 'audit' }))).toContain('Pack audit: 1 pack')
+  // a split changes packs, picks and zones: it waits for the permission like any change
+  await packTool($, { action: 'split', pack: 'p1', skills: ['code-review'], into: 'Other' })
+  expect(storedPacks(world).filter(p => p !== null)).toHaveLength(1)
   world.packCheck = { decision: 'ask' }
   // an ask is Claude Code's to settle with a dialog; the test engine has nobody to answer it, so it holds the change, and the kit's own text is not what says so
   expect(answered(await packTool($, { action: 'rename', pack: 'p1', name: 'X' }))).not.toContain("they can make it in the agent-team pane's Skills tab")
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Web')
+  expect(storedPacks(world)[0]?.name).toBe('Web')
   world.packCheck = { decision: 'allow' }
   expect(answered(await packTool($, { action: 'rename', pack: 'p1', name: 'Y' }))).not.toContain('permission')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Y')
+  expect(storedPacks(world)[0]?.name).toBe('Y')
   // the change itself runs at tool.run: called there directly, the tool's body applies it
   await $.tool.run({ tool: 'mcp__agent-team__skill_packs', action: 'rename', pack: 'p1', name: 'Z' } as never)
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Z')
+  expect(storedPacks(world)[0]?.name).toBe('Z')
   // and a subagent is refused there too
   const refused = await $.tool.run({ tool: 'mcp__agent-team__skill_packs', action: 'rename', pack: 'p1', name: 'Sneaky', agentId: 'implementer-1' } as never)
   expect(answered(refused)).toContain('Only the main session')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.name).toBe('Z')
+  expect(storedPacks(world)[0]?.name).toBe('Z')
 })
 
 test('the pack tool takes only skill-shaped names and says which it left out', async ($, on) => {
@@ -480,7 +489,7 @@ test('the pack tool takes only skill-shaped names and says which it left out', a
   const made = answered(await packTool($, { action: 'create', name: 'Odd', skills: ['code-review', 'rm -rf /', 'x'.repeat(101), 'a/b'] }))
   expect(made).toContain('Not skill names, left out:')
   expect(made).toContain('"rm -rf /"')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual(['code-review'])
+  expect(storedPacks(world)[0]?.skills).toEqual(['code-review'])
 })
 
 test('with the session skill list unreadable, the pack tool refuses to add skills', async ($, on) => {
@@ -491,7 +500,7 @@ test('with the session skill list unreadable, the pack tool refuses to add skill
   await openActions($)
   const ran = answered(await packTool($, { action: 'add', pack: 'p1', skills: ['code-review'] }))
   expect(ran).toContain("The session's skill list could not be read")
-  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toEqual([])
+  expect(storedPacks(world)[0]?.skills).toEqual([])
 })
 
 test('a pane change and a tool change made at once both land', async ($, on) => {
@@ -510,7 +519,7 @@ test('a pane change and a tool change made at once both land', async ($, on) => 
     packTool($, { action: 'rename', pack: 'p1', name: 'Front' }),
   ])
   world.onStoreGet = slow
-  const kept = packsFrom(world.stored.skillPacks2)[0]
+  const kept = storedPacks(world)[0]
   expect(kept?.name).toBe('Front')
   expect(kept?.skills).toEqual(['code-review', 'frontend-design:frontend-design'])
 })
@@ -674,6 +683,111 @@ test('an edit with a pack picked and none of its skills loaded carries one line,
   await $.turn.start({ text: 'tres', turnId: 't3' } as never)
   await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test('while measuring, the ledger counts the packs text sent and the edit note given', async ($, on) => {
+  const config = '/fake/config'
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  const world = boot(on, { store: PICKED, env: { CLAUDE_CONFIG_DIR: config, AGENT_TEAM_MEASURE: '1' } })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toHaveLength(1)
+  await $.session.end({ reason: 'other', sessionId: 's1', resume: { id: 's1' } } as never)
+  const line = JSON.parse((world.files[`${config}/agent-team/runs/ledger.jsonl`] ?? '').trim()) as { uses?: Record<string, number> }
+  expect(line.uses?.['packs.offered']).toBe(1)
+  expect(line.uses?.['packs.editNote']).toBe(1)
+})
+
+test('a conversation resumed after the app restarts keeps the skills it loaded: its edits carry no note', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('session.id', () => ({ value: 's1' }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  // the app closes: what the process held is gone; the same conversation is then resumed
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test("a store that cannot be read does not lose the other conversations' loaded skills", async ($, on) => {
+  on('session.id', () => ({ value: 's1' }) as never)
+  const others = { s8: { skills: ['tdd'], at: 1 }, s9: { skills: ['code-review'], at: 2 } }
+  const world = boot(on, { store: { ...PICKED, loadedSkills: others } })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  world.failStoreGet = key => key === 'loadedSkills'
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await world.clock.advance(0)
+  expect(world.stored.loadedSkills).toEqual(others)
+  world.failStoreGet = undefined
+  await $.tool.call({ tool: 'Skill', skill: 'tdd' } as never)
+  await world.clock.advance(0)
+  expect(Object.keys(world.stored.loadedSkills as Record<string, unknown>).sort()).toEqual(['s1', 's8', 's9'])
+})
+
+test('a conversation compacted, then resumed after a restart, does not count the skills from before the compaction', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('session.id', () => ({ value: 's1' }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await $.classic.SessionStart({ source: 'compact', session_id: 's1' } as never)
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([expect.stringContaining('editing /src/a.ts')])
+})
+
+test('the session id the resume event names wins over the one the engine reports', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  let id = 's1'
+  on('session.id', () => ({ value: id }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  // the engine still reports the conversation left, the event names the one resumed
+  id = 's2'
+  await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
+})
+
+test('resuming another conversation does not take the skills this one loaded', async ($, on) => {
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  let id = 's1'
+  on('session.id', () => ({ value: id }) as never)
+  const world = boot(on, { store: PICKED })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await ask($, 'uno')
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await $.session.end({ reason: 'resume', sessionId: 's1' } as never)
+  id = 's2'
+  await $.classic.SessionStart({ source: 'resume', session_id: 's2' } as never)
+  await $.turn.start({ text: 'dos', turnId: 't2' } as never)
+  expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([expect.stringContaining('editing /src/a.ts')])
 })
 
 test('an edit says nothing when no pack is picked', async ($, on) => {

@@ -1,6 +1,8 @@
 // The team rules the pane can put in the person's CLAUDE.md, and the pure logic that places them there.
 // The text is for the model: it stays English in both languages.
 
+import { textHash } from './state'
+
 /** The markers existing users already have in their files: the block between them is the pane's to replace or remove. */
 export const RULES_START = '<!-- agent-team:reglas:inicio -->'
 export const RULES_END = '<!-- agent-team:reglas:fin -->'
@@ -184,6 +186,60 @@ ${FIX_RERUN_RULE}
   it. A report without the command's output is not verified.
 - Tell me in one line what each agent did.`
 
+/** The parallel-pieces line as 0.10.5 shipped it, before waiting or reading stopped counting as the other piece. */
+const PARALLEL_0_10_5 = `- **Independent pieces in parallel**: parts of a change with clean
+  boundaries, one implementer each. Never two agents editing the same files.`
+const PARALLEL_RULE = `- **Independent pieces in parallel**: parts of a change with clean
+  boundaries, one implementer each, while you or another implementer build
+  another part at the same time. Never two agents editing the same files.`
+
+/** The work-directly line as 0.10.5 shipped it, before a short context sent Claude to a handover. */
+const DIRECT_0_10_5 = `Work directly for the rest: a handful of tool calls, a change inside context
+you already hold, a design question, or checking your own work.`
+const DIRECT_RULE = `Work directly for the rest: a handful of tool calls, a change inside context
+you already hold, a design question, or checking your own work. When the
+context runs short, the edits stay yours: write a handover for the next
+conversation.`
+
+/** The models paragraph as 0.10.5 shipped it, before it said that it applies once Claude delegates. */
+const MODELS_0_10_5 = `The implementer and the tester run on Sonnet. When one task touches security
+or authorization, data integrity (transactions, migrations, concurrency), a
+public interface, a change across modules or delicate domain logic, launch
+that agent with \`model: "opus"\` for that task only, and tell me in one line
+what you escalated and why.`
+/** The models paragraph as the 0.10.6 trial builds wrote it, before the choice in the pane came first. */
+const MODELS_TRIAL = `Once you have decided to delegate, the implementer and the tester run on
+Sonnet. When one task touches security or authorization, data integrity
+(transactions, migrations, concurrency), a public interface, a change across
+modules or delicate domain logic, launch that agent with \`model: "opus"\` for
+that task only, and tell me in one line what you escalated and why. An Opus
+implementer costs what you do: it pays off only for a piece in parallel.`
+const MODELS_RULE = `Each agent runs on the model and effort I picked for it in the pane; the
+Agent tool says which. Where I moved a role, my choice applies whatever the
+task is: name neither in the call. Only for a role still on its
+defaults (implementer and tester on Sonnet), when one task touches security
+or authorization, data integrity (transactions, migrations, concurrency), a
+public interface, a change across modules or delicate domain logic, launch
+that agent with \`model: "opus"\` for that task only, and tell me in one line
+what you escalated and why. An implementer on Opus costs what you do: it pays
+off only for a piece in parallel.`
+
+/** The team's introduction as 0.10.5 and the 0.10.6 trial builds wrote it, with each role's default model. */
+const INTRO_0_10_5 = `The agent-team plugin offers a team: \`agent-team:explorer\` (Haiku, read-only
+search), \`agent-team:implementer\` (Sonnet, makes an agreed change and
+verifies it), \`agent-team:tester\` (Sonnet, writes and runs tests, touches
+only test files) and \`agent-team:reviewer\` (Opus, reviews without editing).
+You lead`
+const INTRO = `The agent-team plugin offers a team: \`agent-team:explorer\` (read-only
+search), \`agent-team:implementer\` (makes an agreed change and verifies it),
+\`agent-team:tester\` (writes and runs tests, touches only test files) and
+\`agent-team:reviewer\` (reviews without editing).
+You lead`
+
+/** When to skip the reviewer, as 0.10.5 and the 0.10.6 trial builds wrote it: its cost depends on the models picked. */
+const SKIP_REVIEW_0_10_5 = `  trivial or mechanical diffs; it is the costliest member.`
+const SKIP_REVIEW = `  trivial or mechanical diffs.`
+
 /**
  * The rules, as the model reads them. The team is offered, not required: the
  * lead does most of the work and delegates where a subagent pays off, as
@@ -191,11 +247,7 @@ ${FIX_RERUN_RULE}
  */
 export const RULES_TEXT = `## Agent team
 
-The agent-team plugin offers a team: \`agent-team:explorer\` (Haiku, read-only
-search), \`agent-team:implementer\` (Sonnet, makes an agreed change and
-verifies it), \`agent-team:tester\` (Sonnet, writes and runs tests, touches
-only test files) and \`agent-team:reviewer\` (Opus, reviews without editing).
-You lead: you plan, do most of the work yourself and decide with me. Use a
+${INTRO}: you plan, do most of the work yourself and decide with me. Use a
 member when it pays off, without asking me first; the decisions stay mine.
 
 ### When a subagent pays off
@@ -206,24 +258,18 @@ costs tokens and time. It pays off for:
 - **Reading to understand**: more than three files, or a long file you only
   need summarised, that you will not edit: the explorer. Work from its
   report, and reread only the files you are about to edit.
-- **Independent pieces in parallel**: parts of a change with clean
-  boundaries, one implementer each. Never two agents editing the same files.
+${PARALLEL_RULE}
 - **A long, noisy test run** whose output you need only as failures: the
   tester.
 - **An independent review** of a finished, non-trivial change before I commit
   it: the reviewer, which has not seen the code being written. Skip it for
-  trivial or mechanical diffs; it is the costliest member.
+${SKIP_REVIEW}
 
-Work directly for the rest: a handful of tool calls, a change inside context
-you already hold, a design question, or checking your own work.
+${DIRECT_RULE}
 
 ### Models
 
-The implementer and the tester run on Sonnet. When one task touches security
-or authorization, data integrity (transactions, migrations, concurrency), a
-public interface, a change across modules or delicate domain logic, launch
-that agent with \`model: "opus"\` for that task only, and tell me in one line
-what you escalated and why.
+${MODELS_RULE}
 
 ### Briefs
 
@@ -292,7 +338,15 @@ const EXPLORER_READS = `- **Reading to understand**: more than three files, or a
 const EXPLORER_SEARCH_TRIAL = `- **A wide search** that would fill your context with files you will not
   edit: the explorer. Work from its report, and reread only the files you are
   about to edit.`
-const RULES_OFFERED_TRIAL = RULES_TEXT.replace(EXPLORER_READS, EXPLORER_SEARCH_TRIAL)
+/** The rules as the 0.10.6 trial builds wrote them, before the choice in the pane came first. */
+const RULES_0_10_6_TRIAL = RULES_TEXT.replace(INTRO, INTRO_0_10_5)
+  .replace(SKIP_REVIEW, SKIP_REVIEW_0_10_5)
+  .replace(MODELS_RULE, MODELS_TRIAL)
+/** The rules as 0.10.5 shipped them. */
+const RULES_0_10_5 = RULES_0_10_6_TRIAL.replace(PARALLEL_RULE, PARALLEL_0_10_5)
+  .replace(DIRECT_RULE, DIRECT_0_10_5)
+  .replace(MODELS_TRIAL, MODELS_0_10_5)
+const RULES_OFFERED_TRIAL = RULES_0_10_5.replace(EXPLORER_READS, EXPLORER_SEARCH_TRIAL)
 
 /** The whole block as it sits in the file: the rules between their markers, lines joined by `eol`. */
 export const rulesBlock = (eol = '\n'): string => [RULES_START, ...RULES_TEXT.split('\n'), RULES_END].join(eol)
@@ -311,6 +365,8 @@ export const SHIPPED_BEFORE: readonly string[] = [
   RULES_0_10_2,
   RULES_0_10_4,
   RULES_OFFERED_TRIAL,
+  RULES_0_10_5,
+  RULES_0_10_6_TRIAL,
 ]
 
 /** One line of a text: where it starts, where its content ends (line break excluded) and the content. */
@@ -414,6 +470,64 @@ const innerOf = (region: string): string => region.replace(/\r\n/g, '\n').split(
 
 /** Whether a block holds text the plugin never shipped: the person's own edits, which a write would replace. */
 const isPersonEdited = (inner: string): boolean => inner !== RULES_TEXT && inner !== SLIM_TEXT && !SHIPPED_BEFORE.includes(inner)
+
+/** The text between the markers of a file's block; undefined without one, or with markers that cannot be trusted. */
+export const rulesInside = (text: string | undefined): string | undefined => {
+  if (text === undefined) return undefined
+  const found = findRules(text)
+
+  return found.kind === 'block' ? innerOf(text.slice(found.from, found.to)) : undefined
+}
+
+/**
+ * How a block's text stands against the rules this version ships: `current`
+ * (the pointer of `rules slim` counts, the plugin gives the rules itself),
+ * `outdated` for one shipped before, `edited` for one this version does not
+ * know, which a later version may have shipped; `none` without a block.
+ */
+export type RulesStanding = 'none' | 'current' | 'outdated' | 'edited'
+export const rulesStanding = (inside: string | undefined): RulesStanding => {
+  if (inside === undefined) return 'none'
+  if (isPersonEdited(inside)) return 'edited'
+
+  return SHIPPED_BEFORE.includes(inside) ? 'outdated' : 'current'
+}
+
+// ------------------------------------------------------------- the card that offers them
+
+/**
+ * Kept in `$.store`, as CLAUDE.md is one for every project: the hashes of the
+ * plugin's team rules that were found up to date in it, or that the person has
+ * answered the card about, each version adding its own: windows on two
+ * versions do not undo each other's answer, and the older one can tell the
+ * newer one's rules from the person's edits.
+ */
+export const RULES_SEEN_KEY = 'rulesSeen'
+const RULES_SEEN_MAX = 20
+
+/** The hashes read back from the store, whatever it held. */
+export const rulesSeenFrom = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : [])
+
+/**
+ * The card a block earns: older rules are offered this version's, and so are
+ * the person's own edits, named as theirs. A text whose hash is in `seen` is
+ * another version's, not the person's, so nothing is offered over it.
+ */
+export const rulesOfferOf = (inside: string | undefined, seen: readonly string[]): RulesOffer => {
+  const standing = rulesStanding(inside)
+  if (standing === 'outdated') return standing
+
+  return standing === 'edited' && inside !== undefined && !seen.includes(textHash(inside)) ? standing : null
+}
+
+/** The hashes with one more, the newest last, bounded. */
+export const withRulesSeen = (seen: readonly string[], mark: string): string[] => [...seen.filter(one => one !== mark), mark].slice(-RULES_SEEN_MAX)
+
+/** The card that offers the plugin's new team rules: over a text it shipped before, or over the person's own edits; null for none. */
+export type RulesOffer = 'outdated' | 'edited' | null
+export const NO_RULES_OFFER: RulesOffer = null
+
+// ------------------------------------------------------------- changing the file
 
 /** What to do to the file, and its new text when that is a write. */
 export type RulesPlan =

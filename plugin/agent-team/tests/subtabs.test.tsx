@@ -115,7 +115,7 @@ test('Team sub-tab labels carry ● while one runs, ?N while some ask, else the 
   expect(await labelOf($, 'tab-team')).toBe('Team ?2')
 })
 
-test('a role sub-tab shows its header and only its rows; Claude shows its own row; All has the timeline and settings', { options: { language: 'en' } }, async ($, on) => {
+test('a role sub-tab shows its header and only its rows; Claude shows its own row; All has the settings', { options: { language: 'en' } }, async ($, on) => {
   boot(on, { env: ENGLISH })
   await startIn($)
   await spawn($, 'i1', 'agent-team:implementer')

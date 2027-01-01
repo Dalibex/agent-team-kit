@@ -45,8 +45,6 @@ export type AgentRow = {
   skills?: string[]
   /** Times it was woken again after it had ended (a SendMessage continuation). */
   rounds?: number
-  /** The rounds before the current one as `[start, end]`, the newest last; bounded: the timeline's lane. */
-  earlier?: [number, number][]
   /** Time worked in the rounds before the current one, in ms: a wake-up resets `startedAt`, this keeps the earlier work. */
   workedMs?: number
   /** Tokens used in the rounds before the current one: a wake-up clears `tokens`, this keeps the earlier work. */
@@ -71,7 +69,7 @@ export type AgentRow = {
   continued?: number
   /** Set once the main session's prompt said this agent passed the token mark. */
   tokensTold?: true
-  /** The paths its brief named, relative to the project root and in lower case; set at a new spawn. */
+  /** The paths its brief named, relative to the project root and in lower case, as its edits are: a worktree's copy is a file of its own. Set at a new spawn. */
   paths?: string[]
   /** The files it edited or wrote, relative to the project root and in lower case, the newest last; bounded. */
   edited?: string[]
@@ -147,10 +145,10 @@ export type MainLoop = {
   calls: number
   lastTool?: string
   lastDetail?: string
+  /** Whether its last shell command writes files, told by the command's text: it wears the hard hat as for an edit. */
+  isShellWriting?: boolean
   /** When the session opened: an idle Claude's loops and the header's epoch are timed from it. */
   openedAt?: number
-  /** Claude's finished turns as `[start, end]`, the newest last; bounded: the timeline's lane. */
-  turns?: [number, number][]
   /** When the last turn ended, whatever the reason; cleared when the next turn starts. */
   endedAt?: number
   /** Whether that turn ended with an answer: only then the drawing checks Claude off. */
@@ -322,16 +320,20 @@ declare module 'claude-code' {
       slots: (string | null)[]
       /** The slot skills picked: every prompt the person sends carries them until they are unpicked. */
       armed: string[]
-      /** The pack slots, a pack or null; mirrored in `$.store`, so global. */
+      /** The pack slots, a pack or null; mirrored in `$.store` (`packShelf`), so global. */
       packs: (Pack | null)[]
+      /** The pack groups, in the order the pane shows them; mirrored in `$.store` with the packs (`packShelf`), so global. */
+      packGroups: PackGroup[]
       /** The ids of the packs picked: every prompt offers their skills until they are unpicked. */
       armedPacks: string[]
       /** This project's pack zones, by pack id: kept in `$.store` per project (`packZones`), set with the pack tool. */
       zones: PackZones
       /** The session's project, as the picks are kept by: its folder, normalised; '' before the start. */
       project: string
-      /** The session's folder as the engine gave it, for the team's briefs; '' before the start. */
+      /** The project's folder, for the team's briefs; '' before the start. */
       cwd: string
+      /** The key of the repository the project was in when it was loaded (the folder's own key outside one): a move inside it changes no project; '' before the start. */
+      projectRepo: string
       /** What a slot can hold: the session's own slash commands and skills, built-ins left out. */
       choices: SkillChoice[]
       /** The slot being filled, while its picker is open. */
@@ -340,6 +342,8 @@ declare module 'claude-code' {
       delegation: boolean
       /** A newer release than the one running, once the day's check found one; null otherwise. */
       update: UpdateNotice | null
+      /** A newer version another window started on since this one's code was loaded, and the one running here (`own`); null for none. */
+      newerWindow: { version: string; own: string } | null
       /** What the skills tab shows: the packs, the loose skills, or one pack open to be edited. */
       skillView: SkillView
       /** A hash of the last full pack text the model read in this conversation; '' before one, after a compaction or a /clear. */
@@ -386,6 +390,10 @@ declare module 'claude-code' {
       setup: SetupState
       /** Whether the pane's setup card shows: the start found the project new or changed. */
       setupCard: boolean
+      /** The packs a split carried to this project since its last review, by name; empty when there is nothing to review. */
+      packReview: string[]
+      /** The card that offers this version's team rules over the ones in CLAUDE.md: shipped before, or edited by the person; null for none. */
+      rulesOffer: 'outdated' | 'edited' | null
       /** Why the last "Set up" prompt was refused, shown on the card; '' when it was not. */
       setupError: string
       /** Whether "Set up" put the setup prompt in the box and it has not reached the conversation yet: an edited send still counts then. */
@@ -457,6 +465,16 @@ export type Pack = {
   skills: string[]
   /** What the pack is for, one line of up to PACK_ABOUT_MAX characters; absent until set. */
   about?: string
+  /** The id of the group the pane shows it under; absent, or naming a group that is gone, it shows under "Other". */
+  groupId?: string
+}
+
+/** A heading the pane shows packs under. The groups' order is their list's; a pack's place in its group is its slot's. */
+export type PackGroup = {
+  /** Stable across renames, so a pack keeps its group. */
+  id: string
+  /** Cleaned like a pack name; matched without regard to case. */
+  name: string
 }
 
 /** One project's pack zones: by pack id, the globs (relative to the project root) its skills cover. */
@@ -489,8 +507,12 @@ export type SlotPicker = { slot: number; pack?: string; name?: string; group?: s
 /** The skills tab's view; an open pack's `page` is the page of its slots shown, from 0. */
 export type SkillView = { kind: 'packs' } | { kind: 'loose' } | { kind: 'inactive' } | { kind: 'pack'; id: string; page?: number }
 
-/** A plugin off for this session, with the skills its files hold, each as the Skill tool would name it (`plugin:skill`). */
-export type OffPlugin = { id: string; name: string; skills: string[] }
+/**
+ * A plugin off for this session, with the skills its files hold, each as the
+ * Skill tool would name it (`plugin:skill`), and the description each one's
+ * SKILL.md gives, by that name, for the pack tool's search.
+ */
+export type OffPlugin = { id: string; name: string; skills: string[]; about?: Record<string, string> }
 
 /**
  * What the pane knows of the installed plugins that carry skills, on and off

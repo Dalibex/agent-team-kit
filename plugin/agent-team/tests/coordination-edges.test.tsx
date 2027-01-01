@@ -23,7 +23,7 @@ import {
   briefPaths,
 } from '../hooks/state'
 import { TEAM_RUNS_KEPT, textsTokens, withTeamRun } from '../hooks/stats'
-import { boot, finish, onTab, PANE, shows, spawn, test, unfold, openActions, openUsageFolds } from './support'
+import { agentInfo, boot, finish, onTab, PANE, shows, spawn, test, unfold, openActions, openUsageFolds } from './support'
 
 const startIn = async ($: Engine, cwd: string) => {
   await $.session.start({ cwd, surface: 'desktop', isInteractive: true })
@@ -227,6 +227,85 @@ test('a spawn on a running agent’s files is warned in the pane, and two read-o
   await spawn($, 'i2', 'agent-team:implementer', { prompt: 'Goal: also fix ./src/a.ts\nWhy: bug' })
   await unfold($, 'i2')
   expect(await shows($, 'desktop', /same files as the running/, 'Text')).toBe(true)
+})
+
+const SAME_FILES = /same files as the running/
+
+test('two agents in folders of their own can name the same file: their copies cannot clash', async ($, on) => {
+  const world = boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  for (const folder of ['/work', '/other']) world.files[`${folder}/src/a.ts`] = ''
+  await startIn($, '/work')
+  await spawn($, 'i1', 'agent-team:implementer', { prompt: 'Goal: fix src/a.ts\nWhy: bug' })
+  // one in a folder the call names, one the engine gave a worktree of its own inside the project
+  await spawn($, 'i2', 'agent-team:implementer', { prompt: 'Goal: fix src/a.ts there\nWhy: bug', cwd: '/other' })
+  world.listed = [{ ...agentInfo({ id: 'i3', type: 'agent-team:implementer', description: 'Job i3', status: 'running' }), cwd: '/work/.claude/worktrees/agent-i3' }]
+  await spawn($, 'i3', 'agent-team:implementer', { prompt: 'Goal: fix /work/src/a.ts apart\nWhy: bug' })
+  await unfold($, 'i2')
+  await unfold($, 'i3')
+  expect(await shows($, 'desktop', SAME_FILES, 'Text')).toBe(false)
+  // nor do their edits: each one wrote its own copy
+  expect(await contextOf($, { tool: 'Edit', file_path: '/work/src/a.ts', agentId: 'i1' })).toEqual([])
+  expect(await contextOf($, { tool: 'Edit', file_path: '/other/src/a.ts', agentId: 'i2' })).toEqual([])
+  expect(await contextOf($, { tool: 'Edit', file_path: '/work/.claude/worktrees/agent-i3/src/a.ts', agentId: 'i3' })).toEqual([])
+})
+
+test('two agents in the same folder of their own, or one file reached from two folders, still clash', async ($, on) => {
+  const world = boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  for (const path of ['/other/src/a.ts', '/work/packages/web/index.ts']) world.files[path] = ''
+  await startIn($, '/work')
+  await spawn($, 'i1', 'agent-team:implementer', { prompt: 'Goal: fix src/a.ts\nWhy: bug', cwd: '/other' })
+  await spawn($, 'i2', 'agent-team:tester', { prompt: 'Goal: test src/a.ts\nWhy: bug', cwd: '/other' })
+  await unfold($, 'i2')
+  expect(await shows($, 'desktop', SAME_FILES, 'Text')).toBe(true)
+  await finish($, 'i1')
+  await finish($, 'i2')
+  // a subfolder names the file its own way; it is the project's file all the same
+  await spawn($, 'i3', 'agent-team:implementer', { prompt: 'Goal: fix packages/web/index.ts\nWhy: bug' })
+  await spawn($, 'i4', 'agent-team:implementer', { prompt: 'Goal: also fix index.ts\nWhy: bug', cwd: '/work/packages/web' })
+  await unfold($, 'i4')
+  expect(await shows($, 'desktop', /same files as the running.*packages\/web\/index\.ts/, 'Text')).toBe(true)
+})
+
+test('two agents sent at once on the same file are warned, whichever starts first', async ($, on) => {
+  const world = boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  world.files['/work/src/a.ts'] = ''
+  await startIn($, '/work')
+  await Promise.all(['i1', 'i2'].map(id => spawn($, id, 'agent-team:implementer', { prompt: 'Goal: fix src/a.ts\nWhy: bug' })))
+  await unfold($, 'i1')
+  await unfold($, 'i2')
+  expect(await shows($, 'desktop', SAME_FILES, 'Text')).toBe(true)
+})
+
+test('a brief that names a project file by its full path is compared too when its agent works in another folder', async ($, on) => {
+  const world = boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  for (const path of ['/work/package.json', '/work/packages/api/x.ts', '/work/packages/web/index.ts']) world.files[path] = ''
+  await startIn($, '/work')
+  for (const file of ['packages/api/x.ts', 'package.json']) {
+    await spawn($, `a-${file}`, 'agent-team:implementer', { prompt: `Goal: fix ${file}\nWhy: bug` })
+    await spawn($, `b-${file}`, 'agent-team:implementer', { prompt: `Goal: fix /work/${file} too\nWhy: bug`, cwd: '/work/packages/web' })
+    await unfold($, `b-${file}`)
+    // the row names the agent it may clash with, so the first pair's line does not answer for the second
+    expect(await shows($, 'desktop', new RegExp(`same files as the running .*Job a-${file.replaceAll('.', '\\.')}`), 'Text')).toBe(true)
+    await finish($, `a-${file}`)
+    await finish($, `b-${file}`)
+  }
+  // a bare name is its own folder's file, not the project's
+  await spawn($, 'c1', 'agent-team:implementer', { prompt: 'Goal: fix package.json\nWhy: bug' })
+  await spawn($, 'c2', 'agent-team:implementer', { prompt: 'Goal: fix its package.json\nWhy: bug', cwd: '/work/packages/web' })
+  await unfold($, 'c2')
+  expect(await shows($, 'desktop', /same files as the running.*Job c1/, 'Text')).toBe(false)
+})
+
+test('an agent another agent starts shares the session’s folder, a subfolder of the project included', async ($, on) => {
+  const world = boot(on, { env: { LANG: 'en_US.UTF-8' } })
+  for (const path of ['/work/.git/HEAD', '/work/packages/web/a.ts']) world.files[path] = ''
+  world.root = '/work/packages/web'
+  await startIn($, world.root)
+  world.listed = ['i1', 'i2'].map(id => ({ ...agentInfo({ id, type: 'agent-team:implementer', description: id, status: 'running' }), cwd: world.root }))
+  await spawn($, 'i1', 'agent-team:implementer', { prompt: 'Goal: fix packages/web/a.ts\nWhy: bug' })
+  await spawn($, 'i2', 'agent-team:implementer', { prompt: 'Goal: also fix packages/web/a.ts\nWhy: bug', parentAgentId: 'lead' })
+  await unfold($, 'i2')
+  expect(await shows($, 'desktop', SAME_FILES, 'Text')).toBe(true)
 })
 
 // ------------------------------------------------------------ savings

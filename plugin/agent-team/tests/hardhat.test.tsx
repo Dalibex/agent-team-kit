@@ -3,7 +3,7 @@ import { test } from './support'
 
 import { figure, teamDrawing } from '../hooks/drawing'
 import { setLanguage } from '../hooks/i18n'
-import { EMPTY } from '../hooks/state'
+import { EMPTY, isShellWrite } from '../hooks/state'
 import type { MainLoop, Team, Usage } from '../types'
 
 setLanguage('es')
@@ -92,4 +92,72 @@ test('with motion off Claude wears the hat with no SMIL', () => {
   const svg = lead(team({ status: 'working', lastTool: 'Edit' }), false)
   expect(svg).toContain(HAT)
   expect(animations(svg)).toBe(0)
+})
+
+// ------------------------------------------------------------ writing through a shell
+
+test('a shell command that writes files is told by its text', () => {
+  for (const command of [
+    'echo hi > out.txt',
+    'cat >> log.md <<EOF',
+    'npm test 2>&1 | tee run.txt',
+    "sed -i 's/a/b/' src/a.ts",
+    'cp a.ts b.ts && git status',
+    'mv old new',
+    'rm -rf build',
+    'mkdir -p dist',
+    'Set-Content -Path a.txt -Value 1',
+    'Get-Date | Out-File now.txt',
+    'Remove-Item tmp -Recurse',
+    'cd x\nrm -rf build',
+    'npm test &> out.txt',
+    'ls | xargs rm',
+    'find . -name "*.tmp" -delete',
+    "sed -E -i 's/a/b/' f",
+    'Get-ChildItem *.tmp | ForEach-Object { Remove-Item $_ }',
+    'cat > notes.md <<EOF\nsome text\nEOF',
+  ]) {
+    expect([command, isShellWrite(command)]).toEqual([command, true])
+  }
+})
+
+test('a shell command that only reads, or sends its output nowhere, is not a write', () => {
+  for (const command of [
+    'git status',
+    'npm test 2>&1',
+    'ls > /dev/null',
+    'grep -rn foo src 2>/dev/null',
+    'Get-ChildItem > $null',
+    'cat a.ts | grep cp',
+    'echo "a > b"',
+    'npm run lint -- --max-warnings=0',
+    'git commit -F - <<EOF\nfix: a -> b\nEOF',
+    "python - <<'PY'\nif x > 0:\n    print(x)\nPY",
+    'cat <<EOF\na => b\nEOF',
+    '(( a > b )) && echo yes',
+    'echo hi > /dev/stderr',
+    'echo hi >&2',
+  ]) {
+    expect([command, isShellWrite(command)]).toEqual([command, false])
+  }
+})
+
+test('a heredoc with Windows line ends closes, and a long command is read at once', () => {
+  expect(isShellWrite('git commit -F - <<EOF\r\nfix: a > b\r\nEOF\r\n')).toBe(false)
+  expect(isShellWrite('cat > notes.md <<EOF\r\ntext\r\nEOF\r\n')).toBe(true)
+  const cpp = `@'\n${Array.from({ length: 4000 }, (_, i) => `  std::cout << value_number_${i} << std::endl;`).join('\n')}\n'@ | clang++ -x c++ -`
+  const body = `python - <<'PY'\r\n${Array.from({ length: 3000 }, (_, i) => `print(${i} << 2, name_${i})`).join('\r\n')}\r\nPY\r\n`
+  expect(isShellWrite(`gh pr create --body "${'a -> b and count > 3 in words. '.repeat(220)}"`)).toBe(false)
+  expect(isShellWrite(`node -e '${'if (a > b) c(); '.repeat(400)}'`)).toBe(false)
+  const before = performance.now()
+  expect(isShellWrite(body)).toBe(false)
+  isShellWrite(cpp)
+  expect(performance.now() - before).toBeLessThan(150)
+})
+
+test('Claude working with a shell command that writes wears the hard hat; one that reads does not', () => {
+  for (const tool of ['Bash', 'PowerShell']) {
+    expect(lead(team({ status: 'working', lastTool: tool, isShellWriting: true }))).toContain(HAT)
+    expect(lead(team({ status: 'working', lastTool: tool, isShellWriting: false }))).not.toContain(HAT)
+  }
 })
