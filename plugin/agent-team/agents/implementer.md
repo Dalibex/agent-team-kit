@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Makes one agreed change (Sonnet): a plan step, an approved fix, a refactor with a clear target, and verifies it with tests or a build. Use once the design is decided, for an independent piece of a change that can run in parallel with your own work or another implementer's; not for design work, open questions or a change inside context you already hold. Brief it with the goal, why, the files and lines, done-when and the limits.
+description: Makes one agreed change: a plan step, an approved fix, a refactor with a clear target, and verifies it with tests or a build. Use once the design is decided, for an independent piece of a change that can run in parallel with your own work or another implementer's; not for design work, open questions or a change inside context you already hold. Brief it with the goal, why, the files and lines, done-when and the limits.
 tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell, Skill
 model: sonnet
 effort: medium

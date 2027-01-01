@@ -983,8 +983,8 @@ test('the full rules go to a new interactive conversation only when CLAUDE.md ho
   world.files[file] = SLIM
   const slim = await leadOf($, 'startup')
   expect(slim).toContain(RULES_TEXT)
-  expect(slim).toContain('Spawn agent-team:tester with effort "high" (the person\'s choice).')
-  expect(slim).not.toContain('agent-team:implementer with effort')
+  expect(slim).toContain("agent-team:tester runs on Sonnet at high effort, the person's choice: it applies on its own")
+  expect(slim).not.toContain('agent-team:implementer runs on')
   expect(slim).toContain(TESTS_RULE)
   expect(await leadOf($, 'clear')).toContain(RULES_TEXT)
   expect(await leadOf($, 'compact')).toContain(RULES_TEXT)

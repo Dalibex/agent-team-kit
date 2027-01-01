@@ -205,12 +205,38 @@ or authorization, data integrity (transactions, migrations, concurrency), a
 public interface, a change across modules or delicate domain logic, launch
 that agent with \`model: "opus"\` for that task only, and tell me in one line
 what you escalated and why.`
-const MODELS_RULE = `Once you have decided to delegate, the implementer and the tester run on
+/** The models paragraph as the 0.10.6 trial builds wrote it, before the choice in the pane came first. */
+const MODELS_TRIAL = `Once you have decided to delegate, the implementer and the tester run on
 Sonnet. When one task touches security or authorization, data integrity
 (transactions, migrations, concurrency), a public interface, a change across
 modules or delicate domain logic, launch that agent with \`model: "opus"\` for
 that task only, and tell me in one line what you escalated and why. An Opus
 implementer costs what you do: it pays off only for a piece in parallel.`
+const MODELS_RULE = `Each agent runs on the model and effort I picked for it in the pane; the
+Agent tool says which. Where I moved a role, my choice applies whatever the
+task is: name neither in the call. Only for a role still on its
+defaults (implementer and tester on Sonnet), when one task touches security
+or authorization, data integrity (transactions, migrations, concurrency), a
+public interface, a change across modules or delicate domain logic, launch
+that agent with \`model: "opus"\` for that task only, and tell me in one line
+what you escalated and why. An implementer on Opus costs what you do: it pays
+off only for a piece in parallel.`
+
+/** The team's introduction as 0.10.5 and the 0.10.6 trial builds wrote it, with each role's default model. */
+const INTRO_0_10_5 = `The agent-team plugin offers a team: \`agent-team:explorer\` (Haiku, read-only
+search), \`agent-team:implementer\` (Sonnet, makes an agreed change and
+verifies it), \`agent-team:tester\` (Sonnet, writes and runs tests, touches
+only test files) and \`agent-team:reviewer\` (Opus, reviews without editing).
+You lead`
+const INTRO = `The agent-team plugin offers a team: \`agent-team:explorer\` (read-only
+search), \`agent-team:implementer\` (makes an agreed change and verifies it),
+\`agent-team:tester\` (writes and runs tests, touches only test files) and
+\`agent-team:reviewer\` (reviews without editing).
+You lead`
+
+/** When to skip the reviewer, as 0.10.5 and the 0.10.6 trial builds wrote it: its cost depends on the models picked. */
+const SKIP_REVIEW_0_10_5 = `  trivial or mechanical diffs; it is the costliest member.`
+const SKIP_REVIEW = `  trivial or mechanical diffs.`
 
 /**
  * The rules, as the model reads them. The team is offered, not required: the
@@ -219,11 +245,7 @@ implementer costs what you do: it pays off only for a piece in parallel.`
  */
 export const RULES_TEXT = `## Agent team
 
-The agent-team plugin offers a team: \`agent-team:explorer\` (Haiku, read-only
-search), \`agent-team:implementer\` (Sonnet, makes an agreed change and
-verifies it), \`agent-team:tester\` (Sonnet, writes and runs tests, touches
-only test files) and \`agent-team:reviewer\` (Opus, reviews without editing).
-You lead: you plan, do most of the work yourself and decide with me. Use a
+${INTRO}: you plan, do most of the work yourself and decide with me. Use a
 member when it pays off, without asking me first; the decisions stay mine.
 
 ### When a subagent pays off
@@ -239,7 +261,7 @@ ${PARALLEL_RULE}
   tester.
 - **An independent review** of a finished, non-trivial change before I commit
   it: the reviewer, which has not seen the code being written. Skip it for
-  trivial or mechanical diffs; it is the costliest member.
+${SKIP_REVIEW}
 
 ${DIRECT_RULE}
 
@@ -314,10 +336,14 @@ const EXPLORER_READS = `- **Reading to understand**: more than three files, or a
 const EXPLORER_SEARCH_TRIAL = `- **A wide search** that would fill your context with files you will not
   edit: the explorer. Work from its report, and reread only the files you are
   about to edit.`
+/** The rules as the 0.10.6 trial builds wrote them, before the choice in the pane came first. */
+const RULES_0_10_6_TRIAL = RULES_TEXT.replace(INTRO, INTRO_0_10_5)
+  .replace(SKIP_REVIEW, SKIP_REVIEW_0_10_5)
+  .replace(MODELS_RULE, MODELS_TRIAL)
 /** The rules as 0.10.5 shipped them. */
-const RULES_0_10_5 = RULES_TEXT.replace(PARALLEL_RULE, PARALLEL_0_10_5)
+const RULES_0_10_5 = RULES_0_10_6_TRIAL.replace(PARALLEL_RULE, PARALLEL_0_10_5)
   .replace(DIRECT_RULE, DIRECT_0_10_5)
-  .replace(MODELS_RULE, MODELS_0_10_5)
+  .replace(MODELS_TRIAL, MODELS_0_10_5)
 const RULES_OFFERED_TRIAL = RULES_0_10_5.replace(EXPLORER_READS, EXPLORER_SEARCH_TRIAL)
 
 /** The whole block as it sits in the file: the rules between their markers, lines joined by `eol`. */
@@ -338,6 +364,7 @@ export const SHIPPED_BEFORE: readonly string[] = [
   RULES_0_10_4,
   RULES_OFFERED_TRIAL,
   RULES_0_10_5,
+  RULES_0_10_6_TRIAL,
 ]
 
 /** One line of a text: where it starts, where its content ends (line break excluded) and the content. */

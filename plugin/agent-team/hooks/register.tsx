@@ -816,8 +816,8 @@ export const register: Register = (on, options) => {
         }
       }
     }
-    // A team agent runs on the model and effort the person chose for its role, from the next spawn on;
-    // what the call itself names (Claude escalating one task) wins, and a role on its defaults is left alone.
+    // A team agent runs on the model and effort the person chose for its role, from the next spawn on, whatever the
+    // call names; a role on its defaults is left alone, so Claude may raise it for one task.
     // The choices come from the store, as the team paragraph's do: another window's change counts here too.
     if (e.tool === 'Agent') {
       const stored = await $.store.get(MODELS_KEY).then(modelsFrom, () => undefined)

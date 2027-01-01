@@ -2736,19 +2736,17 @@ export const teamRoleOf = (type: string | undefined): TeamRole | undefined =>
 
 /**
  * The model and effort an Agent call runs with: a team role the person moved
- * off its defaults fills what the call left unset; what the call names (Claude
- * escalating a task to Opus) wins. Undefined leaves the call as it came.
+ * off its defaults runs on their choice, whatever the call names. Undefined
+ * leaves the call as it came: a role still on its defaults, which the team
+ * rules let Claude raise for one hard task, or an agent that is not the team's.
  */
 export const chosenFor = (
   call: Pick<AgentCall, 'subagent_type' | 'model' | 'effort'>,
   models: TeamModels,
-): Required<Pick<AgentCall, 'model' | 'effort'>> | undefined => {
+): ModelChoice | undefined => {
   const role = teamRoleOf(call.subagent_type)
-  if (role === undefined) return undefined
-  const chosen = models[role]
-  if (isDefaultChoice(role, chosen)) return undefined
 
-  return { model: call.model ?? chosen.model, effort: call.effort ?? chosen.effort }
+  return role === undefined || isDefaultChoice(role, models[role]) ? undefined : models[role]
 }
 
 /** Opens and closes the block; a brief that already ends with one is not given a second. */
@@ -2867,19 +2865,25 @@ export const teamDelegation = (models: TeamModels): string => {
   }
   // "The costliest" only while the reviewer alone runs on the most: the highest model, ties by effort.
   const reviewerNote = isCostliest(models, 'reviewer') ? 'the costliest, so only for ' : 'only for '
-  // Below high, the reviewer's effort goes up for the one call where a miss costs most: said as the user's ask, since the
-  // Agent tool sets effort only when the user or their instructions ask, never on Claude's own judgment.
-  const raise =
-    models.reviewer.effort === 'low' || models.reviewer.effort === 'medium'
-      ? ' The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, data integrity or a public interface.'
-      : ''
+  // On its defaults, the reviewer's effort goes up for the one call where a miss costs most: said as the user's ask, since
+  // the Agent tool sets effort only when the user or their instructions ask, never on Claude's own judgment.
+  const raise = isDefaultChoice('reviewer', models.reviewer)
+    ? ' The user asks that the reviewer\'s call pass `effort: "high"` when the change touches security, data integrity or a public interface.'
+    : ''
+  // A moved role runs on the person's choice whatever the call says (chosenFor), so naming another model would only mislead.
+  const moved = TEAM_ROLES.filter(role => !isDefaultChoice(role, models[role])).map(role => `the ${role}`)
+  const chosenNote =
+    moved.length === 0
+      ? ''
+      : ` The user chose the model and effort of ${moved.length === 1 ? '' : `${moved.slice(0, -1).join(', ')} and `}${moved.at(-1)}: ` +
+        `they apply on their own, so name neither in ${moved.length === 1 ? 'that call' : 'those calls'}.`
 
   return (
     "**The user's agent team.** The user set up a team for this work: `agent-team:explorer` (" +
     `${runs('explorer')}, cheap read-only search), \`agent-team:implementer\` (${runs('implementer')}, makes an agreed ` +
     `change and verifies it), \`agent-team:tester\` (${runs('tester')}, writes and runs tests) and ` +
     `\`agent-team:reviewer\` (${runs('reviewer')}, reviews a finished diff; ${reviewerNote}` +
-    `non-trivial changes).${raise} The team is offered, not required: a spawn rebuilds its context, so use a member, without ` +
+    `non-trivial changes).${raise}${chosenNote} The team is offered, not required: a spawn rebuilds its context, so use a member, without ` +
     'asking first, where it pays off: reading or searching more than three files you will not edit, independent pieces of a change ' +
     'in parallel, a long test run you need only as failures, or an independent review of a finished change. Work ' +
     "directly for the rest. The team rules in the user's instructions, where present, say more. A spawn starts " +
@@ -4387,10 +4391,10 @@ export const costNote = (a: AgentRow): string => {
 export const TESTS_RULE =
   'To rerun tests without writing new ones, run them yourself in the background and read only the summary and failures; send the tester only to write or fix tests.'
 
-/** One line per role whose effort the person moved from its default: what to pass the Agent tool. */
-export const effortLines = (choices: TeamModels): string[] =>
-  TEAM_ROLES.flatMap(role =>
-    choices[role].effort === DEFAULT_MODELS[role].effort ? [] : [`Spawn agent-team:${role} with effort "${choices[role].effort}" (the person's choice).`],
+/** One line per role the person moved off its defaults: what it runs on, which the Agent call need not say. */
+export const choiceLines = (choices: TeamModels): string[] =>
+  TEAM_ROLES.filter(role => !isDefaultChoice(role, choices[role])).map(
+    role => `agent-team:${role} runs on ${MODEL_NAME[choices[role].model]} at ${choices[role].effort} effort, the person's choice: it applies on its own, so name neither in the call.`,
   )
 
 /** What each skill's file said when it was expanded: `fork` runs it anew each time, `inline` only adds its text. */

@@ -148,8 +148,10 @@ const RULES_0_10_2_SHA256 = '4548b798cc3c3a70afe607d54c190c210cef4d60db3d6ab2651
 const RULES_0_10_4_SHA256 = '9d5d033313e2618dd94d32dd1d9005462278f965cea679fb2b95f7b258db616f'
 /** SHA-256 of `RULES_TEXT` with the team offered, not required: delegation where a subagent pays off, three fix rounds. */
 const RULES_OFFERED_SHA256 = '1f1e9b98a90361c95661a32eec765ddeeff7e9ffff36404b6cfeb04e25ecc8cf'
-/** SHA-256 of `RULES_TEXT` as 0.10.6 ships it: delegation only for a piece built at the same time, a handover when the context runs short. */
-const RULES_0_10_6_SHA256 = 'ac1a6db24135fdf9812b777edb0afbafa173d5fb830f1b492bf95cb3fa5c4502'
+/** SHA-256 of `RULES_TEXT` as the 0.10.6 trial builds wrote it: delegation only for a piece built at the same time, a handover when the context runs short. */
+const RULES_0_10_6_TRIAL_SHA256 = 'ac1a6db24135fdf9812b777edb0afbafa173d5fb830f1b492bf95cb3fa5c4502'
+/** SHA-256 of `RULES_TEXT` as 0.10.6 ships it: the trial text with the models picked in the pane first. */
+const RULES_0_10_6_SHA256 = 'dd928210839afafffa10b5a589df8210e99f2e0963e9915048739a220c410efc'
 
 const sha256 = async (text: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
@@ -198,6 +200,10 @@ test('the rules text with the team offered, not required, is still current, or k
         'in hooks/rules.ts, so the blocks it wrote are replaced without a warning; then pin the new RULES_TEXT here.',
     )
   }
+})
+
+test('the rules text the 0.10.6 trial builds wrote is kept in SHIPPED_BEFORE', async () => {
+  expect(await Promise.all(SHIPPED_BEFORE.map(sha256))).toContain(RULES_0_10_6_TRIAL_SHA256)
 })
 
 test('the rules text 0.10.6 ships is still current, or kept in SHIPPED_BEFORE', async () => {

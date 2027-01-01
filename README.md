@@ -92,7 +92,8 @@ and [Create custom subagents](https://code.claude.com/docs/en/sub-agents).
   continued.
 - 🎛️ **Models and effort.** The Models block in the Team tab sets each
   role's model and effort, from the next agent on; "Reset" brings back the
-  defaults. A model Claude names for one task still wins.
+  defaults. What you pick there wins over a model Claude names; only for a
+  role on its defaults can Claude ask for Opus for one hard task.
 - 🤝 **Delegation.** Out of the box, Claude Code's Agent tool tells Claude
   not to delegate unless asked. The plugin replaces that paragraph with one
   that presents the team as offered, says when an agent pays off and points

@@ -47,6 +47,12 @@ All notable changes to agent-team-kit. The format follows
 
 ### Changed
 
+- The model and effort picked for a role in the Team tab are the ones its
+  agent runs on, whatever model Claude names in the call. Before, a model
+  Claude named won, so a role set to Opus could run on Sonnet. A role left on
+  its defaults can still be raised to Opus for one hard task. The team rules,
+  the Agent tool's text and the agents' descriptions say so and no longer name
+  a fixed model; `/agent-team rules` updates the block in your CLAUDE.md.
 - The reviewer, the implementer and the tester load their skills before
   anything else and in a set order: the ones the brief names, the project's
   own guide, one per kind of file in the change, and the one for its subject,

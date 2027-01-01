@@ -1,6 +1,6 @@
 ---
 name: tester
-description: Writes and runs tests (Sonnet) for behaviour that is agreed or already built: a plan step, a bug to pin down, a module without coverage. Touches only test files; a bug it finds in production code is reported, not fixed. Use when its work or a long suite run would flood your context: it returns only the failures. Brief it with the behaviour, why it matters and where the code is.
+description: Writes and runs tests for behaviour that is agreed or already built: a plan step, a bug to pin down, a module without coverage. Touches only test files; a bug it finds in production code is reported, not fixed. Use when its work or a long suite run would flood your context: it returns only the failures. Brief it with the behaviour, why it matters and where the code is.
 tools: Read, Grep, Glob, Edit, Write, Bash, PowerShell, Skill
 model: sonnet
 effort: medium

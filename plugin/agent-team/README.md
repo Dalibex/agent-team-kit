@@ -502,14 +502,14 @@ shows the choices another one made.
 Only Agent tool calls are covered: a workflow script's `agent()` and a
 plugin's `$.agent.spawn` run on the agent file's settings. A model that takes
 no effort setting may ignore the chosen effort. A `tool.call` hook on the Agent tool
-fills the call's `model` and `effort` from the role's choice when the role
-was moved off its defaults; precedence: what the call names itself wins (Claude
-passing `model: "opus"` for one task, as the team rules allow), then the
-pane's choice, then the agent file. A role on its defaults, other agent types
-and forks are called as Claude wrote them. The agent's row shows the model it
+sets the call's `model` and `effort` to the role's choice when the role was
+moved off its defaults, whatever the call names: what you picked is what runs.
+A role on its defaults is called as Claude wrote it, so Claude can still pass
+`model: "opus"` for one hard task, as the team rules allow; so are other agent
+types and forks. The agent's row shows the model it
 ran on. The team's paragraph in the Agent tool names each role's chosen model
-(and its effort where that was moved), read from the store when the tool is
-described; on the defaults it is the text earlier versions sent. A change
+(and its effort where that was moved) and tells Claude to name neither for the
+roles you moved, read from the store when the tool is described; on the defaults it is the text earlier versions sent. A change
 drops the cached text, so it reaches the next conversation.
 
 Session log: each time a team agent ends, and at the session's end for what

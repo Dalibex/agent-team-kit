@@ -33,6 +33,15 @@ test('the Briefs rules ask for the tests that pin the behaviour a change touches
   expect(briefs).toContain('including the tests that\n  pin the behaviour it changes')
 })
 
+test("the rules name no model as a role's own: what the person picked in the pane decides, and only a role on its defaults may be raised", () => {
+  const intro = RULES_TEXT.slice(0, RULES_TEXT.indexOf('### When a subagent pays off'))
+  expect(intro).not.toMatch(/Haiku|Sonnet|Opus/)
+  const models = RULES_TEXT.slice(RULES_TEXT.indexOf('### Models'), RULES_TEXT.indexOf('### Briefs'))
+  expect(models).toContain('the model and effort I picked for it in the pane')
+  expect(models).toContain('name neither')
+  expect(models).toContain('still on its\ndefaults')
+})
+
 // ----------------------------------------------------------- installing
 
 test('rules: with no CLAUDE.md the file is created with the block, and nothing is copied', async ($, on) => {
