@@ -373,3 +373,14 @@ test('every text of the sessions block exists in English and Spanish with the sa
     expect(es, key).not.toBe(en)
   }
 })
+
+test('a handover written in a session started in a subfolder reaches the next conversation there', { options: { setupOffer: false } }, async ($, on) => {
+  const world = boot(on, { env })
+  world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+  world.root = '/repo/web'
+  await startIn($, '/repo/web')
+  await ask($, 'hola')
+  expect(answered(await handover($, { text: 'Decided B.', reason: 'red' }))).toContain('saved')
+  await startIn($, '/repo/web')
+  expect(await handed($, 'clear')).toContain('Decided B.')
+})

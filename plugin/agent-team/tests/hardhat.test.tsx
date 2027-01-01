@@ -142,6 +142,17 @@ test('a shell command that only reads, or sends its output nowhere, is not a wri
   }
 })
 
+test('a heredoc with Windows line ends closes, and a long command is read at once', () => {
+  expect(isShellWrite('git commit -F - <<EOF\r\nfix: a > b\r\nEOF\r\n')).toBe(false)
+  expect(isShellWrite('cat > notes.md <<EOF\r\ntext\r\nEOF\r\n')).toBe(true)
+  const cpp = `@'\n${Array.from({ length: 4000 }, (_, i) => `  std::cout << value_number_${i} << std::endl;`).join('\n')}\n'@ | clang++ -x c++ -`
+  const body = `python - <<'PY'\r\n${Array.from({ length: 3000 }, (_, i) => `print(${i} << 2, name_${i})`).join('\r\n')}\r\nPY\r\n`
+  const before = performance.now()
+  expect(isShellWrite(body)).toBe(false)
+  isShellWrite(cpp)
+  expect(performance.now() - before).toBeLessThan(150)
+})
+
 test('Claude working with a shell command that writes wears the hard hat; one that reads does not', () => {
   for (const tool of ['Bash', 'PowerShell']) {
     expect(lead(team({ status: 'working', lastTool: tool, isShellWriting: true }))).toContain(HAT)

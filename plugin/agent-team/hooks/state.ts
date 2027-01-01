@@ -615,7 +615,11 @@ const SHELL_REDIRECT = /(?:&>>?|(?:^|[^<>&=\-])\d?>{1,2}(?!&))\s*([^\s;&|)]+)/g
 /** Where a redirection writes nothing. */
 const SHELL_NOWHERE = new Set(['/dev/null', '/dev/stderr', '/dev/stdout', '$null', 'nul'])
 /** A heredoc's body, up to its closing word; its first line (`<<EOF`, maybe `> file`) stays. */
-const SHELL_HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g
+const SHELL_HEREDOC = /<<-?\s*(['"]?)(\w+)\b\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g
+/** How much of a command isShellWrite reads: it runs on every call, and only picks a drawing. */
+const SHELL_READ_MAX = 4000
+/** A heredoc the cut at SHELL_READ_MAX left open: what follows its first line is its body. */
+const SHELL_HEREDOC_OPEN = /(<<-?\s*['"]?\w+\b[^\n]*)\n[\s\S]*$/
 
 /**
  * Whether a shell command writes files, told by its text: a redirection into a
@@ -625,8 +629,8 @@ const SHELL_HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?
  * picks the hard hat in the drawing, so a miss costs a picture, not a result.
  */
 export const isShellWrite = (command: string): boolean => {
-  const bare = command
-    .replace(SHELL_HEREDOC, '<<$2$3')
+  const closed = command.slice(0, SHELL_READ_MAX).replace(/\r\n/g, '\n').replace(SHELL_HEREDOC, '$3')
+  const bare = (command.length > SHELL_READ_MAX ? closed.replace(SHELL_HEREDOC_OPEN, '$1') : closed)
     .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''")
     .replace(/\(\([\s\S]*?\)\)/g, '')
   if (SHELL_WRITE_WORDS.test(bare) || SHELL_FIND_DELETE.test(bare)) return true
@@ -1809,7 +1813,7 @@ const skillScore = (name: string, description: string, words: readonly string[])
 /** Whether a skill's name matches a search, whatever the case: its bare name, or a part of its full name (`test` finds `java-unit-testing`). */
 export const holdsSkill = (name: string, asked: readonly string[]): boolean => skillScore(name, '', searchWords(asked)).byName
 
-/** Most skills a search names; the rest are counted by place. */
+/** Most skills a search names by their rank, beside the best ones of each pack found by its name; the rest are counted by place. */
 export const SEARCH_MAX = 15
 /** Fewest skills a search names when there are that many matches: the best ones are topped up with the next. */
 export const SEARCH_MIN = 5
@@ -1957,6 +1961,8 @@ export const packAuditText = (audit: {
   local: readonly string[]
   armed: Record<string, ArmedEntry>
   zoneBook: ZoneBook
+  /** The plugins off here: their skills are installed, so the session's list not having them is no reason to take them out of a pack. */
+  off: readonly OffPlugin[]
 }): string => {
   const held = audit.list.filter((p): p is Pack => p !== null)
   const title = (p: Pack): string => (p.name === '' ? `id ${p.id}` : `"${p.name}"`)
@@ -1985,20 +1991,25 @@ export const packAuditText = (audit: {
     return `${title(p)} (${p.skills.length}; picked in ${plural(picked, 'project')}, zone in ${zoned})`
   })
   const bare = held.filter(p => p.about === undefined).map(title)
-  const missing =
+  const offHere = new Set(audit.off.flatMap(p => p.skills))
+  const unlisted = (isOff: boolean): { line: string; count: number }[] =>
     audit.installed.length === 0
       ? []
       : held.flatMap(p => {
-          const gone = p.skills.filter(n => !audit.installed.some(c => c.name === n))
+          const gone = p.skills.filter(n => !audit.installed.some(c => c.name === n) && offHere.has(n) === isOff)
 
           return gone.length === 0 ? [] : [{ line: `${title(p)}: ${gone.join(', ')}`, count: gone.length }]
         })
+  const placed = (found: { line: string; count: number }[]): string => `(${found.reduce((sum, one) => sum + one.count, 0)}): ${found.map(one => one.line).join('; ')}.`
+  const missing = unlisted(false)
+  const resting = unlisted(true)
   const lines = [
     ...(loose.length === 0 ? [] : [`In no pack (${loose.length}), by plugin as plugin:name: ${byPlugin.join('; ')}.`]),
     ...(twice.length === 0 ? [] : [`In more than one pack (${twice.length}): ${twice.join('; ')}.`]),
     ...(big.length === 0 ? [] : [`Over ${PACK_AUDIT_MAX} skills (${big.length}): ${big.join(', ')}.`]),
     ...(bare.length === 0 ? [] : [`Without an about (${bare.length}): ${bare.join(', ')}.`]),
-    ...(missing.length === 0 ? [] : [`Not installed here (${missing.reduce((sum, one) => sum + one.count, 0)}): ${missing.map(one => one.line).join('; ')}.`]),
+    ...(missing.length === 0 ? [] : [`Not installed here ${placed(missing)}`]),
+    ...(resting.length === 0 ? [] : [`Installed but off in this project, so keep them ${placed(resting)}`]),
   ]
 
   // What a split of each pack would carry: the organizer weighs it without reading the store.
@@ -2016,9 +2027,9 @@ export const packAuditText = (audit: {
   ].join('\n')
 }
 
-/** What a pack tool call did: the packs and groups after it, its answer, and the pack it deleted, if any. */
 /**
- * `emptied`: the pack a remove or a set took skills out of, and which, so the
+ * What a pack tool call did: the packs and groups after it, its answer, and the
+ * pack it deleted, if any. `emptied`: the pack a remove or a set took skills out of, and which, so the
  * caller can say who picks it. `refusal`: why a group change was refused, for
  * the pane to say in its own words.
  */
@@ -2120,10 +2131,12 @@ export const packToolOn = (
     if (name === '') return { groups: [...groups], notes: [] }
     const found = findGroup(typed)
     if (found !== undefined) return { group: found, groups: [...groups], notes: [] }
-    if (groups.length >= PACK_GROUP_COUNT) return fail(`All ${PACK_GROUP_COUNT} groups are taken: put the pack in one of them.`, { kind: 'groupsFull' })
+    // At the limit the groups with no pack, which the pane hides, make room.
+    const kept = groups.length < PACK_GROUP_COUNT ? groups : groupsInUse(list, groups)
+    if (kept.length >= PACK_GROUP_COUNT) return fail(`All ${PACK_GROUP_COUNT} groups are taken: put the pack in one of them.`, { kind: 'groupsFull' })
     const made = { id: newId.replace(/^pack-/, 'group-'), name }
 
-    return { group: made, groups: [...groups, made], notes: [`Group "${name}" made, last.`] }
+    return { group: made, groups: [...kept, made], notes: [`Group "${name}" made, last.`] }
   }
   /** A move's place, from 1 to `count`, or why it is not one. */
   const positionOk = (count: number): number | PackToolOutcome => {

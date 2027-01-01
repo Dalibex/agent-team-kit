@@ -672,12 +672,15 @@ async function applyZones($: EngineInterface, input: Record<string, unknown>): P
 /**
  * The project `folder` belongs to: the nearest folder at or above it that
  * holds a `.git` (a repository, a linked worktree or a submodule), so a `cd`
- * into a subfolder stays in the same project; with none, `folder` itself.
+ * into a subfolder stays in the same project; with none, `folder` itself. A
+ * repository in the home folder (dotfiles) does not take in what is below it.
  */
 export async function projectFolderOf($: EngineInterface, folder: string): Promise<string> {
   const base = folder.replace(/[\\/]+$/, '')
+  const home = projectKeyOf((await homeDir($)) ?? '')
   for (let dir = base; dir !== ''; ) {
-    if (await $.fs.exists(`${dir}/.git`).catch(() => false)) return dir
+    const isHome = dir !== base && projectKeyOf(dir) === home
+    if (!isHome && (await $.fs.exists(`${dir}/.git`).catch(() => false))) return dir
     const cut = Math.max(dir.lastIndexOf('/'), dir.lastIndexOf('\\'))
     if (cut <= 0 || /^[a-z]:$/i.test(dir)) break
     dir = dir.slice(0, cut)
@@ -686,12 +689,35 @@ export async function projectFolderOf($: EngineInterface, folder: string): Promi
   return folder
 }
 
-/** Follows the session to its new project root after `/cd` or a worktree move; a root it cannot read changes nothing. */
+/** The stored books that keep one entry per project, by its key. */
+const PROJECT_BOOKS = [ARMED_KEY, ZONES_KEY, SETUP_KEY, HANDOVER_KEY] as const
+
+/**
+ * The folder a session at `folder` works on: `folder` itself when the store
+ * keeps something for it (0.10.5 and before kept each project under the folder
+ * the session started in, a subfolder of a repository too), else
+ * projectFolderOf's.
+ */
+export async function projectAt($: EngineInterface, folder: string): Promise<string> {
+  const key = projectKeyOf(folder)
+  for (const one of PROJECT_BOOKS) {
+    const book = await $.store.get(one).catch(() => undefined)
+    if (typeof book === 'object' && book !== null && Object.hasOwn(book, key)) return folder
+  }
+
+  return projectFolderOf($, folder)
+}
+
+/**
+ * Follows the session to its new project root after `/cd` or a worktree move;
+ * a root it cannot read, or one in the same repository, changes nothing.
+ */
 export async function followProject($: EngineInterface): Promise<void> {
   const root = await $.session.root().catch(() => undefined)
   if (root === undefined || root === '') return
-  const folder = await projectFolderOf($, root)
-  if (projectKeyOf(folder) === (await read($, project))) return
+  const here = await read($, cwd)
+  if (here !== '' && projectKeyOf(await projectFolderOf($, here)) === projectKeyOf(await projectFolderOf($, root))) return
+  const folder = await projectAt($, root)
   await loadProject($, folder)
   // A session may start in a spare folder and reach its project later: setup is asked for the new root.
   await quietly(checkSetup($, folder))
@@ -797,12 +823,18 @@ type Shelf = { list: (Pack | null)[]; groups: PackGroup[] }
 /**
  * Applies one change to the packs over what the store holds now, not over
  * this session's copy, so a pack another window made or changed meanwhile is
- * kept; the session's copy takes the result. A store that cannot be read keeps
- * the change in this session alone; one that cannot be written changes nothing
- * and the answer is false.
+ * kept; the session's copy takes the result. A store that cannot be read or
+ * written changes nothing and the answer is false.
  */
-function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
-  return changeShelf($, shelf => ({ list: change(shelf.list), groups: shelf.groups }))
+async function changePacks($: EngineInterface, change: (list: (Pack | null)[]) => (Pack | null)[]): Promise<boolean> {
+  return saidIfUnsaved($, await changeShelf($, shelf => ({ list: change(shelf.list), groups: shelf.groups })))
+}
+
+/** A pane change the store refused is said in a toast: the pane goes on showing what is stored. */
+function saidIfUnsaved($: EngineInterface, isSaved: boolean): boolean {
+  if (!isSaved) $.ui.toast(t('packs.unsaved'), { timeoutMs: 6000 })
+
+  return isSaved
 }
 
 /** A change to the packs and their groups at once, queued with the pack changes; a group left with no pack goes. */
@@ -817,15 +849,18 @@ function changeShelf($: EngineInterface, change: (shelf: Shelf) => Shelf): Promi
 }
 
 async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): Promise<boolean> {
+  // Undefined inside when nothing was stored yet, outside when the read failed: this window's copy is never written over packs
+  // or groups it could not read, nor shown as saved.
   const stored = await readPacks($).then(
-    list => ({ isRead: true, list }),
-    () => ({ isRead: false, list: undefined }),
-  )
-  const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
-    value => (value === undefined ? undefined : packGroupsFrom(value)),
+    list => ({ list }),
     () => undefined,
   )
-  const before = storedGroups ?? (await read($, packGroups))
+  const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
+    value => ({ groups: value === undefined ? undefined : packGroupsFrom(value) }),
+    () => undefined,
+  )
+  if (stored === undefined || storedGroups === undefined) return false
+  const before = storedGroups.groups ?? (await read($, packGroups))
   const was = stored.list ?? (await read($, packs))
   const changed = change({ list: was, groups: before })
   const next = changed.list
@@ -836,9 +871,9 @@ async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): 
   const isGroupsChanged = JSON.stringify(nextGroups) !== JSON.stringify(before)
   // In the new order, renames and new groups in, the emptied ones after: only their removal is left to the last write.
   const both = [...nextGroups, ...before.filter(g => !nextGroups.some(one => one.id === g.id))]
-  if (stored.isRead && isGroupsChanged && !(await $.store.set(PACK_GROUPS_KEY, both).then(() => true, () => false))) return false
-  if (stored.isRead && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
-  if (stored.isRead && isGroupsChanged && JSON.stringify(both) !== JSON.stringify(nextGroups)) await quietly($.store.set(PACK_GROUPS_KEY, nextGroups))
+  if (isGroupsChanged && !(await $.store.set(PACK_GROUPS_KEY, both).then(() => true, () => false))) return false
+  if (!(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) return false
+  if (isGroupsChanged && JSON.stringify(both) !== JSON.stringify(nextGroups)) await quietly($.store.set(PACK_GROUPS_KEY, nextGroups))
   await update($, packs, () => next)
   await update($, packGroups, () => nextGroups)
 
@@ -949,7 +984,7 @@ async function shelfByTool($: EngineInterface, input: Record<string, unknown>): 
     return false
   }
 
-  return isSaved && made.outcome !== undefined
+  return saidIfUnsaved($, isSaved) && made.outcome !== undefined
 }
 
 /** The tool's refusal in the pane's words, by its code; another refusal in the tool's own text. */
@@ -1120,11 +1155,11 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
   const at = await $.clock.now()
   const id = `pack-${at.toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   if (input.action === 'zone') return changeZones($, input)
+  if (isSearch && !(await read($, plugins)).isRead) await quietly(readPlugins($))
   if (input.action === 'audit') return { text: await auditPacks($, installed), isError: false }
   // A pack is deleted only by the person: from whichever path, the tool's delete raises the pane's card.
   if (input.action === 'delete') return requestPackDelete($, input).then(asked => ({ text: asked.text, isError: asked.isError === true }))
   if (input.action === 'list') {
-    if (!(await read($, plugins)).isRead) await quietly(readPlugins($))
     const off = (await read($, plugins)).off
     // One plugin that is off here, with its skills, so a fit can be added to a pack or asked for with enable.
     const askedPlugin = typeof input.plugin === 'string' ? input.plugin.trim() : ''
@@ -1217,6 +1252,8 @@ async function splitPacks($: EngineInterface, input: Record<string, unknown>, in
 
     return { text: isUndone ? why : `${why}\nThe carried picks or zones could not be taken back: some projects may now pick the target pack too.`, isError: true }
   }
+  // The carry ran before the new pack was there, so this project's copy of the picks left it out: read them again.
+  await refreshPicks($)
   // Another window changed the packs between the dry run and the write: the carry goes where the skills went.
   if (carry.to !== dry.carry.to || carry.from !== dry.carry.from) {
     await uncarry($, dry.carry, links)
@@ -1236,7 +1273,7 @@ async function auditPacks($: EngineInterface, installed: readonly SkillChoice[])
   const root = await read($, cwd)
   const local = root === '' ? [] : await $.fs.list(`${root.replace(/[\\/]+$/, '')}/.claude/skills`).then(entries => entries.map(entry => entry.name), () => [])
 
-  return packAuditText({ list, installed, local, armed: armedBook, zoneBook })
+  return packAuditText({ list, installed, local, armed: armedBook, zoneBook, off: (await read($, plugins)).off })
 }
 
 /** What a carry did: the projects that took the pick, by project the target's zone before it, and the globs its zone had no room for. */
@@ -1350,7 +1387,7 @@ const CAS_TRIES = 5
  * write and what to return, or `isKept` to write nothing. Undefined when the
  * store failed, or kept changing past CAS_TRIES reads.
  */
-async function casStore<T>($: EngineInterface, key: string, change: (value: unknown) => { value?: unknown; result: T; isKept?: true }): Promise<{ result: T } | undefined> {
+export async function casStore<T>($: EngineInterface, key: string, change: (value: unknown) => { value?: unknown; result: T; isKept?: true }): Promise<{ result: T } | undefined> {
   for (let tries = 0; tries < CAS_TRIES; tries += 1) {
     const held = await $.store.get(key, { isVersioned: true }).catch(() => undefined)
     if (held === undefined) return undefined
@@ -1458,8 +1495,8 @@ type Picks = { skills: string[]; packs: string[] }
  * sessions. The change applies over what the store holds for the project now,
  * not over this session's copy: another window in the same project, or a
  * split's carry, may have changed it meanwhile, and that is kept. A store that
- * cannot be read keeps the change in this session alone; before the session
- * knows its project, nothing is stored.
+ * cannot be read or written leaves the picks as they were and says so; before
+ * the session knows its project, nothing is stored.
  */
 export function changePicks($: EngineInterface, change: (picks: Picks) => Picks): Promise<void> {
   const done = pickQueue.then(() => applyPicks($, change))
@@ -2332,16 +2369,21 @@ export async function submitCompact($: EngineInterface, typed: string): Promise<
  * HOME is not set either. Undefined when none is set.
  */
 export async function configDir($: EngineInterface): Promise<string | undefined> {
-  const plain = (dir: string): string => dir.replace(/[\\/]+$/, '')
   const config = (await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined))?.trim()
-  if (config !== undefined && config !== '') return plain(config)
+  if (config !== undefined && config !== '') return config.replace(/[\\/]+$/, '')
+  const home = await homeDir($)
+
+  return home === undefined ? undefined : `${home}/.claude`
+}
+
+/** The person's home folder, as configDir says; undefined when the environment names none. */
+async function homeDir($: EngineInterface): Promise<string | undefined> {
   const isWindows = (await $.env.get('OS').catch(() => undefined)) === 'Windows_NT'
   const profile = (await $.env.get('USERPROFILE').catch(() => undefined))?.trim() ?? ''
   const home = (await $.env.get('HOME').catch(() => undefined))?.trim() ?? ''
   const base = (isWindows ? profile : '') || home || profile
-  if (base === '') return undefined
 
-  return `${plain(base)}/.claude`
+  return base === '' ? undefined : base.replace(/[\\/]+$/, '')
 }
 
 /** Where the global CLAUDE.md is: in the config folder. */

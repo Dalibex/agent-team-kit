@@ -190,7 +190,10 @@ What you see:
     0.9.3 keeps working on its own copy and cannot cut a pack of more than 24
     skills. Changes to the packs, from the pane or the tool, are written one
     at a time, each over what the last one wrote; the picks are kept per project folder (`armedByProject`, the
-    40 most recent projects). While something is picked, the kit adds one
+    40 most recent projects): the nearest folder with a `.git` at or above
+    the session's, the home folder's own repository aside, or the session's
+    folder itself when it is in no repository or already had picks, zones, a
+    setup or a handover of its own. While something is picked, the kit adds one
     note per kind to a prompt (see when below): the loose skills are to be
     loaded (unless already loaded), the packs' skills are offered one per
     line with their description (cut to about 120 characters; the bare name

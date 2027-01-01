@@ -33,7 +33,8 @@ All notable changes to agent-team-kit. The format follows
   says they lose those skills and points to `split`.
 - A read-only `audit` action in the pack tool: installed skills in no pack,
   skills in more than one pack, packs over 12 skills, packs without an
-  about, and pack skills not installed. The setup prompt runs it too.
+  about, and pack skills not installed, apart from those whose plugin is only
+  off in this project. The setup prompt runs it too.
 - Organize packs, in the Skills tab's edit mode, and `/agent-team packs`
   put a prompt in the prompt box. With it Claude runs the audit, proposes
   one plan with packs to create or split and abouts in English and your
@@ -68,14 +69,14 @@ All notable changes to agent-team-kit. The format follows
 - The team rules close two gaps that led Claude to hand a single change to
   an implementer: a piece counts as parallel only while another part of the
   change is built at the same time, and a short context calls for a handover,
-  not a delegated edit. The Models paragraph now applies once Claude has
-  decided to delegate, and says an Opus implementer costs what Claude does.
-  The 0.10.5 text is still recognised, so its blocks update without a
-  warning.
+  not a delegated edit. The Models paragraph says an Opus implementer costs
+  what Claude does. The 0.10.5 text is still recognised, so its blocks update
+  without a warning.
 - Up to 48 skill packs, up from 24, in up to 24 groups; the pack tool
   refuses a 25th group. The Skills tab shows one ＋ for a new pack instead of
-  one per free slot. A window still on 0.10.5 keeps only the first 24 packs
-  when it saves them.
+  one per free slot. Restart every open window after updating: one still on
+  0.10.5 keeps only the first 24 packs, and none of their groups, when it
+  saves a pack.
 - The pack tool's `list` names every pack without its skills, and the
   plugins that are off here with how many skills each has, about a quarter
   of the text it was. `list` with `pack` or `group` gives those packs with
@@ -87,7 +88,8 @@ All notable changes to agent-team-kit. The format follows
   plugins, a skill found by its description with a piece of it. The skills
   matching the most words come alone when there are five or more of them,
   else topped up to five with hits missing one word at most; at most 15 are
-  named, whatever the packs, and the last line says where the rest are (a
+  named by their rank, beside the best ones of each pack found by its name,
+  and the last line says where the rest are (a
   pack by name, no pack, an off plugin, four places at most), so the model
   can list that pack or plugin. Words under three letters are left out unless
   every word is that short (`pr` alone still searches). A word in a
@@ -102,7 +104,13 @@ All notable changes to agent-team-kit. The format follows
   over what the store holds, and each prompt reads the picks again.
 - A `cd` into a subfolder of the project no longer makes the pane treat it
   as another project with no picks: the project is the nearest folder with
-  a `.git` at or above the session's folder.
+  a `.git` at or above the session's folder. A subfolder that already has
+  picks, zones, a setup or a handover of its own keeps them when a session
+  starts in it, and a repository in the home folder does not take in the
+  folders below it.
+- Packs or groups that cannot be read or written at that moment are left as
+  they are, and the pane says so, instead of showing a change that was not
+  saved.
 - A conversation resumed after the app restarts no longer gets the "none of
   the picked packs' skills loaded" note on its first edit: the skills each
   conversation loaded are kept by its session id (the last 20) and read back

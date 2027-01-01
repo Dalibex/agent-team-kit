@@ -356,3 +356,46 @@ test('a carried zone that has no room for every glob says which it left out, and
   expect(zoneBookFrom(world.stored.packZones)['/urban']?.docker).toHaveLength(8)
   expect(said).toContain("The target's zone in /urban is full (8 globs): ops/** left out")
 })
+
+// ------------------------------------------------------------ what the final review of 0.10.6 found
+
+test('a split whose packs cannot be read at the write changes nothing, takes the carry back and says so', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($)
+  // the dry run reads the packs; the write's own read fails
+  let reads = 0
+  world.failStoreGet = key => key === 'skillPacks2' && (reads += 1) > 1
+  const ran = (await packTool($, { action: 'split', pack: 'java', skills: ['java-build'], into: 'Java' })) as { isError?: boolean }
+  expect(answered(ran)).toContain('nothing moved')
+  world.failStoreGet = undefined
+  expect(packsFrom(world.stored.skillPacks2)[0]?.skills).toContain('java-build')
+  expect(armedBookFrom(world.stored.armedByProject)['/jarvis']?.packs).toEqual(['java'])
+  expect(Object.keys((world.stored.packReview as Record<string, unknown> | undefined) ?? {})).toEqual([])
+})
+
+test('a pack made while the packs or their groups cannot be read is refused, and no other group is written over', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($)
+  world.failStoreGet = key => key === 'skillPacks2'
+  expect(answered(await packTool($, { action: 'create', name: 'New' }))).toContain('could not be read')
+  // another window made a group since; this one cannot read them
+  world.failStoreGet = key => key === 'packGroups'
+  world.stored.packGroups = [{ id: 'g1', name: 'Backend' }, { id: 'g9', name: 'Theirs' }]
+  expect(answered(await packTool($, { action: 'group', pack: 'base', group: 'Mine' }))).toContain('could not be read')
+  world.failStoreGet = undefined
+  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toEqual(['Backend', 'Theirs'])
+  expect(packsFrom(world.stored.skillPacks2).filter(p => p !== null).map(p => p?.name)).toEqual(['Backend Java', 'Base'])
+})
+
+test('a split in a project that picks the source shows and offers the new pack at once', async ($, on) => {
+  const world = boot(on, { store: structuredClone(BACKEND) })
+  world.commands = COMMANDS as never
+  await started($, '/jarvis')
+  await packTool($, { action: 'split', pack: 'java', skills: ['java-build', 'java-testing'], into: 'Java' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const labels = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.label))
+  await ui.unmount()
+  expect(labels).toContain('● Java (2)')
+})

@@ -429,6 +429,47 @@ test('a session that starts in a subfolder of a git repository gets the reposito
   expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
 })
 
+test('a session started in a subfolder that holds picks of its own keeps them, as 0.10.5 stored them', { options: { setupOffer: false } }, async ($, on) => {
+  const store = {
+    skillSlots: ['code-review', 'tdd', null, null, null, null, null, null],
+    armedByProject: { '/repo': { skills: ['tdd'], packs: [], at: 2 }, '/repo/web': { skills: ['code-review'], packs: [], at: 1 } },
+  }
+  const world = boot(on, { store })
+  world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+  world.root = '/repo/web'
+  await $.session.start({ cwd: '/repo/web', surface: 'desktop', isInteractive: true })
+  await ask($, 'hola')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
+  expect(world.submitted.at(-1)?.context?.[0]).not.toContain('"tdd"')
+  // a cd elsewhere in the same repository moves nothing
+  world.root = '/repo/api'
+  await ask($, 'otra')
+  await press($, 'skills-loose', 'slot-btn-1')
+  const book = armedBookFrom(world.stored.armedByProject)
+  expect(book['/repo/web']?.skills).toEqual(['code-review', 'tdd'])
+  expect(book['/repo']?.skills).toEqual(['tdd'])
+})
+
+test('a pick made before the first prompt of a session started in a subfolder is still picked after it', { options: { setupOffer: false } }, async ($, on) => {
+  const world = boot(on, { store: { skillSlots: ['code-review', null, null, null, null, null, null, null] } })
+  world.files['/repo/.git/HEAD'] = 'ref: refs/heads/main\n'
+  world.root = '/repo/web'
+  await $.session.start({ cwd: '/repo/web', surface: 'desktop', isInteractive: true })
+  await press($, 'skills-loose', 'slot-btn-0')
+  await ask($, 'hola')
+  expect(world.submitted.at(-1)?.context?.[0]).toContain('"code-review"')
+  expect(Object.keys(armedBookFrom(world.stored.armedByProject))).toEqual(['/repo'])
+})
+
+test('a repository in the home folder does not take in the folders below it', { options: { setupOffer: false } }, async ($, on) => {
+  const world = boot(on, { env: { HOME: '/home/ana' }, store: { skillSlots: ['code-review', null, null, null, null, null, null, null] } })
+  world.files['/home/ana/.git/HEAD'] = 'ref: refs/heads/main\n'
+  world.root = '/home/ana/notes'
+  await $.session.start({ cwd: '/home/ana/notes', surface: 'desktop', isInteractive: true })
+  await press($, 'skills-loose', 'slot-btn-0')
+  expect(Object.keys(armedBookFrom(world.stored.armedByProject))).toEqual(['/home/ana/notes'])
+})
+
 test('an open pack shows its skills and one ＋ slot, and an old padded pack keeps its skills', async ($, on) => {
   const world = boot(on, { store: { skillPacks: [PACK] } })
   await startOnPacks($)

@@ -129,3 +129,26 @@ test('ungrouping takes two presses and leaves the group’s packs under Other', 
   expect(packsFrom(world.stored.skillPacks2).slice(0, 2).map(p => p?.groupId)).toEqual([undefined, undefined])
   expect(world.stored.packGroups).toEqual([{ id: 'g2', name: 'Dos' }])
 })
+
+test('a group change the store refuses is said in a toast and changes nothing', async ($, on) => {
+  const world = boot(on, { store: structuredClone(STORE) })
+  await started($)
+  await press($, 'skills-edit')
+  world.failStoreSet = key => key === 'packGroups'
+  const key = (await keysShown($)).find(one => /down/.test(one) && one.includes('g1'))
+  expect(key).toBeDefined()
+  await press($, String(key))
+  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toEqual(['Uno', 'Dos'])
+  expect(world.toasts.at(-1)).toBe('Los packs no se pudieron guardar, así que no ha cambiado nada: inténtalo otra vez.')
+})
+
+test('groups left without packs make room for a new one', async ($, on) => {
+  const unused = Array.from({ length: 24 }, (_, i) => ({ id: `u${i}`, name: `Vacío ${i}` }))
+  const world = boot(on, { store: { skillPacks2: [pk('a', 'Alfa')], packGroups: unused } })
+  await started($)
+  const ran = (await $.tool.call({ tool: 'mcp__agent-team__skill_packs', action: 'group', pack: 'a', group: 'Nuevo' } as never)) as { isError?: boolean }
+  expect(ran.isError).not.toBe(true)
+  const groups = world.stored.packGroups as { id: string; name: string }[]
+  expect(groups.some(g => g.name === 'Nuevo' && g.id === packsFrom(world.stored.skillPacks2)[0]?.groupId)).toBe(true)
+  expect(groups.length).toBeLessThanOrEqual(24)
+})

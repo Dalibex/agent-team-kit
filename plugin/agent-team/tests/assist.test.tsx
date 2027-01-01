@@ -718,6 +718,24 @@ test('a conversation resumed after the app restarts keeps the skills it loaded: 
   expect(await contextOf($, { tool: 'Edit', file_path: '/src/a.ts' })).toEqual([])
 })
 
+test("a store that cannot be read does not lose the other conversations' loaded skills", async ($, on) => {
+  on('session.id', () => ({ value: 's1' }) as never)
+  const others = { s8: { skills: ['tdd'], at: 1 }, s9: { skills: ['code-review'], at: 2 } }
+  const world = boot(on, { store: { ...PICKED, loadedSkills: others } })
+  world.commands = COMMANDS as never
+  await start($)
+  await openActions($)
+  await $.turn.start({ text: 'uno', turnId: 't1' } as never)
+  world.failStoreGet = key => key === 'loadedSkills'
+  await $.tool.call({ tool: 'Skill', skill: 'code-review' } as never)
+  await world.clock.advance(0)
+  expect(world.stored.loadedSkills).toEqual(others)
+  world.failStoreGet = undefined
+  await $.tool.call({ tool: 'Skill', skill: 'tdd' } as never)
+  await world.clock.advance(0)
+  expect(Object.keys(world.stored.loadedSkills as Record<string, unknown>).sort()).toEqual(['s1', 's8', 's9'])
+})
+
 test('a conversation compacted, then resumed after a restart, does not count the skills from before the compaction', async ($, on) => {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: 's1' }) as never)

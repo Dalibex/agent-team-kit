@@ -133,6 +133,8 @@ export type World = {
   failWrite: ((path: string) => boolean) | undefined
   /** Makes a `$.store.set` of this key fail, once the test says. */
   failStoreSet: ((key: string) => boolean) | undefined
+  /** Makes a `$.store.get` of this key fail, once the test says. */
+  failStoreGet: ((key: string) => boolean) | undefined
   /** Each store key's version, as a versioned read answers it; a write bumps it. A test that writes `stored` itself, as another window would, bumps it too. */
   versions: Record<string, number>
   /** Makes a `$.fs.read` of this path fail, once the test says. */
@@ -229,6 +231,7 @@ export const boot = (
     refusedLooks: [],
     failWrite: undefined,
     failStoreSet: undefined,
+    failStoreGet: undefined,
     versions: {},
     failRead: undefined,
     failList: undefined,
@@ -255,6 +258,7 @@ export const boot = (
   }
   // The store as a plain record the test can read back after the plugin writes.
   on('store.get', async (_, e) => {
+    if (world.failStoreGet?.(e.key) === true) throw new Error('store is busy')
     const value = world.stored[e.key]
     const version = world.versions[e.key] ?? 0
     await world.onStoreGet?.(e.key)

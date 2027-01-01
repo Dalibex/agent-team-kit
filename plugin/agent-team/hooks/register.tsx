@@ -5,7 +5,7 @@ import { ciPollMs } from './github'
 import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, readReviewDiff, readRoleRows, reviewBriefLines, usesOf, writeLedger } from './actions'
 import type { ReviewDiff } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
-import { agentCallNotes, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, loadPackGroups, followProject, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { agentCallNotes, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, loadPackGroups, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
@@ -180,8 +180,9 @@ const keepLoaded = ($: EngineInterface, sessionId?: string): Promise<void> => {
         const id = sessionId ?? (await $.session.id().catch(() => ''))
         if (id === '') return
         const skills = (await read($, team)).loaded ?? []
-        const book = loadedBookFrom(await $.store.get(LOADED_KEY).catch(() => undefined))
-        await $.store.set(LOADED_KEY, withLoadedBook(book, id, skills, await $.clock.now()))
+        const at = await $.clock.now()
+        // By compare-and-set: another window's conversations are kept, and a read that fails writes nothing over them.
+        await casStore($, LOADED_KEY, value => ({ value: withLoadedBook(loadedBookFrom(value), id, skills, at), result: undefined }))
       })(),
     ),
   )
@@ -273,7 +274,8 @@ export const register: Register = (on, options) => {
     // Their groups, and the ones the person folded in the pane.
     await quietly(loadPackGroups($))
     // The picks are this project's: what was picked here last time, still held by a slot or a pack.
-    await quietly(loadProject($, e.cwd))
+    const folder = await projectAt($, e.cwd).catch(() => e.cwd)
+    await quietly(loadProject($, folder))
     // The slots' tooltips describe their skills, and the Project tab's loaded skills: read once the session is up.
     $.clock.after(2000, () => void quietly(loadChoices($).then(() => readPlugins($)).then(() => (storedTab === 'project' ? readConfigPaths($) : undefined))))
     // Where this project's setup stands; the pane offers it when it is new or changed, wherever a pane draws
@@ -282,7 +284,7 @@ export const register: Register = (on, options) => {
     await quietly(setSetupOffer($, options.setupOffer !== false))
     // How a worktree keeps its setup, and the extra names that make a folder a project.
     await quietly(setSetupFolders($, options.worktreeSetup, options.projectMarkers))
-    await quietly(checkSetup($, e.cwd))
+    await quietly(checkSetup($, folder))
     if (storedTab === 'project') void quietly(readConfigPaths($))
     // The figures the status line already has: the pane need not wait for the next turn.
     await quietly($.session.usage().then(figures => takeUsage($, figures)))

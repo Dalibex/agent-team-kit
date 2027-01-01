@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
+import { packAuditText } from '../hooks/state'
 import { boot as bootAt, test } from './support'
 
 /** The engine beneath the plugin, the pane opening on the skills tab. */
@@ -57,6 +58,19 @@ test('audit names what to tidy: skills in no pack by plugin, skills in two packs
       'Projects that pick each pack / give it a zone: "Base" 1/0, "Big" 2/1, "Testing" 0/0.',
     ].join('\n'),
   )
+})
+
+test('audit tells a skill whose plugin is off here from one that is not installed', () => {
+  const text = packAuditText({
+    list: [{ id: 'art', name: 'Art', skills: ['tdd', 'blender-skills:blender-core', 'ghost'], about: 'Art' }],
+    installed: [{ name: 'tdd', description: '' }],
+    local: [],
+    armed: {},
+    zoneBook: {},
+    off: [{ id: 'blender-skills@d', name: 'blender-skills', skills: ['blender-skills:blender-core'] }],
+  })
+  expect(text).toContain('Not installed here (1): "Art": ghost.')
+  expect(text).toContain('Installed but off in this project, so keep them (1): "Art": blender-skills:blender-core.')
 })
 
 test('audit of tidy packs says there is nothing to tidy', async ($, on) => {
