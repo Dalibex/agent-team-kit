@@ -228,8 +228,10 @@ agent actually loaded, so you can tell whether a pack is too broad.
 ## 📜 Team rules
 
 `/agent-team rules` adds the team rules to your global `CLAUDE.md`, and
-`/agent-team rules off` removes them. Run it again after an update to bring
-them up to date. To keep them out of your `CLAUDE.md`, `/agent-team rules
+`/agent-team rules off` removes them. When an update brings new rules, the
+pane shows a card with an **Update rules** button that replaces the block and
+leaves a copy of the file beside it. If you edited the block, the card says so
+and lets you keep yours. To keep them out of your `CLAUDE.md`, `/agent-team rules
 slim` shows, and `/agent-team rules slim yes` writes, a one-line pointer in
 place of the block (with a backup, and a warning when it replaces your own
 edits); the plugin then gives Claude the full rules at the start of each

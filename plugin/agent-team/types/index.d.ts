@@ -390,6 +390,8 @@ declare module 'claude-code' {
       setupCard: boolean
       /** The packs a split carried to this project since its last review, by name; empty when there is nothing to review. */
       packReview: string[]
+      /** The card that offers this version's team rules over the ones in CLAUDE.md: shipped before, or edited by the person; null for none. */
+      rulesOffer: 'outdated' | 'edited' | null
       /** Why the last "Set up" prompt was refused, shown on the card; '' when it was not. */
       setupError: string
       /** Whether "Set up" put the setup prompt in the box and it has not reached the conversation yet: an edited send still counts then. */

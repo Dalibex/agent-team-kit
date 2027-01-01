@@ -42,6 +42,12 @@ All notable changes to agent-team-kit. The format follows
 - Pack groups are edited in the pane. An open pack picks its group, or a
   new one, and moves earlier or later in it; in edit mode a group heading
   moves up or down, renames in place and ungroups with a second press.
+- After an update, the pane offers the new team rules. When the block in
+  your `CLAUDE.md` holds the rules of an earlier version, a card shows
+  **Update rules**: one press replaces that block and leaves a copy of the
+  file beside it. When the block has your own edits, the card says so and
+  offers to keep them. Nothing is written without a press, and your answer
+  holds until the rules change again.
 - While measuring, the trial ledger counts `packs.offered` (the picked
   packs' text sent to Claude) and `packs.editNote` (an edit made before any
   picked skill was loaded), to judge whether the edit note is still needed.

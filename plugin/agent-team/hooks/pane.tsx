@@ -30,9 +30,10 @@ import { isOwnPlugin } from './state'
 import { DEFAULT_REST_MIN, restMsOf } from './state'
 import { NO_PACK_GROUPS, packGroupFold, packShelves } from './state'
 import type { PackShelf } from './state'
+import { NO_RULES_OFFER } from './rules'
 import { toggleGroupFold, toggleGroupPicks } from './actions'
 import { dismissReview, organizePacks, reviewPacks } from './actions'
-import { groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
+import { dismissRules, groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, pressUpdateRules, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
 import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
@@ -74,6 +75,7 @@ const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as c
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
 const packReview = atom({ plugin: 'agent-team', key: 'packReview' } as const, NO_IDS)
+const rulesOffer = atom({ plugin: 'agent-team', key: 'rulesOffer' } as const, NO_RULES_OFFER)
 const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
 const configPaths = atom({ plugin: 'agent-team', key: 'configPaths' } as const, NO_PATHS)
 const projectLocal = atom({ plugin: 'agent-team', key: 'projectLocal' } as const, NO_LOCAL)
@@ -130,6 +132,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const setupState = await read($, setup)
   const isSetupOffered = await read($, setupCard)
   const reviewNames = await read($, packReview)
+  const rulesCard = await read($, rulesOffer)
   const stepsAt = await read($, setupStepsAt)
   const stepsChosen = await read($, setupSteps)
   // A fill not sent yet: the step list offers Fill again rather than Fill.
@@ -2447,6 +2450,24 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           </Box>,
         ]
       : []),
+    // After an update: CLAUDE.md still holds the team rules of an earlier version, or ones the person edited.
+    ...(rulesCard === null
+      ? []
+      : [
+          <Box key="rules-offer" flexDirection="column" borderStyle="round" borderColor={rulesCard === 'edited' ? WARN : BRAND[3]} paddingX={1}>
+            <Text bold wrap="wrap">{t(rulesCard === 'edited' ? 'rulesCard.edited' : 'rulesCard.outdated')}</Text>
+            <Text dimColor wrap="wrap">{t(rulesCard === 'edited' ? 'rulesCard.editedHint' : 'rulesCard.hint')}</Text>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+              <Button
+                key="rules-update"
+                variant={rulesCard === 'edited' ? undefined : 'primary'}
+                label={t(rulesCard === 'edited' ? 'rulesCard.replace' : 'rulesCard.button')}
+                onPress={() => void pressUpdateRules($)}
+              />
+              <Button key="rules-later" label={t(rulesCard === 'edited' ? 'rulesCard.keep' : 'setup.notNow')} onPress={() => void dismissRules($)} />
+            </Box>
+          </Box>,
+        ]),
     ...asks.map(ask => (
       <Box key={`enable-ask-${ask.plugin}`} flexDirection="column" borderStyle="round" borderColor={WARN} paddingX={1}>
         <Text bold wrap="wrap">{t('enable.ask', { plugin: ask.plugin, scope: ask.scope })}</Text>

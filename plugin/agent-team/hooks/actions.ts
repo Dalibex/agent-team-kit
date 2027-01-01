@@ -11,7 +11,7 @@ import { contextLimitOf, contextOfUsage, extendTrail, newWarnings, pruneWarned, 
 import { COMPACT_ENV, NO_COMPACT } from './stats'
 import { clampCompactWindow, COMPACT_MIN, compactLabel, compactMax, parseCompactWindow } from './state'
 import { lang, t, tn } from './i18n'
-import { hasSlimRules, planInstall, planRemove, planSlim, RULES_TEXT, SLIM_TEXT } from './rules'
+import { hasSlimRules, NO_RULES_OFFER, planInstall, planRemove, planSlim, RULES_SEEN_KEY, RULES_TEXT, rulesInside, rulesOfferOf, rulesSeenFrom, rulesStanding, SLIM_TEXT, withRulesSeen } from './rules'
 import type { UpdateRecord } from './update'
 import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
@@ -20,6 +20,7 @@ import { SETUP_STEPS, stepsOf } from './state'
 import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
 import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt, PACK_REVIEW_KEY, reviewBookFrom, withReviews } from './state'
 import type { ReviewMark, Shelf } from './state'
+import { textHash } from './state'
 import { ZONE_GLOBS_MAX } from './state'
 import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, choiceLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, packDeleteAsk, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
@@ -77,6 +78,7 @@ const packDeleteAsks = atom({ plugin: 'agent-team', key: 'packDeleteAsks' } as c
 const setup = atom({ plugin: 'agent-team', key: 'setup' } as const, NO_SETUP)
 const setupCard = atom({ plugin: 'agent-team', key: 'setupCard' } as const, false)
 const packReview = atom({ plugin: 'agent-team', key: 'packReview' } as const, NO_IDS)
+const rulesOffer = atom({ plugin: 'agent-team', key: 'rulesOffer' } as const, NO_RULES_OFFER)
 const setupError = atom({ plugin: 'agent-team', key: 'setupError' } as const, '')
 const setupFilled = atom({ plugin: 'agent-team', key: 'setupFilled' } as const, false)
 const paneClosed = atom({ plugin: 'agent-team', key: 'paneClosed' } as const, false)
@@ -2665,6 +2667,75 @@ export async function changeRules($: EngineInterface, mode: 'install' | 'remove'
 
     return backup === undefined ? t('rules.failed', { path, reason }) : t('rules.failedAfterBackup', { path, reason, backup })
   }
+}
+
+/** The text of the rules block in the global CLAUDE.md now; undefined without one, or when the file cannot be read. */
+async function rulesNow($: EngineInterface): Promise<string | undefined> {
+  const path = await claudeMdPath($)
+
+  return path === undefined ? undefined : rulesInside(await $.fs.read(path).catch(() => undefined))
+}
+
+/** Keeps this version's rules as seen, so their card does not come back. */
+async function markRulesSeen($: EngineInterface): Promise<void> {
+  const mark = textHash(RULES_TEXT)
+  await casStore($, RULES_SEEN_KEY, value => {
+    const seen = rulesSeenFrom(value)
+
+    return seen.includes(mark) ? { result: undefined, isKept: true } : { value: withRulesSeen(seen, mark), result: undefined }
+  })
+}
+
+/**
+ * Looks at the global CLAUDE.md and offers this version's team rules when its
+ * block holds older ones, or the person's own edits: once per text of the
+ * rules, kept in the store. Rules seen up to date count as answered, so edits
+ * made on them later raise nothing. A file that cannot be read offers nothing,
+ * and a store that cannot be read raises no card it had not raised before.
+ */
+export async function checkRules($: EngineInterface): Promise<void> {
+  const inside = await rulesNow($)
+  if (rulesStanding(inside) === 'current') await markRulesSeen($)
+  const seen = await rulesSeen($)
+  const offer = rulesOfferOf(inside, seen ?? [])
+  if (offer !== null && seen === undefined) return
+  await update($, rulesOffer, () => (seen?.includes(textHash(RULES_TEXT)) === true ? null : offer))
+}
+
+/** The rules the store keeps as seen; undefined when it cannot be read. */
+function rulesSeen($: EngineInterface): Promise<string[] | undefined> {
+  return $.store.get(RULES_SEEN_KEY).then(rulesSeenFrom, () => undefined)
+}
+
+/**
+ * The card's press: puts the new rules in, as `/agent-team rules` does, and
+ * says what happened in a toast. The file and the store are read again first:
+ * a block that no longer earns the card shown only changes the card, so a
+ * press never replaces edits it did not name, nor the rules a later version
+ * put in meanwhile. Not now pressed in another window does not stop it.
+ */
+export async function pressUpdateRules($: EngineInterface): Promise<void> {
+  const shown = await read($, rulesOffer)
+  if (shown === null) return
+  const inside = await rulesNow($)
+  const seen = await rulesSeen($)
+  const offer = rulesOfferOf(inside, seen ?? [])
+  // Unread, the store may know that text as a later version's: edits are not replaced on a guess, and the card stays.
+  const isUnsure = offer === 'edited' && seen === undefined
+  if (offer !== shown || isUnsure) {
+    $.ui.toast(t('rulesCard.changed'), { timeoutMs: 10_000 })
+    if (!isUnsure) await update($, rulesOffer, () => offer)
+
+    return
+  }
+  $.ui.toast(await changeRules($, 'install'), { timeoutMs: 10_000 })
+  await checkRules($)
+}
+
+/** The card's Not now: nothing is written in CLAUDE.md, and the card waits for the next change of the rules. */
+export async function dismissRules($: EngineInterface): Promise<void> {
+  await update($, rulesOffer, () => null)
+  await quietly(markRulesSeen($))
 }
 
 // ------------------------------------------------------------- the update notice

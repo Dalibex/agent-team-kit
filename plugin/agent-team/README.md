@@ -906,6 +906,17 @@ check finds the release again, until the plugins are reloaded. A step that fails
 stops the update and says why; while it runs, the chip says so and a second
 press does nothing. The mod calls no model and costs no tokens.
 
+Team rules after an update: each start compares the block in your global
+`CLAUDE.md` with the rules this version ships. A text an earlier version
+shipped raises a card with "Update rules", which does what `/agent-team rules`
+does; a block with your own edits raises one that says so, with "Replace my
+edits" and "Keep mine". The press reads the file again, and a block that
+changed meanwhile only changes the card. The store keeps the rules each
+version found up to date or was answered about (`rulesSeen`, the last 20), so
+"Not now" and edits made over rules that were up to date raise nothing until
+the plugin ships other rules, and a window on an older version does not take
+a newer one's rules for your edits.
+
 Resources: the drawing is a few SVG leaves drawn as sandboxed interactive
 frames, each with a fixed size. The desktop app rebuilds a plain image on
 every redraw of the pane, which restarted its animation (all figures rewound

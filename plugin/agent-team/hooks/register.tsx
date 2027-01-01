@@ -5,7 +5,7 @@ import { ciPollMs } from './github'
 import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, readReviewDiff, readRoleRows, reviewBriefLines, usesOf, writeLedger } from './actions'
 import type { ReviewDiff } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
-import { agentCallNotes, ownFolderOf, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, loadPacks, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { agentCallNotes, checkRules, ownFolderOf, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, loadPacks, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
@@ -282,6 +282,8 @@ export const register: Register = (on, options) => {
     // How a worktree keeps its setup, and the extra names that make a folder a project.
     await quietly(setSetupFolders($, options.worktreeSetup, options.projectMarkers))
     await quietly(checkSetup($, folder))
+    // Team rules an earlier version wrote in CLAUDE.md: the pane offers this one's, a press away.
+    await quietly(checkRules($))
     if (storedTab === 'project') void quietly(readConfigPaths($))
     // The figures the status line already has: the pane need not wait for the next turn.
     await quietly($.session.usage().then(figures => takeUsage($, figures)))
@@ -557,7 +559,12 @@ export const register: Register = (on, options) => {
         words[0] !== 'rules' ? undefined : rest === '' ? 'install' : rest === 'off' ? 'remove' : rest === 'slim' ? 'slimPreview' : rest === 'slim yes' ? 'slim' : undefined
       // CLAUDE.md is the person's: only a command they typed may change it, not a plugin, a schedule or a notification.
       if (mode !== undefined && !PERSON_ORIGINS.has(e.origin.kind)) return { text: t('rules.typed') }
-      if (mode !== undefined) return { text: await changeRules($, mode) }
+      if (mode !== undefined) {
+        const said = await changeRules($, mode)
+        await quietly(checkRules($))
+
+        return { text: said }
+      }
 
       return { text: t('command.usage') }
     }

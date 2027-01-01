@@ -1,6 +1,8 @@
 // The team rules the pane can put in the person's CLAUDE.md, and the pure logic that places them there.
 // The text is for the model: it stays English in both languages.
 
+import { textHash } from './state'
+
 /** The markers existing users already have in their files: the block between them is the pane's to replace or remove. */
 export const RULES_START = '<!-- agent-team:reglas:inicio -->'
 export const RULES_END = '<!-- agent-team:reglas:fin -->'
@@ -468,6 +470,64 @@ const innerOf = (region: string): string => region.replace(/\r\n/g, '\n').split(
 
 /** Whether a block holds text the plugin never shipped: the person's own edits, which a write would replace. */
 const isPersonEdited = (inner: string): boolean => inner !== RULES_TEXT && inner !== SLIM_TEXT && !SHIPPED_BEFORE.includes(inner)
+
+/** The text between the markers of a file's block; undefined without one, or with markers that cannot be trusted. */
+export const rulesInside = (text: string | undefined): string | undefined => {
+  if (text === undefined) return undefined
+  const found = findRules(text)
+
+  return found.kind === 'block' ? innerOf(text.slice(found.from, found.to)) : undefined
+}
+
+/**
+ * How a block's text stands against the rules this version ships: `current`
+ * (the pointer of `rules slim` counts, the plugin gives the rules itself),
+ * `outdated` for one shipped before, `edited` for one this version does not
+ * know, which a later version may have shipped; `none` without a block.
+ */
+export type RulesStanding = 'none' | 'current' | 'outdated' | 'edited'
+export const rulesStanding = (inside: string | undefined): RulesStanding => {
+  if (inside === undefined) return 'none'
+  if (isPersonEdited(inside)) return 'edited'
+
+  return SHIPPED_BEFORE.includes(inside) ? 'outdated' : 'current'
+}
+
+// ------------------------------------------------------------- the card that offers them
+
+/**
+ * Kept in `$.store`, as CLAUDE.md is one for every project: the hashes of the
+ * plugin's team rules that were found up to date in it, or that the person has
+ * answered the card about, each version adding its own: windows on two
+ * versions do not undo each other's answer, and the older one can tell the
+ * newer one's rules from the person's edits.
+ */
+export const RULES_SEEN_KEY = 'rulesSeen'
+const RULES_SEEN_MAX = 20
+
+/** The hashes read back from the store, whatever it held. */
+export const rulesSeenFrom = (value: unknown): string[] => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : [])
+
+/**
+ * The card a block earns: older rules are offered this version's, and so are
+ * the person's own edits, named as theirs. A text whose hash is in `seen` is
+ * another version's, not the person's, so nothing is offered over it.
+ */
+export const rulesOfferOf = (inside: string | undefined, seen: readonly string[]): RulesOffer => {
+  const standing = rulesStanding(inside)
+  if (standing === 'outdated') return standing
+
+  return standing === 'edited' && inside !== undefined && !seen.includes(textHash(inside)) ? standing : null
+}
+
+/** The hashes with one more, the newest last, bounded. */
+export const withRulesSeen = (seen: readonly string[], mark: string): string[] => [...seen.filter(one => one !== mark), mark].slice(-RULES_SEEN_MAX)
+
+/** The card that offers the plugin's new team rules: over a text it shipped before, or over the person's own edits; null for none. */
+export type RulesOffer = 'outdated' | 'edited' | null
+export const NO_RULES_OFFER: RulesOffer = null
+
+// ------------------------------------------------------------- changing the file
 
 /** What to do to the file, and its new text when that is a write. */
 export type RulesPlan =
