@@ -105,6 +105,9 @@ export const NO_PACK_GROUPS: PackGroup[] = []
 export const NO_CHOICES: SkillChoice[] = []
 export const NO_PICKER: SlotPicker | null = null
 export const NO_UPDATE: UpdateNotice | null = null
+/** A newer version another window started on while this one runs `own`; null for none. */
+export type NewerWindow = { version: string; own: string } | null
+export const NO_NEWER_WINDOW: NewerWindow = null
 export const PACKS_VIEW: SkillView = { kind: 'packs' }
 /** The `expanded` id that asks a pack's deletion to be pressed again. */
 export const packDeleteAsk = (id: string): string => `pack-delete-${id}`

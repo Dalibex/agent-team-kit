@@ -31,9 +31,11 @@ import { DEFAULT_REST_MIN, restMsOf } from './state'
 import { NO_PACK_GROUPS, packGroupFold, packShelves } from './state'
 import type { PackShelf } from './state'
 import { NO_RULES_OFFER } from './rules'
+import { NO_NEWER_WINDOW } from './state'
+import { isNewer } from './update'
 import { toggleGroupFold, toggleGroupPicks } from './actions'
 import { dismissReview, organizePacks, reviewPacks } from './actions'
-import { dismissRules, groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, pressUpdateRules, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
+import { dismissRules, groupNewField, groupRenameField, groupUngroupAsk, moveGroupBy, movePackBy, pressUpdateRules, reloadPlugins, renameGroup, setPackGroup, toggleGroupNew, toggleGroupRename, ungroup } from './actions'
 import type { AgentRow, ProjectLocal, Role, RoleModelRow, TeamSub } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
@@ -56,6 +58,7 @@ const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, tr
 const choices = atom({ plugin: 'agent-team', key: 'choices' } as const, NO_CHOICES)
 const picker = atom({ plugin: 'agent-team', key: 'picker' } as const, NO_PICKER)
 const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_UPDATE)
+const newerWindow = atom({ plugin: 'agent-team', key: 'newerWindow' } as const, NO_NEWER_WINDOW)
 const stats = atom({ plugin: 'agent-team', key: 'stats' } as const, NO_STATS, { shape: STATS_SHAPE })
 const compact = atom({ plugin: 'agent-team', key: 'compact' } as const, NO_COMPACT)
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
@@ -158,7 +161,10 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
   const view = await read($, skillView)
   const isDelegating = await read($, delegation)
   const chosenModels = await read($, models)
-  const newer = await read($, updateNotice)
+  const release = await read($, updateNotice)
+  const elsewhere = await read($, newerWindow)
+  // The release another window already runs is installed: this one only has to load it.
+  const newer = release !== null && elsewhere !== null && !isNewer(release.version, elsewhere.version) ? null : release
   const isUpdating = await read($, updating)
   const isAwaitingReload = isWaitingForReload()
   const isSoundOn = await read($, soundOn)
@@ -305,6 +311,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>, isA
           <Button key="update-now" label={t('update.now.button')} onPress={() => void pressUpdateNow($)} />
         )}
         {!isAwaitingReload && <Text dimColor>{t('update.hint')}</Text>}
+      </Box>
+    ),
+    // Another window runs a newer version than this one's: what it saves may not reach here until this one loads it.
+    elsewhere === null || newer !== null || isAwaitingReload || isUpdating ? null : (
+      <Box key="chip-window" flexDirection="row" flexWrap="wrap" columnGap={1}>
+        <Text color={WARN} wrap="wrap">{t('window.newer', elsewhere)}</Text>
+        <Button key="window-reload" label={t('window.reload')} onPress={() => reloadPlugins($)} />
+        <Text dimColor wrap="wrap">{t('window.hint')}</Text>
       </Box>
     ),
     ...(isTextOnly

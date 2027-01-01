@@ -5,7 +5,7 @@ import { ciPollMs } from './github'
 import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, readReviewDiff, readRoleRows, reviewBriefLines, usesOf, writeLedger } from './actions'
 import type { ReviewDiff } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
-import { agentCallNotes, checkRules, ownFolderOf, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, loadPacks, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { agentCallNotes, checkRules, checkVersion, noteVersion, ownFolderOf, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, loadPacks, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
@@ -268,6 +268,8 @@ export const register: Register = (on, options) => {
     // The 0.7 slots are kept as they were: they are the loose skills now.
     const storedSlots = await $.store.get(SLOTS_KEY).then(slotsFrom, () => undefined)
     if (storedSlots !== undefined) await quietly(update($, slots, () => storedSlots))
+    // Which version runs here, for the windows still on an older one; and whether this is such a window.
+    await quietly(noteVersion($))
     // The packs and their groups, and the groups the person folded in the pane.
     await quietly(loadPacks($))
     // The picks are this project's: what was picked here last time, still held by a slot or a pack.
@@ -432,6 +434,7 @@ export const register: Register = (on, options) => {
     const notes = [...(full === undefined ? [] : [full]), ...bare.map(bareReportNote), ...heavy.map(costNote), ...enabled]
     // Another window may have changed the packs or this project's picks: a split's carry, a pick made there.
     await quietly(refreshPicks($))
+    await quietly(checkVersion($))
     const loose = await read($, armed)
     const packIds = await read($, armedPacks)
     if (loose.length > 0 || packIds.length > 0) {

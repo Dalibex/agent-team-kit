@@ -13,14 +13,14 @@ import { clampCompactWindow, COMPACT_MIN, compactLabel, compactMax, parseCompact
 import { lang, t, tn } from './i18n'
 import { hasSlimRules, NO_RULES_OFFER, planInstall, planRemove, planSlim, RULES_SEEN_KEY, RULES_TEXT, rulesInside, rulesOfferOf, rulesSeenFrom, rulesStanding, SLIM_TEXT, withRulesSeen } from './rules'
 import type { UpdateRecord } from './update'
-import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, UPDATE_KEY, UPDATE_MS } from './update'
+import { isNewer, manifestVersion, recordFrom, releaseFrom, RELEASE_URL, runningFrom, RUNNING_KEY, UPDATE_KEY, UPDATE_MS } from './update'
 import { branding, FAIL_SOUND, LOOK, seconds } from './look'
 import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
 import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
 import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt, PACK_REVIEW_KEY, reviewBookFrom, withReviews } from './state'
 import type { ReviewMark, Shelf } from './state'
-import { textHash } from './state'
+import { NO_NEWER_WINDOW, textHash } from './state'
 import { ZONE_GLOBS_MAX } from './state'
 import type { PackCarry } from './state'
 import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, choiceLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, packDeleteAsk, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
@@ -65,6 +65,7 @@ const delegation = atom({ plugin: 'agent-team', key: 'delegation' } as const, tr
 const cwd = atom({ plugin: 'agent-team', key: 'cwd' } as const, '')
 const projectRepo = atom({ plugin: 'agent-team', key: 'projectRepo' } as const, '')
 const updateNotice = atom({ plugin: 'agent-team', key: 'update' } as const, NO_UPDATE)
+const newerWindow = atom({ plugin: 'agent-team', key: 'newerWindow' } as const, NO_NEWER_WINDOW)
 const models = atom({ plugin: 'agent-team', key: 'models' } as const, DEFAULT_MODELS)
 const soundOn = atom({ plugin: 'agent-team', key: 'soundOn' } as const, true)
 const notifyOn = atom({ plugin: 'agent-team', key: 'notifyOn' } as const, true)
@@ -2740,6 +2741,51 @@ export async function dismissRules($: EngineInterface): Promise<void> {
 
 // ------------------------------------------------------------- the update notice
 
+/** The version running here, from the plugin's own manifest; undefined when it cannot be read. */
+function ownVersion($: EngineInterface): Promise<string | undefined> {
+  return $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(manifestVersion, () => undefined)
+}
+
+// The version this code is and when it was loaded. A module variable: a /clear starts a session in the same process and
+// keeps it, a reload, which loads the new code, starts it over. Read once: an update may remove or change the folder since.
+let loaded: { version: string; at: number } | undefined
+
+/** At a session's start: keeps its version in the store when none newer is there, for the windows open on an older one. */
+export async function noteVersion($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  const own = loaded?.version ?? (await ownVersion($))
+  if (own === undefined) return
+  loaded ??= { version: own, at }
+  await casStore($, RUNNING_KEY, value => {
+    const held = runningFrom(value)
+
+    return held !== undefined && isNewer(held.version, own) ? { result: undefined, isKept: true } : { value: { version: own, at }, result: undefined }
+  })
+  await checkVersion($)
+}
+
+/**
+ * Whether another window started on a newer version since this one's code was
+ * loaded: then what it saves may not reach this one, and the strip says so,
+ * with one toast. A newer one that ran before (the person went back to this
+ * version) says nothing.
+ */
+export async function checkVersion($: EngineInterface): Promise<void> {
+  const stored = await $.store.get(RUNNING_KEY).then(
+    value => ({ value }),
+    () => undefined,
+  )
+  // Unread, nothing is known: the notice stays as it was.
+  if (stored === undefined) return
+  const held = runningFrom(stored.value)
+  const found =
+    held !== undefined && loaded !== undefined && held.at > loaded.at && isNewer(held.version, loaded.version) ? { version: held.version, own: loaded.version } : null
+  const was = await read($, newerWindow)
+  if (found?.version === was?.version) return
+  await update($, newerWindow, () => found)
+  if (found !== null) $.ui.toast(t('window.newer', found), { timeoutMs: 10_000 })
+}
+
 /** Asks GitHub for the kit's latest release; undefined when it cannot be had. */
 async function latestRelease($: EngineInterface): Promise<{ version: string; url: string } | undefined> {
   try {
@@ -2768,7 +2814,7 @@ export async function checkForUpdate($: EngineInterface, isEnabled: boolean): Pr
   // The person asked for no non-essential traffic: this is one, so GitHub is not asked, whatever the variable holds.
   const noTraffic = await $.env.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC').catch(() => undefined)
   const isQuiet = noTraffic !== undefined && noTraffic !== ''
-  const own = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(manifestVersion, () => undefined)
+  const own = await ownVersion($)
   if (own === undefined) return
   const at = await $.clock.now()
   let record = await $.store.get(UPDATE_KEY).then(recordFrom, () => ({ at: 0 }) as UpdateRecord)
@@ -2852,7 +2898,7 @@ export async function updateNow($: EngineInterface): Promise<UpdateOutcome> {
   isUpdatingNow = true
   await quietly(update($, updating, () => true))
   try {
-    const own = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(manifestVersion, () => undefined)
+    const own = await ownVersion($)
     const latest = await latestRelease($)
     if (latest === undefined) return said(t('update.now.noAnswer'))
     const at = await $.clock.now()

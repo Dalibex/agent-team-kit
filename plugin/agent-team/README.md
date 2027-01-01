@@ -906,6 +906,13 @@ check finds the release again, until the plugins are reloaded. A step that fails
 stops the update and says why; while it runs, the chip says so and a second
 press does nothing. The mod calls no model and costs no tokens.
 
+Windows on different versions: each start keeps its version in the store
+(`runningVersion`) when no newer one is there. A window reads it at the start
+and before each prompt you type. When a newer version started after this
+window's code was loaded, the strip says which, with a button that runs
+`/reload-plugins`, and a toast says it once. A newer version that ran before,
+as when you go back to an older release, says nothing.
+
 Team rules after an update: each start compares the block in your global
 `CLAUDE.md` with the rules this version ships. A text an earlier version
 shipped raises a card with "Update rules", which does what `/agent-team rules`

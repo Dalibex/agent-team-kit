@@ -608,6 +608,9 @@ const en = {
   'update.now.exit': 'exit code {code}',
   'update.now.reloading': 'agent-team updated; reloading the plugins.',
   'update.now.reload': 'agent-team updated: run /reload-plugins to load it.',
+  'window.newer': 'Another window runs agent-team {version} and this one is still on {own}.',
+  'window.hint': 'Until it reloads, what you change there may not show here, nor the other way round.',
+  'window.reload': 'Reload plugins',
 
   // clock
   'clock.alt': 'Clock: {time}, {date}',
@@ -1238,6 +1241,9 @@ const es: Record<Key, string> = {
   'update.now.exit': 'código de salida {code}',
   'update.now.reloading': 'agent-team actualizado; recargando los plugins.',
   'update.now.reload': 'agent-team actualizado: ejecuta /reload-plugins para cargarlo.',
+  'window.newer': 'Otra ventana usa agent-team {version} y esta sigue en la {own}.',
+  'window.hint': 'Hasta que se recargue, lo que cambies allí puede no verse aquí, ni al revés.',
+  'window.reload': 'Recargar plugins',
 
   'clock.alt': 'Reloj: {time}, {date}',
   'clock.date': '{day} {d} de {month}',

@@ -48,6 +48,9 @@ All notable changes to agent-team-kit. The format follows
   file beside it. When the block has your own edits, the card says so and
   offers to keep them. Nothing is written without a press, and your answer
   holds until the rules change again.
+- A window still on an older version says so once another window runs a newer
+  one, at its next prompt, with a **Reload plugins** button. It works from
+  this version on: a window on 0.10.5 cannot show it.
 - While measuring, the trial ledger counts `packs.offered` (the picked
   packs' text sent to Claude) and `packs.editNote` (an edit made before any
   picked skill was loaded), to judge whether the edit note is still needed.

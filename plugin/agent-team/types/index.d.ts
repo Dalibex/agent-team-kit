@@ -342,6 +342,8 @@ declare module 'claude-code' {
       delegation: boolean
       /** A newer release than the one running, once the day's check found one; null otherwise. */
       update: UpdateNotice | null
+      /** A newer version another window started on since this one's code was loaded, and the one running here (`own`); null for none. */
+      newerWindow: { version: string; own: string } | null
       /** What the skills tab shows: the packs, the loose skills, or one pack open to be edited. */
       skillView: SkillView
       /** A hash of the last full pack text the model read in this conversation; '' before one, after a compaction or a /clear. */

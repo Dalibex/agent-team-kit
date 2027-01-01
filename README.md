@@ -291,7 +291,9 @@ claude plugin marketplace update agent-team-kit
 claude plugin update agent-team@agent-team-kit
 ```
 
-then run `/reload-plugins` in Claude Code, or open a new session. You can
+then run `/reload-plugins` in Claude Code, or open a new session. Your packs,
+picks and settings carry over. A window left open on the older version says so
+at its next prompt, with a **Reload plugins** button. You can
 also enable auto-update for the `agent-team-kit` marketplace in `/plugin` →
 Marketplaces.
 
