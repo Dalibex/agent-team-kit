@@ -2,7 +2,7 @@ import { mock, test as engineTest } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, AgentSpawnInput, CommandInfo, EngineInterface, FsEntry, HttpInit, HttpResponse, On, ProcessRunInit, ToolCallResult, ToolSpec } from 'claude-code'
 
-import { COVER_CLASS } from '../hooks/state'
+import { COVER_CLASS, packGroupsFrom, packsFrom } from '../hooks/state'
 
 /**
  * How long one test may run: the engine's 5 s default was tight on GitHub's
@@ -698,3 +698,18 @@ export const drawingLeaves = async ($: Engine): Promise<Map<string, string>> => 
 
 /** The drawing's markup as the desktop draws it: its images, the header with the usage first, one after another. */
 export const drawing = async ($: Engine): Promise<string> => [...(await drawingLeaves($)).values()].join('')
+
+/** What the store's one entry for the packs and their groups holds, as the plugin wrote it. */
+const shelfOf = (world: Pick<World, 'stored'>): { shape?: unknown; packs?: unknown; groups?: unknown } => (world.stored.packShelf ?? {}) as { shape?: unknown; packs?: unknown; groups?: unknown }
+
+/** The packs the store holds now, one per slot, empty slots as null. */
+export const storedPacks = (world: Pick<World, 'stored'>): ReturnType<typeof packsFrom> => packsFrom(shelfOf(world).packs)
+
+/** The pack groups the store holds now, in order. */
+export const storedGroups = (world: Pick<World, 'stored'>): ReturnType<typeof packGroupsFrom> => packGroupsFrom(shelfOf(world).groups)
+
+/** Another window on this version writes the packs, the groups or both: the entry's version moves on, as the engine's store does. */
+export const writeShelf = (world: World, change: { packs?: unknown; groups?: unknown }): void => {
+  world.stored.packShelf = { shape: 1, packs: [], groups: [], ...shelfOf(world), ...change }
+  world.versions.packShelf = (world.versions.packShelf ?? 0) + 1
+}

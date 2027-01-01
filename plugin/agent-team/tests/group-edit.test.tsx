@@ -1,8 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { packsFrom } from '../hooks/state'
-import { boot as bootAt, PANE, test } from './support'
+import { boot as bootAt, PANE, storedGroups, storedPacks, test } from './support'
 
 /** The engine beneath the plugin, the pane opening on the skills tab. */
 const boot: typeof bootAt = (on, options = {}) => bootAt(on, { ...options, store: { tab: 'skills', ...options.store } })
@@ -53,10 +52,10 @@ test('an open pack’s group picker lists Other, the groups and a new one; a pic
   expect(options?.value).toBe('')
   expect((options?.options as { value: string; label: string }[]).map(o => o.label)).toEqual(['Otros', 'Uno', 'Dos', '＋ Grupo nuevo…'])
   await onPane($, ui => ui.select({ key: 'pack-group', value: 'g2' }))
-  expect(packsFrom(world.stored.skillPacks2)[3]?.groupId).toBe('g2')
+  expect(storedPacks(world)[3]?.groupId).toBe('g2')
   // back to Other: the pack leaves its group
   await onPane($, ui => ui.select({ key: 'pack-group', value: '' }))
-  expect(packsFrom(world.stored.skillPacks2)[3]?.groupId).toBeUndefined()
+  expect(storedPacks(world)[3]?.groupId).toBeUndefined()
 })
 
 test('a new group is named in a field and made with the pack in it', async ($, on) => {
@@ -65,9 +64,9 @@ test('a new group is named in a field and made with the pack in it', async ($, o
   await openPack($, 3)
   await onPane($, ui => ui.select({ key: 'pack-group', value: '+new' }))
   await onPane($, ui => ui.input({ key: 'pack-group-name', text: '  Juegos ', kind: 'submit' }))
-  const groups = world.stored.packGroups as { id: string; name: string }[]
+  const groups = storedGroups(world)
   expect(groups.map(g => g.name)).toEqual(['Uno', 'Dos', 'Juegos'])
-  expect(packsFrom(world.stored.skillPacks2)[3]?.groupId).toBe(groups[2]?.id)
+  expect(storedPacks(world)[3]?.groupId).toBe(groups[2]?.id)
   // the field closes once the group is made
   expect(await onPane($, async ui => ui.find({ type: 'Input', key: 'pack-group-name' }))).toBeUndefined()
 })
@@ -81,7 +80,7 @@ test('an open pack moves earlier or later in its group; the ends show no button 
   expect(keys).toContain('pack-later')
   await press($, 'pack-later')
   // its group's packs keep their slots among them: Beta now comes first
-  expect(packsFrom(world.stored.skillPacks2).slice(0, 2).map(p => p?.id)).toEqual(['b', 'a'])
+  expect(storedPacks(world).slice(0, 2).map(p => p?.id)).toEqual(['b', 'a'])
   keys = await keysShown($)
   expect(keys).toContain('pack-earlier')
   expect(keys).not.toContain('pack-later')
@@ -101,7 +100,7 @@ test('in edit mode a group heading moves the group up or down', async ($, on) =>
   expect(keys).toContain('group-down-g1')
   expect(keys).not.toContain('group-down-g2')
   await press($, 'group-down-g1')
-  expect((world.stored.packGroups as { id: string }[]).map(g => g.id)).toEqual(['g2', 'g1'])
+  expect(storedGroups(world).map(g => g.id)).toEqual(['g2', 'g1'])
   // out of edit mode the headings only fold and pick
   await press($, 'skills-edit')
   expect((await keysShown($)).some(key => key.startsWith('group-up-') || key.startsWith('group-down-'))).toBe(false)
@@ -112,11 +111,11 @@ test('in edit mode a group is renamed in place; a name another group holds is re
   await started($)
   await press($, 'skills-edit', 'group-rename-g1')
   await onPane($, ui => ui.input({ key: 'group-name-g1', text: 'Primero', kind: 'submit' }))
-  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toEqual(['Primero', 'Dos'])
+  expect(storedGroups(world).map(g => g.name)).toEqual(['Primero', 'Dos'])
   expect(await onPane($, async ui => ui.find({ type: 'Input', key: 'group-name-g1' }))).toBeUndefined()
   await press($, 'group-rename-g1')
   await onPane($, ui => ui.input({ key: 'group-name-g1', text: 'dos', kind: 'submit' }))
-  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toEqual(['Primero', 'Dos'])
+  expect(storedGroups(world).map(g => g.name)).toEqual(['Primero', 'Dos'])
   expect(world.toasts.join('\n')).toContain('Ya hay un grupo llamado "dos".')
 })
 
@@ -124,21 +123,21 @@ test('ungrouping takes two presses and leaves the group’s packs under Other', 
   const world = boot(on, { store: structuredClone(STORE) })
   await started($)
   await press($, 'skills-edit', 'group-ungroup-g1')
-  expect(packsFrom(world.stored.skillPacks2)[0]?.groupId).toBe('g1')
+  expect(storedPacks(world)[0]?.groupId).toBe('g1')
   await press($, 'group-ungroup-g1')
-  expect(packsFrom(world.stored.skillPacks2).slice(0, 2).map(p => p?.groupId)).toEqual([undefined, undefined])
-  expect(world.stored.packGroups).toEqual([{ id: 'g2', name: 'Dos' }])
+  expect(storedPacks(world).slice(0, 2).map(p => p?.groupId)).toEqual([undefined, undefined])
+  expect(storedGroups(world)).toEqual([{ id: 'g2', name: 'Dos' }])
 })
 
 test('a group change the store refuses is said in a toast and changes nothing', async ($, on) => {
   const world = boot(on, { store: structuredClone(STORE) })
   await started($)
   await press($, 'skills-edit')
-  world.failStoreSet = key => key === 'packGroups'
+  world.failStoreSet = key => key === 'packShelf'
   const key = (await keysShown($)).find(one => /down/.test(one) && one.includes('g1'))
   expect(key).toBeDefined()
   await press($, String(key))
-  expect((world.stored.packGroups as { name: string }[]).map(g => g.name)).toEqual(['Uno', 'Dos'])
+  expect(storedGroups(world).map(g => g.name)).toEqual(['Uno', 'Dos'])
   expect(world.toasts.at(-1)).toBe('Los packs no se pudieron guardar, así que no ha cambiado nada: inténtalo otra vez.')
 })
 
@@ -148,15 +147,15 @@ test('groups left without packs make room for a new one', async ($, on) => {
   await started($)
   const ran = (await $.tool.call({ tool: 'mcp__agent-team__skill_packs', action: 'group', pack: 'a', group: 'Nuevo' } as never)) as { isError?: boolean }
   expect(ran.isError).not.toBe(true)
-  const groups = world.stored.packGroups as { id: string; name: string }[]
-  expect(groups.some(g => g.name === 'Nuevo' && g.id === packsFrom(world.stored.skillPacks2)[0]?.groupId)).toBe(true)
+  const groups = storedGroups(world)
+  expect(groups.some(g => g.name === 'Nuevo' && g.id === storedPacks(world)[0]?.groupId)).toBe(true)
   expect(groups.length).toBeLessThanOrEqual(24)
 })
 
 test('an ungrouping left half-way asks again: opening a pack or another tab disarms it', async ($, on) => {
   const world = boot(on, { store: structuredClone(STORE) })
   await started($)
-  const groups = () => (world.stored.packGroups as { name: string }[]).map(g => g.name)
+  const groups = () => storedGroups(world).map(g => g.name)
   await press($, 'skills-edit', 'group-ungroup-g1', 'pack-btn-3', 'pack-back')
   await press($, 'group-ungroup-g1')
   expect(groups()).toEqual(['Uno', 'Dos'])

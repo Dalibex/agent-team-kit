@@ -3,7 +3,7 @@ import { test } from './support'
 import type { Engine } from 'claude-code/testing'
 
 import { briefPaths, derivedPurpose, isInZone, packContext, packsFrom, pickedSkills, teamContext, withoutPackZones, zoneBookFrom } from '../hooks/state'
-import { boot, PANE, shows, spawn } from './support'
+import { boot, PANE, shows, spawn, storedPacks, writeShelf } from './support'
 
 const startIn = ($: Engine, cwd: string) => $.session.start({ cwd, surface: 'desktop', isInteractive: true })
 
@@ -214,7 +214,7 @@ test("deleting a pack in the pane prunes its zones in every project", async ($, 
   world.stored.tab = 'skills'
   await startIn($, '/work')
   await press($, 'skills-edit', 'pack-btn-0', 'pack-delete', 'pack-delete')
-  expect((world.stored.skillPacks2 as unknown[])[0]).toBeNull()
+  expect(storedPacks(world)[0]).toBeNull()
   expect(world.stored.packZones).toEqual({ '/work': { p2: ['backend/**'] } })
   await press($, 'tab-project', 'fold-project-packs')
   expect(await shows($, 'desktop', /^backend\/\*\*$/, 'Text', 'project')).toBe(true)
@@ -243,7 +243,7 @@ test('deleting a pack with the pack tool prunes its zones in every project, and 
   const ran = (await deleteByCard($, 'p1')) as { isError?: boolean }
   expect(answered(ran)).toContain('Asked the person to delete')
   expect(ran.isError).not.toBe(true)
-  expect((world.stored.skillPacks2 as unknown[]).slice(0, 2)).toEqual([null, null])
+  expect(storedPacks(world).slice(0, 2)).toEqual([null, null])
   expect(world.stored.packZones).toEqual({ '/work': { p1: ['web/**'] } })
 })
 
@@ -422,14 +422,14 @@ test('about sets, shows and clears a pack purpose; too long or multi-line is ref
   const world = bootPicked(on, '/work')
   await startIn($, '/work')
   expect(answered(await packTool($, { action: 'about', pack: 'Web', text: `  ${PURPOSE}  ` }))).toContain('About set')
-  expect((world.stored.skillPacks2 as { about?: string }[])[0]?.about).toBe(PURPOSE)
+  expect(storedPacks(world)[0]?.about).toBe(PURPOSE)
   expect(answered(await packTool($, { action: 'list' }))).toContain(`; about: ${PURPOSE}`)
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text: 'x'.repeat(81) }))).toBe('The text is longer than 80 characters.')
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text: 'one\ntwo' }))).toBe('The text must be one line.')
   expect(answered(await packTool($, { action: 'about', pack: 'p1' }))).toContain('Give the text')
-  expect((world.stored.skillPacks2 as { about?: string }[])[0]?.about).toBe(PURPOSE)
+  expect(storedPacks(world)[0]?.about).toBe(PURPOSE)
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text: '' }))).toContain('About cleared')
-  expect((world.stored.skillPacks2 as { about?: string }[])[0]).not.toHaveProperty('about')
+  expect(storedPacks(world)[0]).not.toHaveProperty('about')
   expect(answered(await packTool($, { action: 'list' }))).not.toContain('about:')
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text: 'x', agentId: 'a1' }))).toContain('Only the main session')
 })
@@ -482,7 +482,7 @@ test('a pack picked with a stored about offers it in its prompt text', async ($,
 
 test("the Skills tab draws no line of its own for a pack's about: it shows in the pack's tooltip, before its skills", async ($, on) => {
   const world = bootPicked(on, '/work')
-  world.stored.skillPacks2 = [{ ...WEB, about: PURPOSE }, BACK]
+  writeShelf(world, { packs: [{ ...WEB, about: PURPOSE }, BACK] })
   world.stored.tab = 'skills'
   await startIn($, '/work')
   expect(await shows($, 'desktop', new RegExp(`^${PURPOSE}$`), 'Text', 'skills')).toBe(false)
@@ -492,7 +492,7 @@ test("the Skills tab draws no line of its own for a pack's about: it shows in th
 
 // ------------------------------------------------------------ second pass: about, derived purpose, dotted paths
 
-const aboutOf = (world: { stored: Record<string, unknown> }, i = 0) => (world.stored.skillPacks2 as { about?: string }[])[i]?.about
+const aboutOf = (world: { stored: Record<string, unknown> }, i = 0) => storedPacks(world)[i]?.about
 
 test('about takes exactly 80 characters and refuses 81, leaving the stored text', async ($, on) => {
   const world = bootPicked(on, '/work')
@@ -511,7 +511,7 @@ test('about with only whitespace clears, a trailing line break is trimmed, an in
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text: 'one\r\ntwo' }))).toBe('The text must be one line.')
   expect(aboutOf(world)).toBe('Pages and forms')
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text: ' \t \r\n ' }))).toContain('About cleared')
-  expect(world.stored.skillPacks2 as object[]).not.toContainEqual(expect.objectContaining({ about: expect.anything() }))
+  expect(storedPacks(world)).not.toContainEqual(expect.objectContaining({ about: expect.anything() }))
 })
 
 test('about finds the pack by id or by exact name, refuses an unknown one, and survives a rename', async ($, on) => {
@@ -524,7 +524,7 @@ test('about finds the pack by id or by exact name, refuses an unknown one, and s
   const ran = (await packTool($, { action: 'about', pack: 'Nope', text: 'x' })) as { isError?: boolean }
   expect(answered(ran)).toContain('No pack "Nope"')
   await packTool($, { action: 'rename', pack: 'p2', name: 'Server' })
-  expect((world.stored.skillPacks2 as unknown[]).slice(0, 2)).toEqual([WEB, { ...BACK, name: 'Server', about: 'APIs and queries' }])
+  expect(storedPacks(world).slice(0, 2)).toEqual([WEB, { ...BACK, name: 'Server', about: 'APIs and queries' }])
 })
 
 test('a stored non-string or blank about is dropped by packsFrom', () => {
@@ -557,7 +557,7 @@ test('an about of 72 characters once its spaces collapse is accepted', async ($,
   await startIn($, '/work')
   const text = `${'a'.repeat(40)}${' '.repeat(10)}${'b'.repeat(31)}`
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text }))).toContain('About set')
-  expect((world.stored.skillPacks2 as { about?: string }[])[0]?.about).toBe(`${'a'.repeat(40)} ${'b'.repeat(31)}`)
+  expect(storedPacks(world)[0]?.about).toBe(`${'a'.repeat(40)} ${'b'.repeat(31)}`)
 })
 
 test('the other packs of a team context get no names-only purpose', () => {
@@ -577,10 +577,10 @@ test('the other packs of a team context get no names-only purpose', () => {
 test('a pack change the store cannot save answers an error and changes nothing', async ($, on) => {
   const world = bootPicked(on, '/work')
   await startIn($, '/work')
-  world.failStoreSet = key => key === 'skillPacks2'
+  world.failStoreSet = key => key === 'packShelf'
   const ran = await packTool($, { action: 'about', pack: 'p1', text: 'Pages' })
   expect(answered(ran)).toBe('The packs could not be saved; nothing changed.')
-  expect((world.stored.skillPacks2 as { about?: string }[])[0]).not.toHaveProperty('about')
+  expect(storedPacks(world)[0]).not.toHaveProperty('about')
   expect(answered(await packTool($, { action: 'list' }))).not.toContain('about:')
   world.failStoreSet = undefined
   expect(answered(await packTool($, { action: 'about', pack: 'p1', text: 'Pages' }))).toContain('About set')

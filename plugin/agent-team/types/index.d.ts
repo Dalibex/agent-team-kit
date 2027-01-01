@@ -320,9 +320,9 @@ declare module 'claude-code' {
       slots: (string | null)[]
       /** The slot skills picked: every prompt the person sends carries them until they are unpicked. */
       armed: string[]
-      /** The pack slots, a pack or null; mirrored in `$.store`, so global. */
+      /** The pack slots, a pack or null; mirrored in `$.store` (`packShelf`), so global. */
       packs: (Pack | null)[]
-      /** The pack groups, in the order the pane shows them; mirrored in `$.store` (`packGroups`), so global. */
+      /** The pack groups, in the order the pane shows them; mirrored in `$.store` with the packs (`packShelf`), so global. */
       packGroups: PackGroup[]
       /** The ids of the packs picked: every prompt offers their skills until they are unpicked. */
       armedPacks: string[]

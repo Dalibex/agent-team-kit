@@ -5,12 +5,12 @@ import { ciPollMs } from './github'
 import { isMeasuring, noteCheck, noteUse, readLedger, readMeasuring, readReviewDiff, readRoleRows, reviewBriefLines, usesOf, writeLedger } from './actions'
 import type { ReviewDiff } from './actions'
 import { ledgerLine, ledgerSummary, MEASURE_KEY } from './state'
-import { agentCallNotes, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, readPacks, loadPackGroups, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
+import { agentCallNotes, zonesFor, checkSetup, noteSkillKind, leadContext, readConfigPaths, readPlugins, requestEnable, adopt, afterShell, announce, announceShell, changeRules, checkForUpdate, checkReviewSize, chime, closeShell, contextPercentNow, ensureChoices, forgetContext, loadPacks, casStore, followProject, projectAt, loadChoices, loadProject, onNotice, onTaskStop, quietly, isUpdateRunning, readTails, reconcile, refreshGit, reloadPlugins, refreshStatus, runPackTool, runTracked, scheduleGit, takeUsage, updateNow, writeRuns } from './actions'
 import { beginLanguage, settleLanguage, t } from './i18n'
 import { branding, brandingOf, nameOf, seconds, setBranding } from './look'
 import { UPDATE_MS } from './update'
 import { renderPane } from './pane'
-import { AGENT_PATHS_MAX, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, editSkillsNote, skillContext, textHash, toolKindOf, isShellWrite, withLoaded, LOADED_KEY, loadedBookFrom, withLoadedBook, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, packsFrom, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, DEFAULT_REST_MIN, REST_KEY, restFrom, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
+import { AGENT_PATHS_MAX, briefPaths, handoffLines, NO_KINDS, isAnswering, isOverCost, NO_PLUGINS, hiddenSkillsNote, offPluginsNote, offSkillsNote, skillLoadedText, costNote, addRun, apiErrorText, bareReportNote, chosenFor, COMMAND, compactNotes, contextNote, packContext, editSkillsNote, skillContext, textHash, toolKindOf, isShellWrite, withLoaded, LOADED_KEY, loadedBookFrom, withLoadedBook, USAGE_SHAPE, isBareReport, PACK_TOOL_SPEC, roundNote, teamRowAddressed, DEFAULT_MODELS, DELEGATION_KEY, MODELS_KEY, modelsFrom, detailOf, editPathOf, isMissedRound, isTeamBrief, TEAM_TYPES, withRead, spawnWarning, teamContext, whereOf, withTeamDelegation, EMPTY, endRow, FIRST_TAB, GIT_LOCAL_MS, GIT_SHAPE, IDLE_MAIN, isAlive, LOG_LINES, LONG_MS, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_SLOTS, OPEN_KEY, PANE, PERSON_ORIGINS, namesPicked, pickedSkills, readPathOf, RECONCILE_MS, roleOf, runsEntry, teamRows, markOf, NO_LOGGED, MOTION_KEY, DEFAULT_REST_MIN, REST_KEY, restFrom, NOTIFY_KEY, plusTokens, questionsOf, SOUND_KEY, workedOf, shellOf, shellSound, SLOTS_KEY, withSkill, slotsFrom, soundFor, statusOfTurn, stopLeftovers, TAB_KEY, tabFrom, TAIL_MS, TEAM_SHAPE, tokensOf, withoutOldQuestions, withoutQuestions, withRows, withShell } from './state'
 import { NO_GIT } from './github'
 import { COMPACT_KEY, NO_COMPACT, NO_STATS, STATS_SHAPE } from './stats'
 import { forgetLimit } from './actions'
@@ -268,11 +268,8 @@ export const register: Register = (on, options) => {
     // The 0.7 slots are kept as they were: they are the loose skills now.
     const storedSlots = await $.store.get(SLOTS_KEY).then(slotsFrom, () => undefined)
     if (storedSlots !== undefined) await quietly(update($, slots, () => storedSlots))
-    const storedPacks = await readPacks($).catch(() => undefined)
-    // Unread, the session's copy stays, in the compact form: a copy an earlier version left may be padded.
-    await quietly(update($, packs, list => storedPacks ?? packsFrom(list)))
-    // Their groups, and the ones the person folded in the pane.
-    await quietly(loadPackGroups($))
+    // The packs and their groups, and the groups the person folded in the pane.
+    await quietly(loadPacks($))
     // The picks are this project's: what was picked here last time, still held by a slot or a pack.
     const folder = await projectAt($, e.cwd).catch(() => e.cwd)
     await quietly(loadProject($, folder))

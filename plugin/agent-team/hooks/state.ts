@@ -43,12 +43,23 @@ export const LONG_MS = 30 * 1000
 /** Kept in `$.store`, which is the user's and not a project's: the skill slots, the same everywhere. */
 export const SLOTS_KEY = 'skillSlots'
 export const SLOT_COUNT = 8
-/** Kept in `$.store`, global like the slots: the packs, each with its own skill slots. */
-export const PACKS_KEY = 'skillPacks2'
-/** Where 0.9.3 and before kept the packs, padded with empty slots: read once to fill PACKS_KEY, never written again. */
-export const OLD_PACKS_KEY = 'skillPacks'
-/** Kept in `$.store`, global like the packs: the pack groups, in the order the pane shows them. */
-export const PACK_GROUPS_KEY = 'packGroups'
+/**
+ * Kept in `$.store`, global like the slots: the packs and their groups in one
+ * entry, `{ shape, packs, groups }`, so a change to both is saved whole or not
+ * at all.
+ */
+export const SHELF_KEY = 'packShelf'
+/**
+ * The shape this code writes. Any change to what a pack, a group or the entry
+ * holds moves it on, a new optional field too: a version reads back only the
+ * fields it knows, so one still open would write the entry without the new
+ * one. In a later shape it leaves the entry alone (see shelfFrom).
+ */
+export const SHELF_SHAPE = 1
+/** Where versions before SHELF_KEY kept the packs, and 0.9.3 and before, padded with empty slots: read once to fill it, never written again. */
+export const OLD_PACKS_KEYS = ['skillPacks2', 'skillPacks'] as const
+/** Where the builds before SHELF_KEY kept the pack groups: read once, beside the packs, never written again. */
+export const OLD_PACK_GROUPS_KEY = 'packGroups'
 /** Kept in `$.store`, like the sub-tabs: the `expanded` ids of the pack groups folded in the pane. */
 export const PACK_FOLDS_KEY = 'packGroupsFolded'
 export const PACK_COUNT = 48
@@ -1663,6 +1674,25 @@ export const packGroupsFrom = (value: unknown): PackGroup[] => {
 
   return kept.slice(0, PACK_GROUP_COUNT)
 }
+
+/** The packs and their groups, read, changed and stored together. */
+export type Shelf = { list: (Pack | null)[]; groups: PackGroup[] }
+
+/** What SHELF_KEY held: the shelf, nothing this code knows, or an entry a later version wrote in a shape of its own. */
+export type ShelfRead = { kind: 'shelf'; shelf: Shelf } | { kind: 'none' } | { kind: 'newer' }
+
+/** The entry read back from the store, whatever it held. One in a later shape is only recognised, so nobody writes over it. */
+export const shelfFrom = (value: unknown): ShelfRead => {
+  if (value === null || typeof value !== 'object') return { kind: 'none' }
+  const fields = value as Record<string, unknown>
+  if (typeof fields.shape !== 'number') return { kind: 'none' }
+  if (fields.shape > SHELF_SHAPE) return { kind: 'newer' }
+
+  return { kind: 'shelf', shelf: { list: packsFrom(fields.packs), groups: packGroupsFrom(fields.groups) } }
+}
+
+/** The value the store keeps for a shelf. */
+export const shelfEntry = (shelf: Shelf): { shape: number; packs: (Pack | null)[]; groups: PackGroup[] } => ({ shape: SHELF_SHAPE, packs: shelf.list, groups: shelf.groups })
 
 /** The groups some pack is in. */
 export const groupsInUse = (list: readonly (Pack | null)[], groups: readonly PackGroup[]): PackGroup[] =>

@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
 import { packAuditText } from '../hooks/state'
-import { boot as bootAt, test } from './support'
+import { boot as bootAt, storedPacks, test } from './support'
 
 /** The engine beneath the plugin, the pane opening on the skills tab. */
 const boot: typeof bootAt = (on, options = {}) => bootAt(on, { ...options, store: { tab: 'skills', ...options.store } })
@@ -87,7 +87,8 @@ test('audit changes nothing in the store', async ($, on) => {
   const world = boot(on, { store: structuredClone(store) })
   world.commands = [{ name: 'tdd', description: 'Test first', source: 'user' }] as never
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  const before = structuredClone(world.stored)
   await packTool($, { action: 'audit' })
-  expect(world.stored.skillPacks2).toEqual(store.skillPacks2)
-  expect(world.stored.armedByProject).toEqual(store.armedByProject)
+  expect(world.stored).toEqual(before)
+  expect(storedPacks(world)[0]).toEqual(store.skillPacks2[0])
 })

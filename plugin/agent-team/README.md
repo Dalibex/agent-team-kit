@@ -184,12 +184,17 @@ What you see:
     merges it over every source; a key naming a skill the session does not
     have is ignored. Packs and slots are kept in the
     plugin's store, which is yours and not a project's, so they are the same
-    everywhere. The packs live under the `skillPacks2` key, without padding;
-    when it is absent, the first read copies the 0.9.3 `skillPacks` key there.
-    `skillPacks` is never written or deleted again, so a window still on
-    0.9.3 keeps working on its own copy and cannot cut a pack of more than 24
-    skills. Changes to the packs, from the pane or the tool, are written one
-    at a time, each over what the last one wrote; the picks are kept per project folder (`armedByProject`, the
+    everywhere. The packs and their groups live in one entry, `packShelf`
+    (`{ shape, packs, groups }`). When it is absent, the first read moves
+    there what an earlier version kept: `skillPacks2` with `packGroups`, or
+    the 0.9.3 `skillPacks`. Those keys are never written or deleted again, so
+    a window still on an older version works on its own copy of the packs;
+    the picks and zones have one key for every version, so a pack deleted in
+    such a window loses them everywhere. An entry with a
+    later `shape` than this version knows is neither read nor written over:
+    the pane keeps its copy and refuses the change. Changes to the packs, from
+    the pane or the tool, are written one at a time by compare-and-set, each
+    over what the store holds then, a pack and its group in one write; the picks are kept per project folder (`armedByProject`, the
     40 most recent projects): the nearest folder with a `.git` at or above
     the session's, the home folder's own repository aside, or the session's
     folder itself when it is in no repository or already had picks, zones, a
@@ -773,7 +778,7 @@ that name (`''` takes the pack out); `create` takes the same `group`;
 `move` puts a pack at a position among its group's packs, or a group at a
 position among the groups; `rename` with a `group` renames it. A group with
 no pack left is deleted. `list` shows the packs grouped in the pane's order.
-The groups are kept in the store under `packGroups`; packs saved before
+The groups are kept in the store beside the packs; packs saved before
 groups existed have none and show as before, with no heading, until a group
 is made. The text Claude reads with your prompts lists the picked packs
 without their groups.

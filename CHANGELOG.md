@@ -74,9 +74,14 @@ All notable changes to agent-team-kit. The format follows
   without a warning.
 - Up to 48 skill packs, up from 24, in up to 24 groups; the pack tool
   refuses a 25th group. The Skills tab shows one ＋ for a new pack instead of
-  one per free slot. Restart every open window after updating: one still on
-  0.10.5 keeps only the first 24 packs, and none of their groups, when it
-  saves a pack.
+  one per free slot.
+- Packs and their groups live in one store entry, `packShelf`. The first
+  session on this version moves yours there from 0.9.3 or later, with nothing
+  for you to do. A window still on an older version goes on with its own copy
+  and cannot cut or rename the packs of the new ones. What you change in that
+  window after the move stays in its copy. Picks and zones are still shared:
+  deleting a pack there also takes its zones, and its pick in that project,
+  from the new windows. Reload an old window before you edit packs in it.
 - The pack tool's `list` names every pack without its skills, and the
   plugins that are off here with how many skills each has, about a quarter
   of the text it was. `list` with `pack` or `group` gives those packs with
@@ -102,6 +107,8 @@ All notable changes to agent-team-kit. The format follows
 - A window open in a project no longer writes its own copy of the
   project's picks over a change another window made: a pick change applies
   over what the store holds, and each prompt reads the picks again.
+- Two windows that save packs or groups at the same moment both keep their
+  change, and a change to a pack and its group is saved whole or not at all.
 - A `cd` into a subfolder of the project no longer makes the pane treat it
   as another project with no picks: the project is the nearest folder with
   a `.git` at or above the session's folder. A subfolder that already has

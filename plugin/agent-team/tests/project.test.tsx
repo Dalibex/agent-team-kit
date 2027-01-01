@@ -164,7 +164,7 @@ test('the Inactive pack lists the skills of the plugins off here, by plugin, rea
   expect(await find($, { type: 'Text', text: /rust-guides|web@kit/ })).toBeUndefined()
   // nothing there to pick or edit, and the packs stay as they were
   expect(await find($, { type: 'Button', key: 'pack-pick' })).toBeUndefined()
-  expect(world.stored.skillPacks2).toBeUndefined()
+  expect(world.stored.packShelf).toBeUndefined()
 })
 
 // ------------------------------------------------------------ the model's notes and the enable request

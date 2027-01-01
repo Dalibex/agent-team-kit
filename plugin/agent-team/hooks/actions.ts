@@ -19,10 +19,10 @@ import { OPEN_KEY, PANE } from './state'
 import { SETUP_STEPS, stepsOf } from './state'
 import type { ArmedEntry, RoleModelRow, SetupStep, SkillChoice } from '../types'
 import { NO_PACK_DELETES, packDeleteAskedText, packDeleteNote, packProjectsOf, carriedPicks, carriedZones, packAuditText, groupsInUse, packShelves, organizePrompt, PACK_REVIEW_KEY, reviewBookFrom, withReviews } from './state'
-import type { ReviewMark } from './state'
+import type { ReviewMark, Shelf } from './state'
 import { ZONE_GLOBS_MAX } from './state'
 import type { PackCarry } from './state'
-import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, choiceLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, OLD_PACKS_KEY, packDeleteAsk, PACKS_KEY, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
+import { afterAgentCall, rootPath, NO_ZONES, ZONES_KEY, zoneBookFrom, zoneToolOn, NO_KINDS, PLUGIN_ID, PRESENCE_ONLY, configPathsOf, choiceLines, enabledFrom, enabledNote, hiddenSkillsFrom, enableAskedText, enableTargetOf, fingerprintText, installedFrom, MANIFESTS, NO_ASKS, NO_PATHS, NO_PLUGINS, NO_SETUP, pluginNameOf, pluginsSeen, SETUP_KEY, setupBookFrom, setupPrompt, skillDescriptionOf, skillNameOf, TESTS_RULE, ARMED_KEY, armedBookFrom, runsFileName, CHIME_GAP_MS, cleanPackName, DELEGATION_KEY, PACK_NAME_MAX, packsFrom, packToolOn, projectKeyOf, reviewWarning, numstatLines, closeRow, COMMAND, cycled, DEFAULT_MODELS, EMPTY, MODELS_KEY, modelsEntry, modelsFrom, TEAM_EFFORTS, TEAM_MODELS, FIRST_TAB, GIT_SHAPE, isShellRunning, jobEndOf, LONG_MS, namesCommittedWork, MOTION_KEY, DEFAULT_REST_MIN, REST_CHOICES, REST_KEY, restEdgeOf, restMsOf, NOTIFY_KEY, SOUND_KEY, needsTail, NO_CHOICES, NO_IDS, NO_PACKS, NO_PICKER, NO_SLOTS, NO_UPDATE, packDeleteAsk, PACKS_VIEW, roleOf, shellOf, shellSound, SKILLS_EDIT, SLOTS_KEY, slotsFrom, STALE_MS, statusOfListed, stopLeftovers, stoppedIdOf, TAB_KEY, TAIL_MAX_BYTES, TEAM_SHAPE, titleOf, TOUCHES_GIT, TRAIL_KEY, USAGE_SHAPE, WARNED_KEY, withArmed, withJob, withPackSkill, withRows, withShell } from './state'
 import type { CardId, GitOperation, InstalledPlugin, PackToolOutcome, Ran, SetupRecord, ShellCall } from './state'
 import type { SetupState } from '../types'
 import type { HandoverReason, HandoverRecord } from '../types'
@@ -38,7 +38,7 @@ import { FIRST_SUB_TABS, SUB_TABS_KEY } from './state'
 import { hasSkillsTable, isProjectRoot, NO_LOCAL, projectMarkersFrom, scopedPluginsOf, setupRootOf, setupStateIn, worktreeSetupOf } from './state'
 import { isOwnPlugin, opensAsText } from './state'
 import { checkLightAfter, MEASURE_KEY, NO_CHECKS, reviewLines, roleModelRows } from './state'
-import { GROUP_FOLD_PREFIX, groupsKept, holdsSkill, NO_PACK_GROUPS, PACK_FOLDS_KEY, PACK_GROUPS_KEY, packGroupsFrom, skillsAsked, skillSearchText } from './state'
+import { GROUP_FOLD_PREFIX, groupsKept, holdsSkill, NO_PACK_GROUPS, OLD_PACK_GROUPS_KEY, OLD_PACKS_KEYS, PACK_FOLDS_KEY, packGroupsFrom, SHELF_KEY, shelfEntry, shelfFrom, skillsAsked, skillSearchText } from './state'
 import type { PackGroup } from '../types'
 
 // The state this module reads or writes; refs written here, starts and shapes from state.ts.
@@ -656,7 +656,7 @@ function changeZones($: EngineInterface, input: Record<string, unknown>): Promis
 async function applyZones($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const key = await read($, project)
   if (key === '') return { text: "The session's project is not known yet; try again in a moment.", isError: true }
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const { list } = await shelfNow($)
   // By compare-and-set: a split's carry another window wrote in between is kept.
   const written = await casStore($, ZONES_KEY, value => {
     const book = zoneBookFrom(value)
@@ -808,20 +808,49 @@ export async function showSkills($: EngineInterface, view: SkillView): Promise<v
 const PACK_DELETE_PREFIX = packDeleteAsk('')
 
 /**
- * The packs the store holds: the compact key, or, before anything wrote it,
- * the 0.9.3 key read through packsFrom and copied to the compact one. The old
- * key is never written again, so a window still on 0.9.3 changes only its own
- * copy. Undefined when neither holds packs; a failed read rejects.
+ * The packs and groups the store holds. Before anything wrote SHELF_KEY, what
+ * an earlier version left under its own keys, moved there; those keys are
+ * never written again, so a window still on that version changes only its own
+ * copy. Undefined when no version left packs. Rejects when a key could not be
+ * read, so groups that failed are not taken for none, or when a later version
+ * wrote the entry in a shape this one does not know.
  */
-export async function readPacks($: EngineInterface): Promise<(Pack | null)[] | undefined> {
-  const stored = await $.store.get(PACKS_KEY)
-  if (stored !== undefined) return packsFrom(stored)
-  const old = await $.store.get(OLD_PACKS_KEY)
-  if (old === undefined) return undefined
-  const moved = packsFrom(old)
-  await quietly($.store.set(PACKS_KEY, moved))
+export async function readShelf($: EngineInterface): Promise<Shelf | undefined> {
+  const held = knownShelf(await $.store.get(SHELF_KEY))
+  if (held !== undefined) return held
+  const [groups, ...lists] = await Promise.all([OLD_PACK_GROUPS_KEY, ...OLD_PACKS_KEYS].map(key => $.store.get(key)))
+  const list = lists.find(one => one !== undefined)
+  if (list === undefined) return undefined
+  const moved: Shelf = { list: packsFrom(list), groups: packGroupsFrom(groups) }
+  // Another window may have moved them meanwhile, and changed them since: what it wrote stands.
+  const written = await casStore($, SHELF_KEY, value => {
+    const theirs = knownShelf(value)
 
-  return moved
+    return theirs === undefined ? { value: shelfEntry(moved), result: moved } : { result: theirs, isKept: true }
+  })
+
+  return written?.result ?? moved
+}
+
+/** The shelf a stored value holds, or undefined for none; throws on a later version's shape. */
+function knownShelf(value: unknown): Shelf | undefined {
+  const found = shelfFrom(value)
+  if (found.kind === 'newer') throw new Error('a later version of the plugin wrote the packs')
+
+  return found.kind === 'shelf' ? found.shelf : undefined
+}
+
+/** The packs and groups as they stand: the store's, or this session's copy when it holds none or cannot be read. */
+async function shelfNow($: EngineInterface): Promise<Shelf> {
+  return (await readShelf($).catch(() => undefined)) ?? { list: await read($, packs), groups: await read($, packGroups) }
+}
+
+/** Takes the store's packs and groups into this session's copy; what cannot be read leaves the copy, in its compact form. */
+async function takeShelf($: EngineInterface): Promise<void> {
+  const held = await readShelf($).catch(() => undefined)
+  // An unread copy an earlier version left in the session may still be padded.
+  await update($, packs, list => held?.list ?? packsFrom(list))
+  if (held !== undefined) await update($, packGroups, () => held.groups)
 }
 
 // The pick changes of this window, one at a time, each over what the store holds then.
@@ -831,9 +860,6 @@ let pickQueue: Promise<void> = Promise.resolve()
 // The pack changes of this window, one at a time, the pane's and the model's tool's alike:
 // each reads the store after the last one wrote it. A module variable: a reload starts it over, harmlessly.
 let packQueue: Promise<void> = Promise.resolve()
-
-/** The packs and their groups, changed together. */
-type Shelf = { list: (Pack | null)[]; groups: PackGroup[] }
 
 /**
  * Applies one change to the packs over what the store holds now, not over
@@ -864,39 +890,24 @@ function changeShelf($: EngineInterface, change: (shelf: Shelf) => Shelf): Promi
 }
 
 async function applyPacks($: EngineInterface, change: (shelf: Shelf) => Shelf): Promise<boolean> {
-  // Undefined inside when nothing was stored yet, outside when the read failed: this window's copy is never written over packs
-  // or groups it could not read, nor shown as saved.
-  const stored = await readPacks($).then(
-    list => ({ list }),
+  // Undefined inside when nothing was stored yet, outside when the read failed: this window's copy is never written over
+  // packs or groups it could not read, nor shown as saved.
+  const stored = await readShelf($).then(
+    shelf => ({ shelf }),
     () => undefined,
   )
-  const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
-    value => ({ groups: value === undefined ? undefined : packGroupsFrom(value) }),
-    () => undefined,
-  )
-  if (stored === undefined || storedGroups === undefined) return false
-  const before = storedGroups.groups ?? (await read($, packGroups))
-  const was = stored.list ?? (await read($, packs))
-  const changed = change({ list: was, groups: before })
-  const next = changed.list
-  const nextGroups = groupsKept(was, next, changed.groups)
-  // The groups the change makes are written first, beside the ones it may empty: a pack never points at a group that was not
-  // stored, and should the packs then fail, no group they still use is gone. Once the packs are in, the emptied groups go,
-  // best effort: one left with no pack is harmless, the pane hides it.
-  const isGroupsChanged = JSON.stringify(nextGroups) !== JSON.stringify(before)
-  // In the new order, renames and new groups in, the emptied ones after: only their removal is left to the last write.
-  const both = [...nextGroups, ...before.filter(g => !nextGroups.some(one => one.id === g.id))]
-  if (isGroupsChanged && !(await $.store.set(PACK_GROUPS_KEY, both).then(() => true, () => false))) return false
-  // Groups alone (an order, a name) write no packs; packs that fail take the groups back with them.
-  const isPacksChanged = stored.list === undefined || JSON.stringify(next) !== JSON.stringify(was)
-  if (isPacksChanged && !(await $.store.set(PACKS_KEY, next).then(() => true, () => false))) {
-    if (isGroupsChanged) await quietly($.store.set(PACK_GROUPS_KEY, before))
+  if (stored === undefined) return false
+  const mine: Shelf = stored.shelf ?? { list: await read($, packs), groups: await read($, packGroups) }
+  const written = await casStore($, SHELF_KEY, value => {
+    const was = knownShelf(value) ?? mine
+    const changed = change(was)
+    const next: Shelf = { list: changed.list, groups: groupsKept(was.list, changed.list, changed.groups) }
 
-    return false
-  }
-  if (isGroupsChanged && JSON.stringify(both) !== JSON.stringify(nextGroups)) await quietly($.store.set(PACK_GROUPS_KEY, nextGroups))
-  await update($, packs, () => next)
-  await update($, packGroups, () => nextGroups)
+    return JSON.stringify(next) === JSON.stringify(was) ? { result: next, isKept: true } : { value: shelfEntry(next), result: next }
+  }).catch(() => undefined)
+  if (written === undefined) return false
+  await update($, packs, () => written.result.list)
+  await update($, packGroups, () => written.result.groups)
 
   return true
 }
@@ -964,10 +975,9 @@ export async function toggleGroupFold($: EngineInterface, fold: string): Promise
   await quietly($.store.set(PACK_FOLDS_KEY, folded))
 }
 
-/** Reads the pack groups and the folded ones at the start; a store that cannot be read leaves the session's copies. */
-export async function loadPackGroups($: EngineInterface): Promise<void> {
-  const groups = await $.store.get(PACK_GROUPS_KEY).then(packGroupsFrom, () => undefined)
-  if (groups !== undefined) await update($, packGroups, () => groups)
+/** Reads the packs, their groups and the folded ones at the start; a store that cannot be read leaves the session's copies. */
+export async function loadPacks($: EngineInterface): Promise<void> {
+  await takeShelf($)
   const stored = await $.store.get(PACK_FOLDS_KEY).then(
     value => (Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string' && one.startsWith(GROUP_FOLD_PREFIX)) : []),
     () => undefined,
@@ -1103,7 +1113,7 @@ async function removePack($: EngineInterface, id: string): Promise<boolean> {
  * the model to wait.
  */
 export async function requestPackDelete($: EngineInterface, input: Record<string, unknown>): Promise<{ text: string; isError?: true }> {
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const { list } = await shelfNow($)
   // The same lookup and refusals as every other action, run over the list without keeping its result.
   const outcome = packToolOn(list, { ...input, action: 'delete' }, [], '')
   const pack = list.find(one => one !== null && one.id === outcome.deleted)
@@ -1126,7 +1136,7 @@ export async function answerPackDelete($: EngineInterface, id: string, isDeletin
   const ask = (await read($, packDeleteAsks)).find(a => a.id === id)
   await update($, packDeleteAsks, asks => asks.filter(a => a.id !== id))
   if (ask === undefined) return
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const { list } = await shelfNow($)
   const pack = list.find(one => one !== null && one.id === id)
   if (pack === undefined || pack === null) return
   // A delete that could not be saved was said in a toast: the card comes back to be pressed again.
@@ -1198,13 +1208,7 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
         ? { text: `No plugin "${askedPlugin}" is off here.`, isError: true }
         : { text: `Skill plugin ${one.id}, off here (enable asks the person): ${one.skills.join(', ')}`, isError: false }
     }
-    const stored = await readPacks($).catch(() => undefined)
-    const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
-      value => (value === undefined ? undefined : packGroupsFrom(value)),
-      () => undefined,
-    )
-    const list = stored ?? (await read($, packs))
-    const groupList = storedGroups ?? (await read($, packGroups))
+    const { list, groups: groupList } = await shelfNow($)
     // The plain list names the plugins that are off here, with how many skills each has; a search looks in them too; one pack or group names none.
     const isDetail = (typeof input.pack === 'string' && input.pack.trim() !== '') || (typeof input.group === 'string' && input.group.trim() !== '')
     const asked = isDetail ? [] : skillsAsked(input)
@@ -1257,12 +1261,8 @@ export async function runPackTool($: EngineInterface, input: Record<string, unkn
  * project; only then do the skills move. A failure there undoes the carry.
  */
 async function splitPacks($: EngineInterface, input: Record<string, unknown>, installed: readonly SkillChoice[], id: string): Promise<{ text: string; isError: boolean }> {
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
-  const storedGroups = await $.store.get(PACK_GROUPS_KEY).then(
-    value => (value === undefined ? undefined : packGroupsFrom(value)),
-    () => undefined,
-  )
-  const dry = packToolOn(list, input, installed, id, NO_ZONES, storedGroups ?? (await read($, packGroups)))
+  const shelf = await shelfNow($)
+  const dry = packToolOn(shelf.list, input, installed, id, NO_ZONES, shelf.groups)
   if (dry.isError === true || dry.carry === undefined) return { text: dry.text, isError: dry.isError === true }
   const links = await carryLinks($, dry.carry)
   if (links === undefined) return { text: 'The store could not save the carried picks or zones, so nothing moved; try again.', isError: true }
@@ -1295,7 +1295,7 @@ async function splitPacks($: EngineInterface, input: Record<string, unknown>, in
 
 /** The audit over what the store holds now: the packs, every project's picks and zones, and this project's own skills. */
 async function auditPacks($: EngineInterface, installed: readonly SkillChoice[]): Promise<string> {
-  const list = (await readPacks($).catch(() => undefined)) ?? (await read($, packs))
+  const { list } = await shelfNow($)
   const armedBook = await $.store.get(ARMED_KEY).then(armedBookFrom, () => ({}))
   const zoneBook = (await $.store.get(ZONES_KEY).then(zoneBookFrom, () => undefined)) ?? {}
   const root = await read($, cwd)
@@ -1581,13 +1581,7 @@ export function refreshPicks($: EngineInterface): Promise<void> {
   const done = packQueue.then(() => picksBefore).then(async () => {
     const where = await read($, project)
     if (where === '') return
-    const held = await readPacks($).catch(() => undefined)
-    if (held !== undefined) await update($, packs, () => held)
-    const groups = await $.store.get(PACK_GROUPS_KEY).then(
-      value => (value === undefined ? undefined : packGroupsFrom(value)),
-      () => undefined,
-    )
-    if (groups !== undefined) await update($, packGroups, () => groups)
+    await takeShelf($)
     const book = await $.store.get(ARMED_KEY).then(armedBookFrom, () => undefined)
     if (book !== undefined) await showPicks($, { skills: book[where]?.skills ?? [], packs: book[where]?.packs ?? [] })
   })
